@@ -1,5 +1,10 @@
 # Phase 0 validation record — 2026-12-03
 
+Historical evidence for commit
+[`9b14a1b`](https://github.com/NYGsatoshi/GPGsignSystem/tree/9b14a1bcaefa739a4dcdc20cb54dec01242179fbd27afb854f6b6d7af3dea8a6).
+Its manifest/logs bind that revision, not subsequent Rust implementation changes.
+Current implementation evidence is [recorded separately](../implementation/core-01-validation.md).
+
 Status: **PASS for the local contract/reference scope below.** No product runtime
 acceptance or release qualification is asserted.
 

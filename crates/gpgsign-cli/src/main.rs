@@ -1,0 +1,129 @@
+//! Bounded local diagnostics. This binary has no signing or publication command.
+
+use std::env;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::ExitCode;
+use std::str::FromStr;
+
+use gpgsign_contracts::{ContractError, ValidatedSigningPlan, canonicalize, digest, parse_strict};
+use gpgsign_domain::DigestDomain;
+
+const MAX_INPUT: u64 = 16 * 1024 * 1024;
+const HELP: &str = "GPGsignSystem foundation tools\n\
+Usage:\n\
+  gpgsign canonicalize INPUT.json\n\
+  gpgsign digest DOMAIN INPUT.json\n\
+  gpgsign validate-plan INPUT.json\n\
+  gpgsign --help\n\
+  gpgsign --version\n\n\
+These commands validate local contract data. They do not authorize, sign,\n\
+publish or cryptographically verify a Git commit.\n";
+
+enum CliError {
+    Usage,
+    Input,
+    InputLimit,
+    Contract(&'static str),
+    Output,
+}
+
+impl CliError {
+    fn code(&self) -> (&'static str, u8) {
+        match self {
+            Self::Usage => ("INVALID_ARGUMENTS: use gpgsign --help", 2),
+            Self::Input => ("INPUT_UNREADABLE: a readable regular file is required", 4),
+            Self::InputLimit => ("INPUT_TOO_LARGE: maximum input size is 16 MiB", 4),
+            Self::Contract(_) => ("CONTRACT_INVALID", 3),
+            Self::Output => ("OUTPUT_FAILED: could not write the result", 4),
+        }
+    }
+}
+
+impl From<ContractError> for CliError {
+    fn from(error: ContractError) -> Self {
+        Self::Contract(error.code())
+    }
+}
+
+fn read_input(path: &Path) -> Result<Vec<u8>, CliError> {
+    let before_open = path.metadata().map_err(|_| CliError::Input)?;
+    if !before_open.is_file() {
+        return Err(CliError::Input);
+    }
+    let file = File::open(path).map_err(|_| CliError::Input)?;
+    let metadata = file.metadata().map_err(|_| CliError::Input)?;
+    if !metadata.is_file() {
+        return Err(CliError::Input);
+    }
+    if metadata.len() > MAX_INPUT {
+        return Err(CliError::InputLimit);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_INPUT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| CliError::Input)?;
+    if bytes.len() as u64 > MAX_INPUT {
+        return Err(CliError::InputLimit);
+    }
+    Ok(bytes)
+}
+
+fn execute(args: &[OsString]) -> Result<Vec<u8>, CliError> {
+    match args {
+        [command] if command == "--help" || command == "-h" => Ok(HELP.as_bytes().to_vec()),
+        [command] if command == "--version" => {
+            Ok(format!("gpgsign {}\n", env!("CARGO_PKG_VERSION")).into_bytes())
+        }
+        [command, path] if command == "canonicalize" => {
+            let value = parse_strict(&read_input(Path::new(path))?).map_err(CliError::from)?;
+            canonicalize(&value).map_err(CliError::from)
+        }
+        [command, domain, path] if command == "digest" => {
+            let domain = domain.to_str().ok_or(CliError::Usage)?;
+            let domain = DigestDomain::from_str(domain).map_err(|_| CliError::Usage)?;
+            let value = parse_strict(&read_input(Path::new(path))?).map_err(CliError::from)?;
+            let result = digest(&value, domain).map_err(CliError::from)?;
+            Ok(format!("{result}\n").into_bytes())
+        }
+        [command, path] if command == "validate-plan" => {
+            let plan = ValidatedSigningPlan::from_json(&read_input(Path::new(path))?)
+                .map_err(CliError::from)?;
+            let summary = serde_json::json!({
+                "status": "valid_contract",
+                "signing_plan_digest": plan.digest(),
+                "authorized": false,
+                "git_objects_verified": false,
+                "signature_verified": false,
+            });
+            let mut output = serde_json::to_vec(&summary).map_err(|_| CliError::Output)?;
+            output.push(b'\n');
+            Ok(output)
+        }
+        _ => Err(CliError::Usage),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = env::args_os().skip(1).take(5).collect();
+    match execute(&args).and_then(|bytes| {
+        io::stdout()
+            .lock()
+            .write_all(&bytes)
+            .map_err(|_| CliError::Output)
+    }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let (message, status) = error.code();
+            // Error messages deliberately omit input paths, document values and argv.
+            if let CliError::Contract(detail) = error {
+                let _ = writeln!(io::stderr().lock(), "{message}: {detail}");
+            } else {
+                let _ = writeln!(io::stderr().lock(), "{message}");
+            }
+            ExitCode::from(status)
+        }
+    }
+}

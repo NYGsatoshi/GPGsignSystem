@@ -27,9 +27,13 @@ def check_static():
         if schema['$id'] in ids:
             raise ValueError(f'duplicate schema ID: {path}')
         ids.add(schema['$id'])
-    for path in sorted(ROOT.rglob('*.md')):
-        if '.git' in path.parts:
-            continue
+    # Check repository inputs, excluding ignored build/tool/cache output.
+    markdown_paths = subprocess.check_output(
+        ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.md'],
+        cwd=ROOT,
+    ).decode('utf-8').split('\0')
+    for name in sorted(set(markdown_paths) - {''}):
+        path = ROOT / name
         text = path.read_text(encoding='utf-8')
         # Inline relative file links are checked offline. External references
         # and headings are not claimed to have been fetched or rendered.

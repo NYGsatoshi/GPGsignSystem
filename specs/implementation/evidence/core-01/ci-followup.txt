@@ -1,0 +1,106 @@
+Initial hosted validation, 2026-12-03
+Commit: 3758ceb0be32a04aac2b453a40a9201ae79962077f0a07c9fc3487127dcfe6fa
+Rust run: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47066631536
+Windows job: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47066631536/job/144115184642
+
+Ubuntu Rust validation: success (86 active tests, 3 doctests, CLI interoperability and release build).
+Dependency policy: success.
+Windows Rust validation: failed at Clippy; subsequent build/test/release steps were skipped.
+Both OS reference jobs: success (88 Python tests and 9 Node vectors each).
+Reference run: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47066631464
+
+Windows diagnostic excerpt (ANSI formatting removed):
+2026-12-03T08:28:05.5347707Z error: variable does not need to be mutable
+2026-12-03T08:28:05.5348657Z    --> crates\gpgsign-git\src\store.rs:443:9
+2026-12-03T08:28:05.5349233Z     |
+2026-12-03T08:28:05.5350551Z 443 |     let mut builder = fs::DirBuilder::new();
+2026-12-03T08:28:05.5351344Z     |         ----^^^^^^^
+2026-12-03T08:28:05.5351966Z     |         |
+2026-12-03T08:28:05.5352541Z     |         help: remove this `mut`
+2026-12-03T08:28:05.5353106Z     |
+2026-12-03T08:28:05.5353655Z     = note: `-D unused-mut` implied by `-D warnings`
+2026-12-03T08:28:05.5354513Z     = help: to override `-D warnings` add `#[allow(unused_mut)]`
+2026-12-03T08:28:05.5355021Z
+2026-12-03T08:28:05.5878413Z error: could not compile `gpgsign-git` (lib) due to 1 previous error
+2026-12-03T08:28:05.5879319Z warning: build failed, waiting for other jobs to finish...
+2026-12-03T08:28:05.6442419Z error: could not compile `gpgsign-git` (lib test) due to 1 previous error
+2026-12-03T08:28:05.7965699Z ##[error]Process completed with exit code 1.
+2026-12-03T08:28:05.8245653Z Post job cleanup.
+2026-12-03T08:28:06.0216935Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-12-03T08:28:06.0573940Z git version 2.56.1.windows.1
+2026-12-03T08:28:06.0652942Z Temporarily overriding HOME='D:\a\_temp\dee6dff6-7a12-416e-96c2-c9873d24c605' before making global git config changes
+2026-12-03T08:28:06.0654125Z Adding repository directory to the temporary git global config as a safe directory
+
+Targeted local recheck after the conditional binding correction:
+
+Targeted Linux verification after the Windows cfg-aware DirBuilder fix.
+Working directory: /workspace/scratch/993819eda35c/GPGsignSystem
+Evidence transcribed from observed tool outputs; neither command was rerun
+to create this evidence file. This does not claim Windows execution.
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo fmt -p gpgsign-git
+Exit code: 0
+Output: no stdout or stderr.
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo clippy -p gpgsign-git --all-targets -- -D warnings
+Exit code: 0
+Output:
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.66s
+
+Manual scope check:
+- Reviewed all cfg annotations, mutable bindings, and imports in the Git crate.
+- No additional definite platform-only unused-mutation/import issue found.
+- The production diff adds cfg(unix) to the mutable DirBuilder declaration,
+  and cfg(not(unix)) to an immutable DirBuilder declaration.
+- No warning suppression or behavior change was introduced.
+
+Targeted Linux verification after the Windows cfg-aware DirBuilder fix.
+Working directory: /workspace/scratch/993819eda35c/GPGsignSystem
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo test -p gpgsign-git
+Exit code: 0
+Evidence: concatenated output from the initial command and its two subsequent
+write_stdin results; the command was not rerun to create this evidence file.
+This is Linux execution evidence, not a Windows execution claim.
+
+   Compiling gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+     Running unittests src/lib.rs (target/debug/build/gpgsign-git/64165e76a533b5eb/out/gpgsign_git-64165e76a533b5eb)
+
+running 6 tests
+test process::tests::process_fixture ... ignored, invoked only as an isolated subprocess by the process-tree tests
+test process::tests::executable_digest_is_rechecked_before_launch ... ok
+test process::tests::stderr_overflow_stops_the_process_without_returning_raw_output ... ok
+test process::tests::independent_pipe_drains_prevent_stdout_stderr_deadlock ... ok
+test process::tests::cancelling_the_future_kills_the_whole_process_group_or_job ... ok
+test process::tests::deadline_kills_descendants_that_would_otherwise_outlive_the_leader ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.70s
+
+     Running tests/read_engine.rs (target/debug/build/gpgsign-git/b3ffe5cb7fc06a69/out/read_engine-b3ffe5cb7fc06a69)
+
+running 16 tests
+test executable_profile_requires_an_absolute_file_and_validated_limits ... ok
+test configuration_includes_and_executable_hook_entries_are_rejected ... ok
+test empty_reference_directories_count_against_the_filesystem_budget ... ok
+test isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock ... ok
+test dangling_symbolic_broken_and_packed_replacement_refs_are_not_hidden_by_git ... ok
+test object_content_stored_under_the_wrong_oid_is_rejected ... ok
+test blob_size_message_size_and_ref_count_are_bounded ... ok
+test raw_bytes_prefix_and_entire_observed_range_are_preserved ... ok
+test symbolic_heads_are_rejected_even_when_the_target_is_valid ... ok
+test missing_tree_blob_is_rejected_but_gitlink_is_an_opaque_external_reference ... ok
+test source_signature_is_data_and_unknown_headers_are_not_normalized ... ok
+test symlinked_objects_are_rejected ... ok
+test missing_history_wrong_base_and_invalid_selection_are_rejected ... ok
+test snapshot_pins_observed_object_without_moving_source_ref ... ok
+test unselected_merge_and_full_range_budget_cannot_be_hidden_by_prefix ... ok
+test graph_indirection_shallow_and_promisor_markers_are_rejected ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.08s
+
+   Doc-tests gpgsign_git
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

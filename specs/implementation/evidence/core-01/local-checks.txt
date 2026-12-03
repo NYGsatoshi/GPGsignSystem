@@ -1,0 +1,415 @@
+CORE-01 local validation output; recorded 2026-12-03 on Linux.
+All commands completed with exit status 0.
+Trailing terminal-formatting whitespace is removed.
+
+$ cargo fmt --all --check
+
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking serde_json v1.0.154
+    Checking gpgsign-domain v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-domain)
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Checking gpgsign-contracts v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-contracts)
+    Checking gpgsign-cli v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.49s
+
+$ cargo build --workspace --locked
+   Compiling serde_json v1.0.154
+   Compiling gpgsign-contracts v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-contracts)
+   Compiling gpgsign-cli v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.13s
+
+$ cargo test --workspace --all-targets --locked
+   Compiling gpgsign-contracts v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-contracts)
+   Compiling gpgsign-cli v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-cli)
+   Compiling gpgsign-domain v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-domain)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.78s
+     Running unittests src/main.rs (target/debug/build/gpgsign-cli/46c00dfea9b2b6d4/out/gpgsign-46c00dfea9b2b6d4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/debug/build/gpgsign-cli/a4dadf55d9e87a79/out/cli-a4dadf55d9e87a79)
+
+running 6 tests
+test extra_arguments_cannot_be_silently_ignored ... ok
+test canonical_output_preserves_exact_fixture_bytes_without_newline ... ok
+test oversize_and_non_file_inputs_fail_before_parsing ... ok
+test duplicate_keys_and_invalid_domain_fail_without_document_or_path_echo ... ok
+test help_has_no_sign_or_publish_command ... ok
+test validation_never_claims_authority_or_signature_verification ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/gpgsign-contracts/7002cf175964daaa/out/gpgsign_contracts-7002cf175964daaa)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/contract_conformance.rs (target/debug/build/gpgsign-contracts/dddb4b3663541af7/out/contract_conformance-dddb4b3663541af7)
+
+running 25 tests
+test error_diagnostics_do_not_echo_untrusted_metadata_or_unknown_field_names ... ok
+test dco_duplicate_unsupported_bytes_and_identity_injection_are_rejected ... ok
+test dco_append_is_an_exact_transform_and_does_not_create_consent ... ok
+test commit_time_is_fixed_and_the_approval_window_is_exclusive ... ok
+test existing_and_absent_destination_anchor_rules_are_distinct ... ok
+test nil_ids_zero_oids_and_unsupported_object_formats_are_rejected ... ok
+test endpoint_locator_is_canonical_credential_free_and_matches_transport ... ok
+test original_signature_reuse_requires_unchanged_metadata_and_every_parent ... ok
+test git_ref_syntax_and_both_forms_of_self_mapping_are_rejected ... ok
+test raw_json_constructor_rejects_duplicate_fields_before_typed_deserialization ... ok
+test renewal_changes_authorization_digest_but_can_keep_the_exact_transform ... ok
+test publication_cannot_substitute_route_range_result_or_verification ... ok
+test selected_commits_are_an_exact_contiguous_prefix_of_the_observed_range ... ok
+test signing_modes_constrain_scope_and_sign_only_cannot_publish ... ok
+test source_and_destination_parent_chains_cannot_be_substituted ... ok
+test transform_descriptor_binds_actual_parent_and_matches_external_vector ... ok
+test nine_independent_external_vectors_match_exact_canonical_bytes_and_digests ... ok
+test validated_plan_retains_exact_bytes_and_uses_the_actual_policy_fixture_digest ... ok
+test verification_binds_exact_plan_profile_signers_range_and_time ... ok
+test omitted_null_and_unrecognized_variant_values_are_rejected ... ok
+test exact_raw_metadata_and_canonical_base64_are_preserved ... ok
+test every_signing_and_publication_leaf_changes_the_digest ... ok
+test every_object_rejects_positional_arrays_in_schema_field_order ... ok
+test every_string_field_rejects_externally_tagged_enum_object_aliases ... ok
+test every_object_rejects_unknown_fields_and_all_members_are_required ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/strict_json.rs (target/debug/build/gpgsign-contracts/470178e528c229ea/out/strict_json-470178e528c229ea)
+
+running 9 tests
+test canonical_bytes_match_the_restricted_unicode_and_escape_rules ... ok
+test duplicate_members_are_rejected_after_escape_decoding_at_every_depth ... ok
+test every_digest_domain_has_a_distinct_exact_prefix ... ok
+test invalid_utf8_bom_unpaired_surrogates_and_non_ascii_members_are_rejected ... ok
+test member_order_and_whitespace_do_not_change_content_but_array_order_does ... ok
+test exact_root_one_depth_boundary_is_shared_by_parser_and_serializer ... ok
+test malformed_documents_and_trailing_data_are_not_partially_accepted ... ok
+test integer_lexical_profile_is_checked_before_serde_discards_tokens ... ok
+test input_and_canonical_output_limits_are_both_enforced ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+
+     Running unittests src/lib.rs (target/debug/build/gpgsign-domain/d875b0e299bd7a9d/out/gpgsign_domain-d875b0e299bd7a9d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/endpoints.rs (target/debug/build/gpgsign-domain/4c55d110e5e0a5f7/out/endpoints-4c55d110e5e0a5f7)
+
+running 7 tests
+test credential_queries_fragments_and_encoded_or_helper_ambiguities_are_rejected ... ok
+test authorities_and_local_paths_fail_closed_on_unqualified_forms ... ok
+test endpoint_byte_budget_applies_before_normalization_and_canonical_input_is_exact ... ok
+test transports_are_only_canonical_strings ... ok
+test endpoint_identity_is_a_syntax_record_and_never_echoes_bad_inputs ... ok
+test approved_urls_normalize_only_scheme_host_default_port_and_trailing_slash ... ok
+test local_normalization_retains_case_and_exposes_explicit_identity_namespace ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/git_ref_parity.rs (target/debug/build/gpgsign-domain/b1c2dc9612fa3f01/out/git_ref_parity-b1c2dc9612fa3f01)
+
+running 4 tests
+test case_and_unicode_bytes_are_preserved_and_serde_revalidates ... ok
+test namespace_and_byte_budget_are_explicit_extra_domain_restrictions ... ok
+test head_ref_matches_real_git_for_synthetic_ref_syntax ... ok
+test every_non_nul_ascii_byte_matches_real_git_in_a_component ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/primitives.rs (target/debug/build/gpgsign-domain/f020706688202a12/out/primitives-f020706688202a12)
+
+running 14 tests
+test digest_domain_registry_has_exact_distinct_versioned_prefixes ... ok
+test base64_requires_padding_alphabet_and_zero_unused_bits ... ok
+test destination_absence_is_explicit_and_never_a_zero_oid ... ok
+test integer_deserialization_rejects_other_types_and_noninteger_tokens ... ok
+test object_name_deserialization_rejects_unknown_duplicate_or_mistyped_members ... ok
+test aliases_follow_exact_schema_case_and_byte_limits ... ok
+test integer_values_are_safe53_and_arithmetic_never_wraps ... ok
+test fingerprints_are_canonical_40_hex_with_explicit_config_normalization ... ok
+test digest_syntax_and_role_types_preserve_full_sha256_prefix ... ok
+test object_names_bind_algorithm_and_reserve_sha256_execution ... ok
+test opaque_git_bytes_round_trip_non_utf8_without_debug_content ... ok
+test uuid_ids_are_canonical_non_nil_and_type_specific ... ok
+test metadata_limit_applies_before_decode_and_on_decoded_size ... ok
+test oversized_and_malformed_inputs_never_escape_in_errors ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src/lib.rs (target/debug/build/gpgsign-git/64165e76a533b5eb/out/gpgsign_git-64165e76a533b5eb)
+
+running 6 tests
+test process::tests::process_fixture ... ignored, invoked only as an isolated subprocess by the process-tree tests
+test process::tests::executable_digest_is_rechecked_before_launch ... ok
+test process::tests::stderr_overflow_stops_the_process_without_returning_raw_output ... ok
+test process::tests::independent_pipe_drains_prevent_stdout_stderr_deadlock ... ok
+test process::tests::cancelling_the_future_kills_the_whole_process_group_or_job ... ok
+test process::tests::deadline_kills_descendants_that_would_otherwise_outlive_the_leader ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.71s
+
+     Running tests/read_engine.rs (target/debug/build/gpgsign-git/b3ffe5cb7fc06a69/out/read_engine-b3ffe5cb7fc06a69)
+
+running 16 tests
+test executable_profile_requires_an_absolute_file_and_validated_limits ... ok
+test configuration_includes_and_executable_hook_entries_are_rejected ... ok
+test empty_reference_directories_count_against_the_filesystem_budget ... ok
+test isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock ... ok
+test missing_tree_blob_is_rejected_but_gitlink_is_an_opaque_external_reference ... ok
+test dangling_symbolic_broken_and_packed_replacement_refs_are_not_hidden_by_git ... ok
+test symbolic_heads_are_rejected_even_when_the_target_is_valid ... ok
+test blob_size_message_size_and_ref_count_are_bounded ... ok
+test object_content_stored_under_the_wrong_oid_is_rejected ... ok
+test symlinked_objects_are_rejected ... ok
+test source_signature_is_data_and_unknown_headers_are_not_normalized ... ok
+test missing_history_wrong_base_and_invalid_selection_are_rejected ... ok
+test snapshot_pins_observed_object_without_moving_source_ref ... ok
+test unselected_merge_and_full_range_budget_cannot_be_hidden_by_prefix ... ok
+test raw_bytes_prefix_and_entire_observed_range_are_preserved ... ok
+test graph_indirection_shallow_and_promisor_markers_are_rejected ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.13s
+
+
+$ cargo test --workspace --doc --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
+   Doc-tests gpgsign_contracts
+
+running 1 test
+test crates/gpgsign-contracts/src/validation.rs - validation::ValidatedSigningPlan (line 378) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+   Doc-tests gpgsign_domain
+
+running 2 tests
+test crates/gpgsign-domain/src/lib.rs - (line 19) - compile fail ... ok
+test crates/gpgsign-domain/src/lib.rs - (line 13) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+   Doc-tests gpgsign_git
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+$ python tools/check_contracts.py
+Python 3.12.16; SQLite 3.53.1; jsonschema 4.26.0; PyYAML 6.0.3
+Static checks: 8 schemas, relative links, baseline IDs, toolchain pin PASS
+test_absence_is_distinct_from_present_destination (test_approval.ApprovalContractTests.test_absence_is_distinct_from_present_destination) ... ok
+test_all_golden_vectors_and_exact_canonical_bytes (test_approval.ApprovalContractTests.test_all_golden_vectors_and_exact_canonical_bytes) ... ok
+test_array_order_does_change_digest (test_approval.ApprovalContractTests.test_array_order_does_change_digest) ... ok
+test_dco_addition_is_an_exact_planned_transform (test_approval.ApprovalContractTests.test_dco_addition_is_an_exact_planned_transform) ... ok
+test_dco_duplicate_or_unsupported_bytes_rejected (test_approval.ApprovalContractTests.test_dco_duplicate_or_unsupported_bytes_rejected) ... ok
+test_document_size_and_depth_are_bounded (test_approval.ApprovalContractTests.test_document_size_and_depth_are_bounded) ... ok
+test_domains_are_not_interchangeable (test_approval.ApprovalContractTests.test_domains_are_not_interchangeable) ... ok
+test_duplicate_keys_including_escaped_names_rejected (test_approval.ApprovalContractTests.test_duplicate_keys_including_escaped_names_rejected) ... ok
+test_every_signing_and_publication_leaf_is_digest_bound (test_approval.ApprovalContractTests.test_every_signing_and_publication_leaf_is_digest_bound) ... ok
+test_fixed_commit_time_and_expiration_window (test_approval.ApprovalContractTests.test_fixed_commit_time_and_expiration_window) ... ok
+test_invalid_utf8_bom_surrogate_and_member_name_rejected (test_approval.ApprovalContractTests.test_invalid_utf8_bom_surrogate_and_member_name_rejected) ... ok
+test_known_restricted_canonical_encoding (test_approval.ApprovalContractTests.test_known_restricted_canonical_encoding) ... ok
+test_nil_identifiers_and_zero_oid_sentinels_rejected (test_approval.ApprovalContractTests.test_nil_identifiers_and_zero_oid_sentinels_rejected) ... ok
+test_numeric_profile_rejected_before_schema (test_approval.ApprovalContractTests.test_numeric_profile_rejected_before_schema) ... ok
+test_original_signature_reuse_requires_unchanged_parent (test_approval.ApprovalContractTests.test_original_signature_reuse_requires_unchanged_parent) ... ok
+test_prefix_selection_keeps_observed_head_but_is_exact (test_approval.ApprovalContractTests.test_prefix_selection_keeps_observed_head_but_is_exact) ... ok
+test_publication_cannot_change_destination_range_or_result (test_approval.ApprovalContractTests.test_publication_cannot_change_destination_range_or_result) ... ok
+test_raw_metadata_preserved_and_base64_unique (test_approval.ApprovalContractTests.test_raw_metadata_preserved_and_base64_unique) ... ok
+test_ref_self_mapping_and_git_metacharacters_rejected (test_approval.ApprovalContractTests.test_ref_self_mapping_and_git_metacharacters_rejected) ... ok
+test_renewal_can_retain_exact_prior_transform_but_changes_authorization (test_approval.ApprovalContractTests.test_renewal_can_retain_exact_prior_transform_but_changes_authorization) ... ok
+test_sha256_object_format_is_representable_but_not_executable_in_v1 (test_approval.ApprovalContractTests.test_sha256_object_format_is_representable_but_not_executable_in_v1) ... ok
+test_sign_only_has_no_publication_capability (test_approval.ApprovalContractTests.test_sign_only_has_no_publication_capability) ... ok
+test_source_and_destination_parent_chain_must_match (test_approval.ApprovalContractTests.test_source_and_destination_parent_chain_must_match) ... ok
+test_transform_binds_actual_parent_and_exact_metadata (test_approval.ApprovalContractTests.test_transform_binds_actual_parent_and_exact_metadata) ... ok
+test_unicode_values_are_not_normalized (test_approval.ApprovalContractTests.test_unicode_values_are_not_normalized) ... ok
+test_unknown_or_missing_fields_are_not_ignored (test_approval.ApprovalContractTests.test_unknown_or_missing_fields_are_not_ignored) ... ok
+test_verification_binds_the_supplied_immutable_profile (test_approval.ApprovalContractTests.test_verification_binds_the_supplied_immutable_profile) ... ok
+test_verification_cannot_substitute_signer_or_plan (test_approval.ApprovalContractTests.test_verification_cannot_substitute_signer_or_plan) ... ok
+test_whitespace_and_member_order_do_not_change_digest (test_approval.ApprovalContractTests.test_whitespace_and_member_order_do_not_change_digest) ... ok
+test_automatic_gate_requires_registered_policy_authority (test_config.ConfigurationTests.test_automatic_gate_requires_registered_policy_authority) ... ok
+test_bom_float_unicode_and_size_rejected (test_config.ConfigurationTests.test_bom_float_unicode_and_size_rejected) ... ok
+test_budget_ceiling_inheritance_and_consistency (test_config.ConfigurationTests.test_budget_ceiling_inheritance_and_consistency) ... ok
+test_case_collisions_and_overlapping_overrides_rejected (test_config.ConfigurationTests.test_case_collisions_and_overlapping_overrides_rejected) ... ok
+test_cycle_between_two_repositories_rejected (test_config.ConfigurationTests.test_cycle_between_two_repositories_rejected) ... ok
+test_depth_boundary_counts_root_as_one (test_config.ConfigurationTests.test_depth_boundary_counts_root_as_one) ... ok
+test_disabled_synthetic_fixture_is_valid (test_config.ConfigurationTests.test_disabled_synthetic_fixture_is_valid) ... ok
+test_duplicate_keys_and_yaml_extensions_fail_before_schema (test_config.ConfigurationTests.test_duplicate_keys_and_yaml_extensions_fail_before_schema) ... ok
+test_effective_modes_cannot_relax_disabled_gates (test_config.ConfigurationTests.test_effective_modes_cannot_relax_disabled_gates) ... ok
+test_effective_policy_golden_bytes_and_plan_reference (test_config.ConfigurationTests.test_effective_policy_golden_bytes_and_plan_reference) ... ok
+test_endpoint_credentials_and_helper_schemes_rejected (test_config.ConfigurationTests.test_endpoint_credentials_and_helper_schemes_rejected) ... ok
+test_missing_profile_and_duplicate_alias_fail (test_config.ConfigurationTests.test_missing_profile_and_duplicate_alias_fail) ... ok
+test_normalization_is_idempotent_and_duration_equivalent (test_config.ConfigurationTests.test_normalization_is_idempotent_and_duration_equivalent) ... ok
+test_protected_ref_capture_and_bad_ref_rejected (test_config.ConfigurationTests.test_protected_ref_capture_and_bad_ref_rejected) ... ok
+test_retry_and_expiry_ranges (test_config.ConfigurationTests.test_retry_and_expiry_ranges) ... ok
+test_unconfigured_template_is_not_deployable (test_config.ConfigurationTests.test_unconfigured_template_is_not_deployable) ... ok
+test_unimplemented_provider_and_features_fail (test_config.ConfigurationTests.test_unimplemented_provider_and_features_fail) ... ok
+test_unknown_field_and_relaxed_hard_denial_fail (test_config.ConfigurationTests.test_unknown_field_and_relaxed_hard_denial_fail) ... ok
+test_yaml_and_json_same_semantics (test_config.ConfigurationTests.test_yaml_and_json_same_semantics) ... ok
+test_yaml_boolean_resolution_is_explicit (test_config.ConfigurationTests.test_yaml_boolean_resolution_is_explicit) ... ok
+test_client_cannot_assert_actor_or_verified_result (test_ipc.IpcContractTests.test_client_cannot_assert_actor_or_verified_result) ... ok
+test_dco_attestation_is_explicit_and_not_part_of_rejection (test_ipc.IpcContractTests.test_dco_attestation_is_explicit_and_not_part_of_rejection) ... ok
+test_depth_limit_is_enforced_by_reference_decoder (test_ipc.IpcContractTests.test_depth_limit_is_enforced_by_reference_decoder) ... ok
+test_digest_and_uuid_encoding_are_exact (test_ipc.IpcContractTests.test_digest_and_uuid_encoding_are_exact) ... ok
+test_document_requests_are_bounded_and_not_filesystem_paths (test_ipc.IpcContractTests.test_document_requests_are_bounded_and_not_filesystem_paths) ... ok
+test_error_cannot_include_secret_or_undeclared_payload (test_ipc.IpcContractTests.test_error_cannot_include_secret_or_undeclared_payload) ... ok
+test_float_nan_and_unsafe_integer_rejected_before_schema (test_ipc.IpcContractTests.test_float_nan_and_unsafe_integer_rejected_before_schema) ... ok
+test_invalid_utf8_bom_duplicate_members_and_surrogates_are_rejected (test_ipc.IpcContractTests.test_invalid_utf8_bom_duplicate_members_and_surrogates_are_rejected) ... ok
+test_mutation_needs_operation_id_and_expected_revision (test_ipc.IpcContractTests.test_mutation_needs_operation_id_and_expected_revision) ... ok
+test_pagination_and_sequences_are_bounded (test_ipc.IpcContractTests.test_pagination_and_sequences_are_bounded) ... ok
+test_recovery_and_monitor_states_are_representable (test_ipc.IpcContractTests.test_recovery_and_monitor_states_are_representable) ... ok
+test_response_chunks_have_explicit_completion_and_byte_encoding (test_ipc.IpcContractTests.test_response_chunks_have_explicit_completion_and_byte_encoding) ... ok
+test_schema_is_valid_and_hello_is_versioned (test_ipc.IpcContractTests.test_schema_is_valid_and_hello_is_versioned) ... ok
+test_signing_and_publication_have_distinct_digest_requirements (test_ipc.IpcContractTests.test_signing_and_publication_have_distinct_digest_requirements) ... ok
+test_unknown_method_and_unknown_parameter_are_rejected (test_ipc.IpcContractTests.test_unknown_method_and_unknown_parameter_are_rejected) ... ok
+test_zero_oversized_and_truncated_frames_are_rejected (test_ipc.IpcContractTests.test_zero_oversized_and_truncated_frames_are_rejected) ... ok
+test_approval_is_bound_to_exact_plan_and_window (test_persistence.PersistenceContractTests.test_approval_is_bound_to_exact_plan_and_window) ... ok
+test_audit_sequence_and_previous_hash_are_append_only (test_persistence.PersistenceContractTests.test_audit_sequence_and_previous_hash_are_append_only) ... ok
+test_conclusive_non_application_can_enable_reauthorized_retry (test_persistence.PersistenceContractTests.test_conclusive_non_application_can_enable_reauthorized_retry) ... ok
+test_duplicate_destination_and_endpoint_alias_block (test_persistence.PersistenceContractTests.test_duplicate_destination_and_endpoint_alias_block) ... ok
+test_file_reopen_retains_unknown_intent_and_writer_lock (test_persistence.PersistenceContractTests.test_file_reopen_retains_unknown_intent_and_writer_lock) ... ok
+test_global_pause_and_stale_control_revision_block_new_effect (test_persistence.PersistenceContractTests.test_global_pause_and_stale_control_revision_block_new_effect) ... ok
+test_intent_and_job_state_transaction_rolls_back_together (test_persistence.PersistenceContractTests.test_intent_and_job_state_transaction_rolls_back_together) ... ok
+test_ipc_mutation_receipt_is_scoped_and_immutable (test_persistence.PersistenceContractTests.test_ipc_mutation_receipt_is_scoped_and_immutable) ... ok
+test_operation_digest_golden_vector_distinguishes_retry_attempts (test_persistence.PersistenceContractTests.test_operation_digest_golden_vector_distinguishes_retry_attempts) ... ok
+test_plan_cannot_mutate_delete_or_replace (test_persistence.PersistenceContractTests.test_plan_cannot_mutate_delete_or_replace) ... ok
+test_plan_epoch_binding_and_oid_contract (test_persistence.PersistenceContractTests.test_plan_epoch_binding_and_oid_contract) ... ok
+test_provisional_sign_result_is_retained_before_aggregate_mapping (test_persistence.PersistenceContractTests.test_provisional_sign_result_is_retained_before_aggregate_mapping) ... ok
+test_publication_approval_cannot_cross_signing_plans (test_persistence.PersistenceContractTests.test_publication_approval_cannot_cross_signing_plans) ... ok
+test_publication_claim_survives_uncertainty_and_checks_result_oid (test_persistence.PersistenceContractTests.test_publication_claim_survives_uncertainty_and_checks_result_oid) ... ok
+test_publication_requires_evidence_for_the_same_plan_and_head (test_persistence.PersistenceContractTests.test_publication_requires_evidence_for_the_same_plan_and_head) ... ok
+test_result_cannot_hide_oid_algorithm_or_claim_wrong_old_state (test_persistence.PersistenceContractTests.test_result_cannot_hide_oid_algorithm_or_claim_wrong_old_state) ... ok
+test_revoked_or_expired_authorization_prevents_new_intent (test_persistence.PersistenceContractTests.test_revoked_or_expired_authorization_prevents_new_intent) ... ok
+test_revoked_plan_prevents_new_intent (test_persistence.PersistenceContractTests.test_revoked_plan_prevents_new_intent) ... ok
+test_route_and_epoch_anchors_are_immutable (test_persistence.PersistenceContractTests.test_route_and_epoch_anchors_are_immutable) ... ok
+test_schema_is_strict_and_foreign_keys_are_enabled (test_persistence.PersistenceContractTests.test_schema_is_strict_and_foreign_keys_are_enabled) ... ok
+test_sign_only_approval_does_not_authorize_publication (test_persistence.PersistenceContractTests.test_sign_only_approval_does_not_authorize_publication) ... ok
+test_stale_state_compare_and_swap_cannot_advance_job (test_persistence.PersistenceContractTests.test_stale_state_compare_and_swap_cannot_advance_job) ... ok
+test_unresolved_effect_prevents_retry_or_terminal_state (test_persistence.PersistenceContractTests.test_unresolved_effect_prevents_retry_or_terminal_state) ... ok
+
+----------------------------------------------------------------------
+Ran 88 tests in 0.784s
+
+OK
+Independent checker runtime: Node v24.22.3
+Independent Node canonical/digest checks: 9 passed
+PHASE 0 CONTRACT CHECKS PASS. No daemon/OS/GPG/runtime acceptance claimed.
+
+$ python tools/check_rust_contracts.py
+Rust CLI interoperability PASS: 9 vectors, 3 plans, 16 rejected inputs, 4 canonical boundary cases
+
+$ cargo build --release --workspace --locked
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling memchr v2.8.3
+   Compiling serde_core v1.0.229
+   Compiling typenum v1.20.1
+   Compiling futures-sink v0.3.34
+   Compiling futures-core v0.3.34
+   Compiling serde v1.0.229
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-task v0.3.34
+   Compiling futures-channel v0.3.34
+   Compiling const-oid v0.10.3
+   Compiling slab v0.4.12
+   Compiling zmij v1.0.23
+   Compiling bitflags v2.13.2
+   Compiling cfg_aliases v0.2.2
+   Compiling futures-io v0.3.34
+   Compiling nix v0.32.0
+   Compiling cpufeatures v0.3.1
+   Compiling serde_json v1.0.154
+   Compiling base64 v0.23.1
+   Compiling getrandom v0.4.3
+   Compiling rustix v1.1.6
+   Compiling bytes v1.12.2
+   Compiling syn v3.0.10
+   Compiling hybrid-array v0.4.15
+   Compiling linux-raw-sys v0.12.1
+   Compiling itoa v1.0.19
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.2
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling digest v0.11.3
+   Compiling sha2 v0.11.3
+   Compiling indexmap v2.14.2
+   Compiling errno v0.3.15
+   Compiling mio v1.2.5
+   Compiling signal-hook-registry v1.4.8
+   Compiling tempfile v3.27.0
+   Compiling serde_derive v1.0.229
+   Compiling futures-macro v0.3.34
+   Compiling tokio-macros v2.7.2
+   Compiling tokio v1.54.1
+   Compiling futures-util v0.3.34
+   Compiling gpgsign-domain v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-domain)
+   Compiling futures-executor v0.3.34
+   Compiling gpgsign-contracts v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-contracts)
+   Compiling futures v0.3.34
+   Compiling process-wrap v11.0.0
+   Compiling gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+   Compiling gpgsign-cli v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-cli)
+    Finished `release` profile [optimized] target(s) in 23.01s
+
+$ cargo deny --locked check advisories bans licenses sources
+warning[duplicate]: found 2 duplicate entries for crate 'syn'
+   ┌─ /workspace/scratch/993819eda35c/GPGsignSystem/Cargo.lock:51:1
+   │
+51 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
+52 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+   │
+   ├ syn v2.0.119
+     ├── windows-implement v0.60.2
+     │   └── windows-core v0.62.2
+     │       ├── windows v0.62.2
+     │       │   └── process-wrap v11.0.0
+     │       │       └── gpgsign-git v0.3.0
+     │       ├── windows-collections v0.3.2
+     │       │   └── windows v0.62.2 (*)
+     │       ├── windows-future v0.3.2
+     │       │   └── windows v0.62.2 (*)
+     │       └── windows-numerics v0.3.1
+     │           └── windows v0.62.2 (*)
+     └── windows-interface v0.59.3
+         └── windows-core v0.62.2 (*)
+   ├ syn v3.0.10
+     ├── futures-macro v0.3.34
+     │   └── futures-util v0.3.34
+     │       ├── futures v0.3.34
+     │       │   └── process-wrap v11.0.0
+     │       │       └── gpgsign-git v0.3.0
+     │       └── futures-executor v0.3.34
+     │           └── futures v0.3.34 (*)
+     ├── serde_derive v1.0.229
+     │   └── serde v1.0.229
+     │       ├── gpgsign-contracts v0.3.0
+     │       │   └── gpgsign-cli v0.3.0
+     │       └── gpgsign-domain v0.3.0
+     │           ├── gpgsign-cli v0.3.0 (*)
+     │           ├── gpgsign-contracts v0.3.0 (*)
+     │           └── gpgsign-git v0.3.0 (*)
+     └── tokio-macros v2.7.2
+         └── tokio v1.54.1
+             ├── gpgsign-git v0.3.0 (*)
+             └── process-wrap v11.0.0 (*)
+
+advisories ok, bans ok, licenses ok, sources ok
+
+$ git diff --check
+[exit status 0; no diagnostics]
+
+$ git diff --cached --check
+[exit status 0; no diagnostics]

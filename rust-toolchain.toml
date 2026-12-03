@@ -1,4 +1,4 @@
-# Phase 0 implementation target; no Rust application exists at this baseline.
+# CORE-01 workspace toolchain; updates require deliberate qualification.
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"

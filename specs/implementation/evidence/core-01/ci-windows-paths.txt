@@ -1,0 +1,100 @@
+Windows Git path investigation, 2026-12-03
+Commit: a955f181278d66b81d07adccccd9ddba3d387ee3954f0c928bf9b28c03b9bcb7
+Rust run: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47067745299
+Windows job: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47067745299/job/144119000381
+
+Windows formatting, Clippy and debug build passed. Domain, contract, CLI and
+process-control tests passed. Fourteen Git integration cases failed at the shared
+managed-store creation path with ProcessFailed; only the executable-admission
+case passed. Documentation, CLI interoperability and release steps were skipped.
+No Windows runtime PASS is inferred from successful cross-compilation.
+
+Representative failure (ANSI formatting removed):
+2026-12-03T08:36:12.5260930Z ---- empty_reference_directories_count_against_the_filesystem_budget stdout ----
+2026-12-03T08:36:12.5261357Z
+2026-12-03T08:36:12.5261790Z thread 'empty_reference_directories_count_against_the_filesystem_budget' (7832) panicked at crates\gpgsign-git\tests\read_engine.rs:39:14:
+2026-12-03T08:36:12.5262488Z called `Result::unwrap()` on an `Err` value: ProcessFailed
+2026-12-03T08:36:12.5262944Z note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-03T08:36:12.5263248Z
+
+Observed test summaries:
+2026-12-03T08:36:05.8790730Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-03T08:36:05.9293982Z test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+2026-12-03T08:36:05.9419770Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-03T08:36:06.2659413Z test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+2026-12-03T08:36:07.6436726Z test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.36s
+2026-12-03T08:36:07.6562960Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-03T08:36:07.6692149Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-03T08:36:10.2401561Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+2026-12-03T08:36:10.3627976Z test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+2026-12-03T08:36:12.0842174Z test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.71s
+2026-12-03T08:36:12.5312134Z test result: FAILED. 1 passed; 14 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+2026-12-03T08:36:12.5313404Z error: test failed, to rerun pass `-p gpgsign-git --test read_engine`
+
+Targeted local verification after the Git path adapter:
+
+Git-boundary Windows path adapter: Linux runtime and Windows-target lint checks.
+Actual subprocess output. Windows-target Clippy is not Windows execution evidence.
+Working directory: /workspace/scratch/993819eda35c/GPGsignSystem
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo fmt -p gpgsign-git
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo clippy -p gpgsign-git --all-targets --locked -- -D warnings
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.21s
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo test -p gpgsign-git --locked
+   Compiling gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.50s
+     Running unittests src/lib.rs (target/debug/build/gpgsign-git/64165e76a533b5eb/out/gpgsign_git-64165e76a533b5eb)
+
+running 10 tests
+test paths::tests::windows_namespaces_and_relative_spellings_fail_closed ... ok
+test paths::tests::windows_path_limit_counts_utf16_units ... ok
+test paths::tests::ambiguous_windows_components_fail_before_prefix_removal ... ok
+test paths::tests::safe_windows_drive_spellings_preserve_the_path_bytes ... ok
+test process::tests::process_fixture ... ignored, invoked only as an isolated subprocess by the process-tree tests
+test process::tests::executable_digest_is_rechecked_before_launch ... ok
+test process::tests::stderr_overflow_stops_the_process_without_returning_raw_output ... ok
+test process::tests::independent_pipe_drains_prevent_stdout_stderr_deadlock ... ok
+test process::tests::cancelling_the_future_kills_the_whole_process_group_or_job ... ok
+test process::tests::deadline_kills_descendants_that_would_otherwise_outlive_the_leader ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.70s
+
+     Running tests/read_engine.rs (target/debug/build/gpgsign-git/b3ffe5cb7fc06a69/out/read_engine-b3ffe5cb7fc06a69)
+
+running 16 tests
+test executable_profile_requires_an_absolute_file_and_validated_limits ... ok
+test empty_reference_directories_count_against_the_filesystem_budget ... ok
+test configuration_includes_and_executable_hook_entries_are_rejected ... ok
+test isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock ... ok
+test dangling_symbolic_broken_and_packed_replacement_refs_are_not_hidden_by_git ... ok
+test blob_size_message_size_and_ref_count_are_bounded ... ok
+test object_content_stored_under_the_wrong_oid_is_rejected ... ok
+test raw_bytes_prefix_and_entire_observed_range_are_preserved ... ok
+test symbolic_heads_are_rejected_even_when_the_target_is_valid ... ok
+test symlinked_objects_are_rejected ... ok
+test missing_tree_blob_is_rejected_but_gitlink_is_an_opaque_external_reference ... ok
+test source_signature_is_data_and_unknown_headers_are_not_normalized ... ok
+test missing_history_wrong_base_and_invalid_selection_are_rejected ... ok
+test snapshot_pins_observed_object_without_moving_source_ref ... ok
+test unselected_merge_and_full_range_budget_cannot_be_hidden_by_prefix ... ok
+test graph_indirection_shallow_and_promisor_markers_are_rejected ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.69s
+
+   Doc-tests gpgsign_git
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo clippy -p gpgsign-git --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.01s
+Exit code: 0

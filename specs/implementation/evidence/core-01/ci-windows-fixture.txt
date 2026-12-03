@@ -1,0 +1,117 @@
+Windows fixture follow-up, 2026-12-03
+Commit: 79b8d7a3289c030eb3e89b1c3e57eab5d45356d1b2546718962fce725e32037e
+Rust run: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47067132414
+Windows job: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47067132414/job/144116912626
+
+The Unix-only builder mutability issue was corrected. Windows then reached
+compilation/lint of the read-engine test fixture and rejected set_readonly(false).
+No downstream Windows runtime, doctest or release step passed in this failed job.
+Ubuntu Rust validation and the dependency job passed on this revision.
+
+Diagnostic excerpt (ANSI formatting removed):
+2026-12-03T08:31:29.8129401Z error: call to `set_readonly` with argument `false`
+2026-12-03T08:31:29.8131003Z    --> crates\gpgsign-git\tests\read_engine.rs:591:9
+2026-12-03T08:31:29.8131758Z     |
+2026-12-03T08:31:29.8132424Z 591 |         permissions.set_readonly(false);
+2026-12-03T08:31:29.8133306Z     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-12-03T08:31:29.8133951Z     |
+2026-12-03T08:31:29.8134780Z     = note: on Unix platforms this results in the file being world writable
+2026-12-03T08:31:29.8136165Z     = help: you can set the desired permissions using `PermissionsExt`. For more information, see
+2026-12-03T08:31:29.8137194Z             https://doc.rust-lang.org/std/os/unix/fs/trait.PermissionsExt.html
+2026-12-03T08:31:29.8138698Z     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#permissions_set_readonly_false
+2026-12-03T08:31:29.8141417Z     = note: `-D clippy::permissions-set-readonly-false` implied by `-D warnings`
+2026-12-03T08:31:29.8142718Z     = help: to override `-D warnings` add `#[allow(clippy::permissions_set_readonly_false)]`
+2026-12-03T08:31:29.8143395Z
+2026-12-03T08:31:29.8383405Z error: could not compile `gpgsign-git` (test "read_engine") due to 1 previous error
+2026-12-03T08:31:29.9911995Z ##[error]Process completed with exit code 1.
+2026-12-03T08:31:30.0188085Z Post job cleanup.
+2026-12-03T08:31:30.2336340Z [command]"C:\Program Files\Git\bin\git.exe" version
+
+Targeted local verification after the fixture correction:
+
+Targeted Linux checks after the Windows permissions fixture lint fix.
+This captures the actual command output; Windows runtime validation remains pending.
+Working directory: /workspace/scratch/993819eda35c/GPGsignSystem
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo fmt -p gpgsign-git
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo clippy -p gpgsign-git --all-targets -- -D warnings
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.50s
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo test -p gpgsign-git --test read_engine object_content_stored_under_the_wrong_oid_is_rejected -- --exact
+   Compiling gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.89s
+     Running tests/read_engine.rs (target/debug/build/gpgsign-git/b3ffe5cb7fc06a69/out/read_engine-b3ffe5cb7fc06a69)
+
+running 1 test
+test object_content_stored_under_the_wrong_oid_is_rejected ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 3.83s
+
+Exit code: 0
+
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+    Checking memchr v2.8.3
+   Compiling serde_core v1.0.229
+    Checking windows-link v0.2.1
+   Compiling serde v1.0.229
+    Checking typenum v1.20.1
+    Checking base64 v0.23.1
+   Compiling zmij v1.0.23
+    Checking cfg-if v1.0.5
+   Compiling serde_json v1.0.154
+    Checking const-oid v0.10.3
+    Checking itoa v1.0.19
+    Checking cpufeatures v0.3.1
+    Checking windows-strings v0.5.1
+    Checking windows-sys v0.61.2
+    Checking windows-result v0.4.1
+   Compiling getrandom v0.4.3
+    Checking pin-project-lite v0.2.19
+    Checking futures-sink v0.3.34
+    Checking futures-core v0.3.34
+    Checking futures-task v0.3.34
+    Checking futures-io v0.3.34
+    Checking futures-channel v0.3.34
+    Checking slab v0.4.12
+    Checking windows-threading v0.2.1
+    Checking fastrand v2.5.0
+    Checking once_cell v1.21.4
+    Checking equivalent v1.0.3
+    Checking bytes v1.12.2
+    Checking hashbrown v0.17.2
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+    Checking hybrid-array v0.4.15
+    Checking indexmap v2.14.2
+    Checking block-buffer v0.12.1
+    Checking crypto-common v0.2.2
+    Checking tempfile v3.27.0
+    Checking mio v1.2.5
+    Checking digest v0.11.3
+    Checking sha2 v0.11.3
+   Compiling serde_derive v1.0.229
+   Compiling futures-macro v0.3.34
+   Compiling tokio-macros v2.7.2
+   Compiling windows-implement v0.60.2
+   Compiling windows-interface v0.59.3
+    Checking tokio v1.54.1
+    Checking windows-core v0.62.2
+    Checking futures-util v0.3.34
+    Checking windows-numerics v0.3.1
+    Checking windows-future v0.3.2
+    Checking windows-collections v0.3.2
+    Checking windows v0.62.2
+    Checking gpgsign-domain v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-domain)
+    Checking gpgsign-contracts v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-contracts)
+    Checking futures-executor v0.3.34
+    Checking futures v0.3.34
+    Checking process-wrap v11.0.0
+    Checking gpgsign-cli v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-cli)
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.89s

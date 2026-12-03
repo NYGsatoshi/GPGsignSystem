@@ -127,7 +127,7 @@ def endpoint_identity(locator):
     except ValueError as exc:
         raise ConfigError("invalid endpoint URL") from exc
     if (p.scheme not in {"https", "ssh"} or not p.hostname or p.password is not None
-            or p.query or p.fragment or not p.path or p.path == "/"
+            or '?' in locator or '#' in locator or not p.path or p.path == "/"
             or (p.scheme == "https" and p.username is not None)
             or any(ord(c) <= 32 or ord(c) >= 127 for c in locator)
             or '%' in locator or '\\' in locator):

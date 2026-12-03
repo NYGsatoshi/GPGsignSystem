@@ -2,8 +2,12 @@
 
 Status: FND-01's detailed contract baseline is delivered in the
 [Phase 0 package](phase-0/README.md). Its reference validation evidence is
-[recorded separately](phase-0/validation-2026-12-03.md). CORE-01 and later product
-work packages are not implemented; no runtime acceptance is claimed.
+[recorded separately](phase-0/validation-2026-12-03.md). The
+[first CORE-01 increment](implementation/core-01.md) implements Rust domain and
+document contracts, a diagnostic CLI and managed-store Git reads. CORE-01 remains
+in progress because generic source ingestion and production storage/platform
+admission are not complete. Later product work packages remain unimplemented;
+no complete AT/ST product acceptance case is claimed.
 
 | Phase | Work package | Dependencies | Exit |
 |---|---|---|---|
