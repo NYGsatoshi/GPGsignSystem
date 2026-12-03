@@ -1,0 +1,19 @@
+//! Read-only Git diagnostics for explicitly trusted, isolated managed stores.
+//!
+//! The host must provide a private application directory. Windows owner/DACL
+//! admission is a separate, still-unqualified daemon gate; these diagnostics do
+//! not grant signing/publication or arbitrary repository enrollment authority.
+
+mod engine;
+mod error;
+mod limits;
+mod object;
+mod process;
+mod store;
+
+pub use engine::{GitEngine, RefObservation, Snapshot};
+pub use error::{GitError, Result};
+pub use limits::GitLimits;
+pub use object::{Commit, LinearRange};
+pub use process::TrustedGit;
+pub use store::ManagedStore;

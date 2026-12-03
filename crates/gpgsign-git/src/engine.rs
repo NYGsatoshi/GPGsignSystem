@@ -1,0 +1,581 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    path::Path,
+};
+
+use gpgsign_domain::{GitOid, HeadRef};
+use tokio::time::timeout;
+
+use crate::{
+    Commit, GitError, GitLimits, LinearRange, ManagedStore, Result, TrustedGit,
+    object::{EntryKind, parse_commit, parse_oid, parse_tree},
+    process::{Runner, args},
+};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefObservation {
+    reference: HeadRef,
+    oid: GitOid,
+}
+
+impl RefObservation {
+    pub fn reference(&self) -> &HeadRef {
+        &self.reference
+    }
+    pub fn oid(&self) -> &GitOid {
+        &self.oid
+    }
+}
+
+/// Reachability pin for exact observed bytes. This is not an approval or signature.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Snapshot {
+    source_ref: HeadRef,
+    head: GitOid,
+    private_ref: String,
+}
+
+impl Snapshot {
+    pub fn source_ref(&self) -> &HeadRef {
+        &self.source_ref
+    }
+    pub fn head(&self) -> &GitOid {
+        &self.head
+    }
+    pub fn private_ref(&self) -> &str {
+        &self.private_ref
+    }
+}
+
+/// Only typed, read-only repository operations and private retention refs exist.
+/// Network transports, arbitrary repository enrollment, signing and publication
+/// have no executable entry point in this crate.
+#[derive(Clone)]
+pub struct GitEngine {
+    runner: Runner,
+    limits: GitLimits,
+}
+
+impl GitEngine {
+    pub fn new(git: TrustedGit, limits: GitLimits) -> Result<Self> {
+        limits.validate()?;
+        Ok(Self {
+            runner: Runner::new(git, limits.clone()),
+            limits,
+        })
+    }
+
+    pub async fn create_store(&self, path: impl AsRef<Path>) -> Result<ManagedStore> {
+        timeout(
+            self.limits.operation_timeout,
+            self.create_store_internal(path.as_ref()),
+        )
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    async fn create_store_internal(&self, path: &Path) -> Result<ManagedStore> {
+        let store = ManagedStore::prepare(path)?;
+        let arguments = vec![
+            OsString::from("init"),
+            OsString::from("--bare"),
+            OsString::from("--object-format=sha1"),
+            OsString::from("--initial-branch=main"),
+            OsString::from(format!(
+                "--template={}",
+                store.path().join("empty").display()
+            )),
+            OsString::from("--"),
+            store.git_dir().as_os_str().to_owned(),
+        ];
+        let output = self
+            .runner
+            .git(store.path(), None, &arguments, None, 4096)
+            .await?;
+        if !output.status.success() {
+            return Err(GitError::ProcessFailed);
+        }
+        store.finish_initialization()?;
+        store.validate(&self.limits)?;
+        self.verify_store_format(&store).await?;
+        Ok(store)
+    }
+
+    pub async fn open_store(&self, path: impl AsRef<Path>) -> Result<ManagedStore> {
+        timeout(self.limits.operation_timeout, async {
+            let store = ManagedStore::open(path.as_ref(), &self.limits)?;
+            self.verify_store_format(&store).await?;
+            self.refs_internal(&store).await?;
+            Ok(store)
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    pub async fn version(&self, store: &ManagedStore) -> Result<String> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        let bytes = self
+            .command(store, &args(&["--version"]), None, 256)
+            .await?;
+        let value = std::str::from_utf8(&bytes)
+            .map_err(|_| GitError::ProcessFailed)?
+            .trim();
+        if !value.starts_with("git version ") || value.chars().any(char::is_control) {
+            return Err(GitError::ProcessFailed);
+        }
+        Ok(value.to_owned())
+    }
+
+    pub async fn list_heads(&self, store: &ManagedStore) -> Result<Vec<RefObservation>> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            Ok(self
+                .refs_internal(store)
+                .await?
+                .into_iter()
+                .filter_map(|(reference, oid)| {
+                    HeadRef::new(&reference)
+                        .ok()
+                        .map(|reference| RefObservation { reference, oid })
+                })
+                .collect())
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    pub async fn resolve_head(&self, store: &ManagedStore, reference: &HeadRef) -> Result<GitOid> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            self.resolve_internal(store, reference).await
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Parse exact metadata and validate the referenced tree/blob closure. Parent
+    /// ancestry is a separate inspect_range check, not implied by this method.
+    pub async fn read_commit(&self, store: &ManagedStore, oid: &GitOid) -> Result<Commit> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let commit = self.commit_internal(store, oid, &mut budget).await?;
+            self.validate_trees(store, vec![commit.tree.clone()], &mut budget)
+                .await?;
+            Ok(commit)
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Validate every commit from observed head back to the fixed base, including
+    /// commits beyond the selected prefix. No moving merge-base inference occurs.
+    pub async fn inspect_range(
+        &self,
+        store: &ManagedStore,
+        base: &GitOid,
+        observed_head: &GitOid,
+        selected_count: usize,
+    ) -> Result<LinearRange> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        if selected_count == 0 || selected_count > self.limits.max_commits {
+            return Err(GitError::InvalidSelection);
+        }
+        base.require_v1()
+            .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        observed_head
+            .require_v1()
+            .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let base_commit = self.commit_internal(store, base, &mut budget).await?;
+            if base == observed_head {
+                return Err(GitError::NoChanges);
+            }
+            let mut current = observed_head.clone();
+            let mut seen = BTreeSet::new();
+            let mut commits = Vec::new();
+            while &current != base {
+                if commits.len() >= self.limits.max_commits {
+                    return Err(GitError::BudgetExceeded);
+                }
+                if !seen.insert(current.clone()) {
+                    return Err(GitError::InvalidObject);
+                }
+                let commit = self.commit_internal(store, &current, &mut budget).await?;
+                match commit.parents.as_slice() {
+                    [parent] => current = parent.clone(),
+                    [] => return Err(GitError::BaseNotAncestor),
+                    _ => return Err(GitError::HistoryNotLinear),
+                }
+                commits.push(commit);
+            }
+            if selected_count > commits.len() {
+                return Err(GitError::InvalidSelection);
+            }
+            let trees = std::iter::once(base_commit.tree)
+                .chain(commits.iter().map(|commit| commit.tree.clone()))
+                .collect();
+            self.validate_trees(store, trees, &mut budget).await?;
+            commits.reverse();
+            Ok(LinearRange {
+                base: base.clone(),
+                observed_head: observed_head.clone(),
+                commits,
+                selected_count,
+            })
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Pin the exact current head inside this managed store. No objects are
+    /// fetched, no source branch is modified, and no external ref is published.
+    pub async fn capture_snapshot(
+        &self,
+        store: &ManagedStore,
+        reference: &HeadRef,
+    ) -> Result<Snapshot> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            if self.refs_internal(store).await?.len() >= self.limits.max_refs {
+                return Err(GitError::BudgetExceeded);
+            }
+            let head = self.resolve_internal(store, reference).await?;
+            let mut budget = ObjectBudget::default();
+            let commit = self.commit_internal(store, &head, &mut budget).await?;
+            self.validate_trees(store, vec![commit.tree], &mut budget)
+                .await?;
+            let unique = tempfile::Builder::new()
+                .prefix("snapshot-")
+                .tempfile_in(store.path().join("temp"))?;
+            let name = unique
+                .path()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or(GitError::InvalidInput)?;
+            let private_ref = format!("refs/gpgsignsystem/snapshots/{name}");
+            let input = format!("create {private_ref} {}\n", head.hex());
+            self.command(
+                store,
+                &args(&["update-ref", "--no-deref", "--stdin"]),
+                Some(input.as_bytes()),
+                4096,
+            )
+            .await?;
+            let refs = self.refs_internal(store).await?;
+            if refs.get(&private_ref) != Some(&head) || refs.get(reference.as_str()) != Some(&head)
+            {
+                // Retain the pin for recovery; never replace an observed object.
+                return Err(GitError::SourceChanged);
+            }
+            Ok(Snapshot {
+                source_ref: reference.clone(),
+                head,
+                private_ref,
+            })
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    async fn verify_store_format(&self, store: &ManagedStore) -> Result<()> {
+        let value = self
+            .command(
+                store,
+                &args(&["rev-parse", "--show-object-format=storage"]),
+                None,
+                128,
+            )
+            .await?;
+        if value != b"sha1\n" {
+            return Err(GitError::UnsupportedObjectFormat);
+        }
+        let value = self
+            .command(
+                store,
+                &args(&["rev-parse", "--is-bare-repository"]),
+                None,
+                128,
+            )
+            .await?;
+        if value != b"true\n" {
+            return Err(GitError::InvalidStore);
+        }
+        Ok(())
+    }
+
+    async fn resolve_internal(&self, store: &ManagedStore, reference: &HeadRef) -> Result<GitOid> {
+        self.command(
+            store,
+            &args(&["check-ref-format", reference.as_str()]),
+            None,
+            128,
+        )
+        .await
+        .map_err(|error| {
+            if error == GitError::ProcessFailed {
+                GitError::InvalidRef
+            } else {
+                error
+            }
+        })?;
+        let oid = self
+            .refs_internal(store)
+            .await?
+            .get(reference.as_str())
+            .cloned()
+            .ok_or(GitError::MissingRef)?;
+        let (kind, _) = self.object_header(store, &oid).await?;
+        if kind != "commit" {
+            return Err(GitError::WrongObjectType);
+        }
+        Ok(oid)
+    }
+
+    async fn refs_internal(&self, store: &ManagedStore) -> Result<BTreeMap<String, GitOid>> {
+        let count = format!("--count={}", self.limits.max_refs + 1);
+        let value = self
+            .command(
+                store,
+                &args(&[
+                    "for-each-ref",
+                    &count,
+                    "--format=%(refname)%00%(objectname)%00%(symref)",
+                ]),
+                None,
+                (self.limits.max_refs + 1) * 2200,
+            )
+            .await?;
+        let mut result = BTreeMap::new();
+        for line in value
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            if result.len() >= self.limits.max_refs {
+                return Err(GitError::BudgetExceeded);
+            }
+            let parts: Vec<_> = line.split(|byte| *byte == 0).collect();
+            if parts.len() != 3 {
+                return Err(GitError::InvalidRef);
+            }
+            if !parts[2].is_empty() {
+                return Err(GitError::SymbolicRef);
+            }
+            let reference = std::str::from_utf8(parts[0]).map_err(|_| GitError::InvalidRef)?;
+            if reference.starts_with("refs/heads/") {
+                HeadRef::new(reference).map_err(|_| GitError::InvalidRef)?;
+            } else if !reference
+                .strip_prefix("refs/gpgsignsystem/snapshots/")
+                .is_some_and(|suffix| {
+                    !suffix.is_empty()
+                        && suffix.len() < 128
+                        && suffix
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                })
+            {
+                return Err(GitError::ForbiddenRepositoryState);
+            }
+            if result
+                .insert(reference.to_owned(), parse_oid(parts[1])?)
+                .is_some()
+            {
+                return Err(GitError::InvalidRef);
+            }
+        }
+        Ok(result)
+    }
+
+    async fn command(
+        &self,
+        store: &ManagedStore,
+        arguments: &[OsString],
+        input: Option<&[u8]>,
+        output_limit: usize,
+    ) -> Result<Vec<u8>> {
+        store.validate_control(&self.limits)?;
+        let output = self
+            .runner
+            .git(
+                store.path(),
+                Some(store.git_dir()),
+                arguments,
+                input,
+                output_limit,
+            )
+            .await?;
+        if !output.status.success() {
+            return Err(GitError::ProcessFailed);
+        }
+        Ok(output.stdout)
+    }
+
+    async fn object_header(&self, store: &ManagedStore, oid: &GitOid) -> Result<(String, usize)> {
+        oid.require_v1()
+            .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        let input = format!("{}\n", oid.hex());
+        let value = self
+            .command(
+                store,
+                &args(&[
+                    "cat-file",
+                    "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+                ]),
+                Some(input.as_bytes()),
+                256,
+            )
+            .await?;
+        let value = std::str::from_utf8(&value).map_err(|_| GitError::InvalidObject)?;
+        if value == format!("{} missing\n", oid.hex()) {
+            return Err(GitError::MissingObject);
+        }
+        let parts: Vec<_> = value.trim_end_matches('\n').split(' ').collect();
+        if parts.len() != 3
+            || parts[0] != oid.hex()
+            || !["commit", "tree", "blob", "tag"].contains(&parts[1])
+        {
+            return Err(GitError::InvalidObject);
+        }
+        let size = parts[2]
+            .parse::<usize>()
+            .map_err(|_| GitError::BudgetExceeded)?;
+        Ok((parts[1].to_owned(), size))
+    }
+
+    async fn raw_object(
+        &self,
+        store: &ManagedStore,
+        oid: &GitOid,
+        expected: &'static str,
+        maximum: usize,
+        budget: &mut ObjectBudget,
+    ) -> Result<Vec<u8>> {
+        let (kind, size) = self.object_header(store, oid).await?;
+        if kind != expected {
+            return Err(GitError::WrongObjectType);
+        }
+        if size > maximum {
+            return Err(GitError::BudgetExceeded);
+        }
+        budget.bytes = budget
+            .bytes
+            .checked_add(size)
+            .ok_or(GitError::BudgetExceeded)?;
+        if budget.bytes > self.limits.max_range_bytes {
+            return Err(GitError::BudgetExceeded);
+        }
+        let bytes = self
+            .command(
+                store,
+                &args(&["cat-file", expected, oid.hex()]),
+                None,
+                maximum,
+            )
+            .await?;
+        if bytes.len() != size {
+            return Err(GitError::InvalidObject);
+        }
+        // cat-file alone is not a content-hash check on loose object filenames.
+        let actual = self
+            .command(
+                store,
+                &args(&["hash-object", "-t", expected, "--stdin"]),
+                Some(&bytes),
+                128,
+            )
+            .await?;
+        if actual != format!("{}\n", oid.hex()).as_bytes() {
+            return Err(GitError::InvalidObject);
+        }
+        Ok(bytes)
+    }
+
+    async fn commit_internal(
+        &self,
+        store: &ManagedStore,
+        oid: &GitOid,
+        budget: &mut ObjectBudget,
+    ) -> Result<Commit> {
+        let bytes = self
+            .raw_object(store, oid, "commit", self.limits.max_commit_bytes, budget)
+            .await?;
+        parse_commit(oid.clone(), &bytes, &self.limits)
+    }
+
+    async fn validate_trees(
+        &self,
+        store: &ManagedStore,
+        roots: Vec<GitOid>,
+        budget: &mut ObjectBudget,
+    ) -> Result<()> {
+        let mut pending: Vec<_> = roots
+            .into_iter()
+            .map(|oid| (oid, EntryKind::Tree, 0))
+            .collect();
+        let mut seen = BTreeMap::new();
+        while let Some((oid, kind, depth)) = pending.pop() {
+            if depth > self.limits.max_tree_depth {
+                return Err(GitError::BudgetExceeded);
+            }
+            if kind == EntryKind::Gitlink {
+                continue;
+            }
+            if let Some(prior) = seen.insert(oid.clone(), kind) {
+                if prior != kind {
+                    return Err(GitError::WrongObjectType);
+                }
+                continue;
+            }
+            if kind == EntryKind::Blob {
+                self.raw_object(store, &oid, "blob", self.limits.max_blob_bytes, budget)
+                    .await?;
+                continue;
+            }
+            let bytes = self
+                .raw_object(store, &oid, "tree", self.limits.max_tree_bytes, budget)
+                .await?;
+            let entries = parse_tree(
+                &bytes,
+                self.limits.max_tree_entries.saturating_sub(budget.entries),
+            )?;
+            budget.entries += entries.len();
+            pending.extend(
+                entries
+                    .into_iter()
+                    .map(|entry| (entry.oid, entry.kind, depth + 1)),
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct ObjectBudget {
+    bytes: usize,
+    entries: usize,
+}

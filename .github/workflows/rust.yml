@@ -1,0 +1,107 @@
+name: Rust foundation
+
+on:
+  push:
+    branches: [main, 'AgentFeature/**', 'AgentFix/**', 'AgentSecurity/**', 'AgentTest/**', 'AgentChore/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust validation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout exact event revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Set up interoperability Python
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: '3.12'
+      - name: Verify exact event revision and repository format
+        shell: python
+        env:
+          EXPECTED_EVENT_COMMIT: ${{ github.sha }}
+        run: |
+          import os, re, subprocess
+          expected = os.environ['EXPECTED_EVENT_COMMIT'].lower()
+          actual = subprocess.check_output(['git', 'rev-parse', 'HEAD^{commit}'], text=True).strip()
+          algorithm = subprocess.check_output(['git', 'rev-parse', '--show-object-format'], text=True).strip()
+          if not re.fullmatch(r'[0-9a-f]{64}', expected) or actual != expected or algorithm != 'sha256':
+              raise SystemExit('Checkout does not match the immutable event revision and object format')
+          print(f'Validated event commit {actual} ({algorithm})')
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Record tool versions
+        run: |
+          rustc --version --verbose
+          cargo --version
+          git --version
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint all targets
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build the workspace
+        run: cargo build --workspace --locked
+      - name: Test runtime crates and CLI
+        run: cargo test --workspace --all-targets --locked
+      - name: Test documentation
+        run: cargo test --workspace --doc --locked
+      - name: Check Rust CLI against independent contract vectors
+        run: |
+          python -m pip install -r requirements-contracts.txt
+          python tools/check_rust_contracts.py
+      - name: Build with release overflow checks
+        run: cargo build --release --workspace --locked
+
+  dependencies:
+    name: Dependency policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact event revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Verify exact event revision and repository format
+        shell: python
+        env:
+          EXPECTED_EVENT_COMMIT: ${{ github.sha }}
+        run: |
+          import os, re, subprocess
+          expected = os.environ['EXPECTED_EVENT_COMMIT'].lower()
+          actual = subprocess.check_output(['git', 'rev-parse', 'HEAD^{commit}'], text=True).strip()
+          algorithm = subprocess.check_output(['git', 'rev-parse', '--show-object-format'], text=True).strip()
+          if not re.fullmatch(r'[0-9a-f]{64}', expected) or actual != expected or algorithm != 'sha256':
+              raise SystemExit('Checkout does not match the immutable event revision and object format')
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install checksum-pinned dependency checker
+        shell: bash
+        run: |
+          python3 tools/install_cargo_deny.py "$RUNNER_TEMP/gpgsign-tools/cargo-deny"
+          echo "$RUNNER_TEMP/gpgsign-tools" >> "$GITHUB_PATH"
+      - name: Check advisories, licenses and sources
+        run: cargo deny --locked check advisories bans licenses sources

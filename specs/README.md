@@ -9,6 +9,12 @@ Runtime implementation and product acceptance remain pending. See
 [ADR-0002](decisions/0002-phase-0-contracts.md) and the
 [validation evidence](phase-0/validation-2026-12-03.md).
 
+The [first CORE-01 Rust increment](implementation/core-01.md) now implements
+the domain/document foundation and controlled managed Git inspection. Its
+[ADR](decisions/0003-rust-foundation.md) and
+[validation record](implementation/core-01-validation.md) distinguish supported
+diagnostics from the remaining runtime, endpoint and platform gates.
+
 The owner chose Rust (J02) instead of the proposed C# core and approved the
 remaining recommended decisions J01 and J03–J50. The existing approved
 Avalonia desktop choice is retained as a non-secret presentation client; all

@@ -1,0 +1,146 @@
+# CORE-01 validation record — 2026-12-03
+
+Status: **PASS for the local Rust foundation scope below.** CORE-01 remains in
+progress. This record does not qualify the automatic signing service or any
+complete AT/ST product acceptance case.
+
+## Revision and evidence binding
+
+This increment starts from the published Phase 0 commit
+[`9b14a1b`](https://github.com/NYGsatoshi/GPGsignSystem/tree/9b14a1bcaefa739a4dcdc20cb54dec01242179fbd27afb854f6b6d7af3dea8a6).
+The [artifact manifest](evidence/core-01/artifact-manifest.json) records the
+SHA-256 and byte length of every tracked payload file except itself and this
+record. The Git commit containing the record binds the final published tree.
+The historical Phase 0 manifest continues to describe its original revision;
+it is not evidence for the new Rust code.
+
+The [captured local output](evidence/core-01/local-checks.txt) contains the
+commands, named test results and checker output; trailing terminal-formatting
+whitespace is removed from the captured text. The
+[environment record](evidence/core-01/environment.json) records tool versions.
+All test repositories, identities, endpoints, fingerprints and object graphs are
+synthetic. No signing key, passphrase, production credential or live GPG operation
+was used.
+
+## Observed local environment
+
+| Component | Observed value |
+|---|---|
+| Host | Linux x86_64, kernel 6.18.64, glibc 2.41 |
+| Rust | 1.100.1, commit 20ddd0171, 2026-11-25 |
+| Cargo | 1.100.1, commit 3acc79c0c, 2026-11-05 |
+| Git | 2.56.1 |
+| Python / SQLite | 3.12.16 / 3.53.1 |
+| Node | v24.22.3 |
+| cargo-deny | 0.22.2, archive checksum recorded in the dependency review |
+| RustSec database | 95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b |
+| Workspace graph | 4 first-party crates and 67 external locked packages |
+
+Rustup and Cargo used task-specific tool directories outside the repository.
+The command wrapper only set the toolchain/cache locations and executable PATH;
+it did not modify compiler flags or skip checks. Python dependency versions match
+[requirements-contracts.txt](../../requirements-contracts.txt).
+
+## Executed gates
+
+Commands were run from the repository root using the pinned toolchain:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --workspace --locked
+cargo test --workspace --all-targets --locked
+cargo test --workspace --doc --locked
+python tools/check_contracts.py
+python tools/check_rust_contracts.py
+cargo build --release --workspace --locked
+cargo deny --locked check advisories bans licenses sources
+git diff --check
+git diff --cached --check
+```
+
+| Gate | Observed local result |
+|---|---:|
+| Formatting and Clippy with warnings denied | Passed |
+| Debug and release workspace builds | Passed |
+| Domain values and real Git ref syntax parity | 25 tests passed |
+| Strict JSON and typed document conformance | 34 tests passed |
+| Managed Git reads and subprocess control | 21 active tests passed |
+| Diagnostic CLI | 6 tests passed |
+| Total active Rust unit/integration tests | **86 passed, 0 failed** |
+| Compile-fail documentation tests | **3 passed** |
+| Rust CLI interoperability | 9 vectors, 3 plans, 16 rejection cases and 4 boundary cases passed |
+| Python reference suites | **88 passed**, no skipped tests reported |
+| Independent Node digest vectors | **9 passed** |
+| Schemas, baseline identifiers, local file links, toolchain declaration | Passed |
+| Advisory, ban, license and source policy | All four categories passed |
+| Staged and unstaged whitespace checks | Passed |
+
+The Git unit-test harness reports **one intentionally ignored helper entry**,
+`process_fixture`. Parent tests explicitly launch that entry in isolated child
+processes to test bounded output, timeout and cancellation of descendants. It is
+not counted as a passed standalone test or concealed as zero ignored entries.
+
+Linux runs the Unix symlink fixture. Windows selects the same active cases except
+that Unix-only fixture: 85 active Rust tests are expected there, plus 3
+documentation tests. An expected count is not evidence of execution.
+
+The dependency checker reports one reviewed duplicate-version warning: syn 2.x
+is selected through Windows bindings, while syn 3.x is selected by current derive
+macros. No advisory is ignored and no gate was relaxed to suppress that warning.
+The [dependency review](core-01-dependencies.md) explains the selected packages
+and checksum-pinned checker.
+
+## Hosted validation
+
+The [Rust workflow](../../.github/workflows/rust.yml) defines independent Ubuntu
+and Windows build, lint, runtime, documentation, CLI interoperability and release
+build jobs. Its Linux dependency job checks the committed graph. The separate
+[contract workflow](../../.github/workflows/contracts.yml) runs the Python/Node
+reference checks on both operating systems.
+
+At the time this local record was prepared, hosted execution had not started.
+Hosted results must be checked on the exact published commit's Actions/checks
+page; a local PASS does not assert a Windows or hosted CI PASS. Both workflows
+verify that checkout matches the immutable event revision and this repository's
+SHA-256 storage format. The product's v1 execution format remains SHA-1.
+
+## Review corrections before the final gate
+
+Review exposed Serde's alternate representations for records and string enums,
+unknown members on unit variants, omitted required-null fields and missing
+endpoint/transport checks. Strict visitors and semantic validation now reject
+those forms, with regression coverage and unchanged independent positive vectors.
+
+Git review found that normal ref enumeration can hide malformed or dangling
+symbolic refs. Raw loose/packed-ref checks now reject them. Wrong-OID object
+contents are rejected after recomputing identity. Filesystem traversal counts
+empty directories, and an already-busy managed-store operation returns a bounded
+busy error rather than waiting indefinitely.
+
+The first dependency-policy run rejected unversioned workspace path dependencies;
+exact workspace versions fixed the declarations without weakening policy. The
+final whitespace gate also followed correction of trailing empty lines. These
+earlier failures are not represented as passing runs.
+
+## Remaining qualification and implementation gates
+
+- The library reads objects already in a controlled managed store. It does not
+  enroll or fetch arbitrary local repositories or remote endpoints. There is no
+  cross-store ingestion, destination update or publication command.
+- Windows owner/DACL admission, enforced storage quotas and production endpoint
+  identity admission remain CORE-01 gates. Reparse-point checks and bounded
+  traversal do not substitute for those guarantees.
+- Synchronous filesystem operations have no physical-I/O hard deadline. The local
+  one-shot CLI is not a hostile-filesystem sandbox; metadata/open races are not a
+  production configuration admission mechanism.
+- No Rust persistence actor, daemon/watch loop, automatic/manual approval actor,
+  authenticated IPC, Avalonia client, Pinentry flow or live signature verifier is
+  delivered in this increment.
+- No packaging/startup installation, hardware signing device, real credential
+  helper, live remote publication or power-loss recovery is qualified.
+- Private keys remain outside the application model. No secret-memory erasure or
+  real signing guarantee follows merely from choosing Rust.
+
+The [implementation guide](core-01.md) maps these supporting checks to the
+baseline requirements without promoting any complete AT/ST acceptance case.

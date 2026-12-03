@@ -8,8 +8,9 @@ them to mapped destination refs. AI agents and human contributors can work
 without receiving the private signing key. Automatic operation and explicit
 human approval are independently configurable.
 
-> Status: owner-approved specification baseline v0.1.0, 2026-12-03.
-> No executable implementation, signed release or operational security claim exists yet.
+> Status: Rust foundation v0.3.0 in development, 2026-12-03.
+> A local contract CLI and managed Git inspection libraries are implemented.
+> Signing, live approval, publication, the daemon and desktop UI remain future work.
 > The working name AgentSigner used during design refers to GPGsignSystem.
 
 **Phase 0 contract baseline v0.2.0 is now available.** Start with the
@@ -18,6 +19,23 @@ digests, Rust domain boundaries, IPC, SQLite, safe Git execution and configurati
 The repository includes executable offline contract checks; these do not
 implement or qualify the signing daemon. See the
 [validation record](specs/phase-0/validation-2026-12-03.md).
+
+The [CORE-01 implementation guide](specs/implementation/core-01.md) describes
+the executable Rust increment, supported commands, tests and remaining admission
+gates. CORE-01 is still in progress; this is not an installable signing service.
+
+## Build the Rust foundation
+
+With the pinned Rust toolchain installed through rustup:
+
+```sh
+cargo build --workspace --locked
+cargo run --locked --bin gpgsign -- validate-plan contracts/fixtures/plan-v1.json
+```
+
+The example validates a synthetic signing-plan document. Its result explicitly
+reports that authorization, real Git object checks and signature verification
+have not been performed. See the [validation evidence](specs/implementation/core-01-validation.md).
 
 ## Example
 
@@ -59,6 +77,8 @@ Start at [the specification index](specs/README.md).
 | [Agent contribution rules](AGENTS.md) | Implementation and evidence requirements |
 | [Phase 0 contracts](specs/phase-0/README.md) | Detailed schemas, vectors, SQLite migration, IPC and qualification |
 | [Phase 0 decisions](specs/decisions/0002-phase-0-contracts.md) | Recorded implementation refinements |
+| [Rust foundation](specs/implementation/core-01.md) | Workspace, diagnostic CLI, managed reads and capability boundaries |
+| [Dependency review](specs/implementation/core-01-dependencies.md) | Exact versions, lockfile, source/license/advisory policy |
 
 ## Validate the specification contracts
 
