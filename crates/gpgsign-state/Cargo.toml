@@ -9,6 +9,7 @@ publish.workspace = true
 description = "Daemon-owned durable pause receipts and verified SQLite audit state"
 
 [dependencies]
+gpgsign-config.workspace = true
 gpgsign-domain.workspace = true
 gpgsign-contracts.workspace = true
 rusqlite.workspace = true
