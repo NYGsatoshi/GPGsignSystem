@@ -1,0 +1,79 @@
+# Illustrative contract only; not executable or validated by an implemented parser.
+version: 1
+global:
+  mode: ManualApproval
+  pollingInterval: 30s
+  maxConcurrentFetches: 2
+  maxConcurrentSigningJobs: 1
+  maxConcurrentPublications: 2
+  approvalExpiration: 24h
+  retryInitialDelay: 10s
+  retryMaximumDelay: 5m
+  operationalLogRetention: 90d
+  startupReconciliation: true
+  idleBackoff: true
+  telemetry: false
+  security:
+    executeRepositoryCode: false
+    allowUnconditionalForcePush: false
+    allowUnregisteredRepositories: false
+    requireSignatureVerification: true
+    requireTreeEquality: true
+signingProfiles:
+  - id: personal-openpgp
+    provider: openpgp
+    fingerprint: REPLACE_WITH_PUBLIC_FINGERPRINT
+repositories:
+  - id: o3de
+    enabled: true
+    source:
+      url: https://github.com/NYGsatoshi/o3de.git
+    destination:
+      url: https://github.com/NYGsatoshi/o3de.git
+    upstream:
+      url: https://github.com/o3de/o3de.git
+      baseBranch: development
+    signingProfile: personal-openpgp
+    policy:
+      mode: ManualApproval
+      enrollment: PatternDiscovery
+      historyRewrite: RequireApproval
+      destinationConflict: Block
+      mergeCommits: Block
+      dco: AttestOnApproval
+    mappings:
+      - source: "AgentFix/*"
+        destination: "fix/*"
+      - source: "AgentSecurity/*"
+        destination: "security/*"
+      - source: "AgentFeature/*"
+        destination: "feature/*"
+      - source: "AgentRefactor/*"
+        destination: "refactor/*"
+      - source: "AgentDocs/*"
+        destination: "docs/*"
+      - source: "AgentTest/*"
+        destination: "test/*"
+      - source: "AgentChore/*"
+        destination: "chore/*"
+    publication:
+      autoCreatePullRequest: false
+      autoMerge: false
+    overrides:
+      - branch: "AgentSecurity/*"
+        mode: FullyManual
+  - id: example-project
+    enabled: false
+    source:
+      url: https://example.org/agent/project.git
+    destination:
+      url: https://example.org/developer/project.git
+    signingProfile: personal-openpgp
+    policy:
+      mode: Automatic
+      enrollment: Explicit
+      historyRewrite: RequireApproval
+      dco: Preserve
+    mappings:
+      - source: "agent/*"
+        destination: "signed/*"

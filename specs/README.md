@@ -1,0 +1,32 @@
+# Specification baseline
+
+Version: 0.1.0. Owner approval: 2026-12-03.
+Status: accepted design baseline; implementation and validation pending.
+
+The owner chose Rust (J02) instead of the proposed C# core and approved the
+remaining recommended decisions J01 and J03–J50. The existing approved
+Avalonia desktop choice is retained as a non-secret presentation client; all
+security decisions and key-related work belong to the Rust daemon and external
+signers. This resolves the language change without silently replacing J04.
+
+Read in numerical order: [product](01-product-architecture.md),
+[Git protocol](02-git-protocol.md), [policy](03-policy-approval.md),
+[security](04-security-signing.md), [state](05-state-recovery.md),
+[interfaces](06-interfaces-operations.md), [acceptance](07-acceptance.md),
+[roadmap](08-roadmap.md). The [decision register](decisions/0001-owner-baseline.md)
+records every owner decision.
+
+## Normative terms
+
+MUST, MUST NOT and REQUIRED are mandatory; SHOULD is the recommended default
+with documented exceptions; MAY is optional. A phase tag describes when a
+requirement must be implemented, not a claim that it already works. When an
+unsupported feature is encountered, the daemon MUST refuse the affected
+operation, explain the reason, and preserve existing data. It MUST NOT silently
+relax a policy, falsify evidence or substitute a weaker implementation.
+
+The prior interactive mockups are represented by the GUI requirements and
+workflow descriptions. Examples and interfaces are contracts, not executable
+commands or implemented capabilities. Changes to accepted decisions require an
+ADR that identifies impacted invariants and tests; implementation choices may be
+refined without weakening this baseline.
