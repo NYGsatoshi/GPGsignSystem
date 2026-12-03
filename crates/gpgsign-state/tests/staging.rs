@@ -247,3 +247,95 @@ fn independently_inconsistent_links_and_contexts_are_rejected_on_reopen() {
         );
     }
 }
+
+#[test]
+fn staged_checkpoint_matches_independent_vectors_and_exact_replay() {
+    let (directory, mut store) = fresh();
+    let root = directory.path().join("state");
+    let empty = store.staging_checkpoint().unwrap();
+    assert_eq!(
+        empty.digest().as_str(),
+        "sha256:8c1c5effa188090e811b1a4bab31fb054708a7192aad74a71b60940f3b92d9bc"
+    );
+    let configuration = config();
+    let context = context();
+    assert!(store.stage_configuration(&configuration, time(1)).unwrap());
+    assert!(store.stage_resolution(&context, time(2)).unwrap());
+    let current = store.staging_checkpoint().unwrap();
+    assert_eq!(
+        current.digest().as_str(),
+        "sha256:d57fc4fd932cf2e749773f8ecfebe98755452d698dc92706a9b435b94895d47d"
+    );
+    assert!(!store.stage_configuration(&configuration, time(3)).unwrap());
+    assert!(!store.stage_resolution(&context, time(4)).unwrap());
+    assert_eq!(current, store.staging_checkpoint().unwrap());
+    drop(store);
+    assert_eq!(
+        StateStore::open_staging_checked(&root, None, &empty)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    let parsed = gpgsign_state::StagingCheckpoint::parse(current.digest().as_str()).unwrap();
+    let reopened = StateStore::open_staging_checked(&root, None, &parsed).unwrap();
+    assert_eq!(reopened.staging_checkpoint().unwrap(), current);
+}
+
+#[test]
+fn independently_retained_checkpoint_detects_coherent_catalog_removal() {
+    let (directory, mut store) = fresh();
+    let root = directory.path().join("state");
+    let configuration = config();
+    store.stage_configuration(&configuration, time(1)).unwrap();
+    let before = store.staging_checkpoint().unwrap();
+    store.stage_resolution(&context(), time(2)).unwrap();
+    let after = store.staging_checkpoint().unwrap();
+    assert_ne!(before, after);
+    drop(store);
+    {
+        let db = Connection::open(root.join(DATABASE_FILE_NAME)).unwrap();
+        for table in [
+            "staged_revision_link",
+            "staged_revision_identity",
+            "staged_policy_resolution",
+        ] {
+            let name = format!("{table}_delete");
+            let original: String = db
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
+                    [&name],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            db.execute_batch(&format!("DROP TRIGGER {name}; DELETE FROM {table}; {original};"))
+                .unwrap();
+        }
+    }
+    let internally_valid = StateStore::open_staging(&root, None).unwrap();
+    assert_eq!(internally_valid.staging_checkpoint().unwrap(), before);
+    drop(internally_valid);
+    assert_eq!(
+        StateStore::open_staging_checked(&root, None, &after)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+}
+
+#[test]
+fn stable_route_conflict_is_rejected_transactionally() {
+    let (_directory, mut store) = fresh();
+    store.stage_configuration(&config(), time(1)).unwrap();
+    let first = context();
+    store.stage_resolution(&first, time(2)).unwrap();
+    let before = store.staging_checkpoint().unwrap();
+    let mut candidate = second_context();
+    candidate["binding_id"] = first.document()["binding_id"].clone();
+    let candidate = checked(&candidate);
+    assert_eq!(
+        store.stage_resolution(&candidate, time(3)).unwrap_err().code(),
+        ErrorCode::IdempotencyConflict
+    );
+    assert_eq!(store.staging_checkpoint().unwrap(), before);
+    assert!(store.staged_resolution(&revision(&candidate)).unwrap().is_none());
+}

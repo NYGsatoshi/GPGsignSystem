@@ -156,6 +156,25 @@ impl AuditCheckpoint {
     }
 }
 
+/// Exact staged-catalog checkpoint retained independently by the trusted host.
+/// This is a digest, not a signature, registration credential or approval.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagingCheckpoint(ContentDigest);
+
+impl StagingCheckpoint {
+    pub fn parse(value: &str) -> Result<Self> {
+        ContentDigest::parse(value)
+            .map(Self)
+            .map_err(|_| ErrorCode::InvalidInput.into())
+    }
+    pub fn digest(&self) -> &ContentDigest {
+        &self.0
+    }
+    pub(crate) fn from_content(value: ContentDigest) -> Self {
+        Self(value)
+    }
+}
+
 /// Settings read back from the actual writer connection, plus build identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeReport {
