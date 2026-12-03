@@ -229,10 +229,20 @@ dependencies = [
 name = "gpgsign-cli"
 version = "0.3.0"
 dependencies = [
+ "gpgsign-config",
  "gpgsign-contracts",
  "gpgsign-domain",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "gpgsign-config"
+version = "0.3.0"
+dependencies = [
+ "gpgsign-contracts",
+ "gpgsign-domain",
+ "serde_json",
 ]
 
 [[package]]

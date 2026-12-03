@@ -21,6 +21,13 @@ audit chain. [ADR-0004](decisions/0004-durable-control.md) records the deliberat
 limited supported state profile. CORE-03 remains in progress; persistent control
 does not establish configuration, approval, signing or publication authority.
 
+The [first AUTH-01 increment](implementation/auth-01.md) adds immutable JSON
+configuration normalization and effective-policy document validation.
+[ADR-0005](decisions/0005-configuration-policy.md) records the offline boundary,
+Unicode comparison version and reference-check corrections. AUTH-01 remains
+in progress: validated claims are not authenticated enrollment, approval or
+configuration activation, and restricted YAML input is not implemented.
+
 The owner chose Rust (J02) instead of the proposed C# core and approved the
 remaining recommended decisions J01 and J03–J50. The existing approved
 Avalonia desktop choice is retained as a non-secret presentation client; all
