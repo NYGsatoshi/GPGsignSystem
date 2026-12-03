@@ -5,3 +5,4 @@
 /crates/gpgsign-config/src/casefold.rs text eol=lf
 /crates/gpgsign-config/data/** text eol=lf
 /crates/gpgsign-config/tests/fixtures/gnupg-public-listing-v1.txt text eol=lf
+/crates/gpgsign-git/tests/fixtures/openpgp-detached-v1.json text eol=lf

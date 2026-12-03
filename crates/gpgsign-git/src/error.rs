@@ -30,6 +30,10 @@ pub enum GitError {
     InvalidSelection,
     BudgetExceeded,
     SourceChanged,
+    OpenPgpInvalidPacket,
+    OpenPgpProfileMismatch,
+    OpenPgpSignatureRejected,
+    OpenPgpStatusInvalid,
 }
 
 impl GitError {
@@ -62,6 +66,10 @@ impl GitError {
             Self::InvalidSelection => "GIT_SELECTION_INVALID",
             Self::BudgetExceeded => "GIT_BUDGET_EXCEEDED",
             Self::SourceChanged => "GIT_SOURCE_CHANGED",
+            Self::OpenPgpInvalidPacket => "OPENPGP_INVALID_PACKET",
+            Self::OpenPgpProfileMismatch => "OPENPGP_PROFILE_MISMATCH",
+            Self::OpenPgpSignatureRejected => "OPENPGP_SIGNATURE_REJECTED",
+            Self::OpenPgpStatusInvalid => "OPENPGP_STATUS_INVALID",
         }
     }
 }

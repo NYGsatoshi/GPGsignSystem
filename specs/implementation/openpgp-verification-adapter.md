@@ -1,0 +1,54 @@
+# CORE-02 — bounded native public-only verification
+
+This diagnostic increment delegates cryptographic verification to a locally
+selected GnuPG executable. It is not a signer, an authorization token, an
+authenticated registry, or a complete Git-commit verifier.
+
+The host provides a previously approved executable digest and an absolute
+private scratch directory. The existing executable identity and bounded
+process-tree runner are shared with the Git engine. The public export must
+match a supplied SHA-256 digest and contain only a single primary group of
+definite-length public OpenPGP packet types. Secret key/subkey packet tags,
+compressed/encrypted containers, extra primary groups and malformed or
+indeterminate packet lengths are rejected before the bytes are copied. This
+is a structural guard, not a general OpenPGP certificate implementation.
+
+Every operation creates a fresh private home. It writes only the admitted
+binary public export, exact detached binary signature and exact payload. The
+command has no caller-chosen flags, shell, inherited keyring, agent startup
+or automatic network key retrieval. It lists the selected key using the
+same public export, checks the exact configured fingerprints and key
+lifetime/capabilities, and then performs detached verification. The GnuPG
+exit status and one complete NEWSIG / GOODSIG / VALIDSIG sequence must agree
+with the full primary and signing fingerprints. Weak digests, non-binary or
+non-v4 signature classes, invalid/expired/revoked/unknown status and multiple
+signatures fail closed. The observed signature time is checked against the
+caller-supplied trusted time; the actual GnuPG clock is not overridden.
+
+The returned evidence binds the raw SHA-256 digests of the payload,
+signature, public export and executable. It is not an existing canonical
+verification-record contract and cannot grant signing or publication
+authority. The selected algorithms are a conservative metadata profile,
+not a qualification of every key size/curve/library combination. The
+application still needs Git signed-object extraction and verification,
+policy and actor authentication, provider/key lifecycle and freshness,
+Windows DACL and helper/DLL qualification, and a durable approval fence.
+Same-user interference and an untrusted OS remain outside this boundary.
+
+The native diagnostic uses a disposable fixture generated with GnuPG 2.4.7
+on December 3, 2026 (UTC). The committed
+[fixture](../../crates/gpgsign-git/tests/fixtures/openpgp-detached-v1.json)
+contains a synthetic public export, one detached signature and its public
+message, not private key material. The temporary generation keyring was
+removed. The runner tool is discovered explicitly by
+[the test driver](../../tools/check_native_openpgp.py); its exact digest and
+version are printed, and the mandatory CI step fails if no native test
+runs. This is diagnostic compatibility testing, not qualification of the
+Phase 0 production provider pin. The native case also rejects modified
+payload, wrong signer and concatenated signature packets.
+
+The binary packet input is deliberately narrow; Git armored-signature
+extraction, real signing, Pinentry, and remote transport are future work.
+References:
+[GnuPG status format](https://github.com/gpg/gnupg/blob/master/doc/DETAILS)
+and [GnuPG manual](https://gnupg.org/documentation/manuals/gnupg/).

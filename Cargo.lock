@@ -268,9 +268,12 @@ dependencies = [
 name = "gpgsign-git"
 version = "0.3.0"
 dependencies = [
+ "base64",
+ "gpgsign-config",
  "gpgsign-domain",
  "process-wrap",
  "rustix",
+ "serde_json",
  "sha2",
  "tempfile",
  "tokio",

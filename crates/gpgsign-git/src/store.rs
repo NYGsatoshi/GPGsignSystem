@@ -427,7 +427,7 @@ fn check_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn check_private_directory(path: &Path) -> Result<()> {
+pub(crate) fn check_private_directory(path: &Path) -> Result<()> {
     check_directory(path)?;
     #[cfg(unix)]
     {
@@ -453,7 +453,7 @@ fn create_private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn create_private_file(path: &Path, bytes: &[u8]) -> Result<File> {
+pub(crate) fn create_private_file(path: &Path, bytes: &[u8]) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]
