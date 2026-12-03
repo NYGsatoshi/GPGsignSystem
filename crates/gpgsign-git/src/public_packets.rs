@@ -27,7 +27,10 @@ fn packet(input: &[u8]) -> Result<(u8, &[u8])> {
             0..=191 => (2usize, usize::from(second)),
             192..=223 => {
                 let third = *input.get(2).ok_or_else(invalid)?;
-                (3, ((usize::from(second) - 192) << 8) + usize::from(third) + 192)
+                (
+                    3,
+                    ((usize::from(second) - 192) << 8) + usize::from(third) + 192,
+                )
             }
             255 => (6, length(&input[2..], 4)?),
             _ => return Err(invalid()),
@@ -53,9 +56,7 @@ pub(crate) fn public_export(mut input: &[u8]) -> Result<()> {
     let mut count = 0;
     while !input.is_empty() {
         let (tag, rest) = packet(input)?;
-        if (count == 0 && tag != 6)
-            || (count > 0 && !matches!(tag, 2 | 13 | 14 | 17))
-        {
+        if (count == 0 && tag != 6) || (count > 0 && !matches!(tag, 2 | 13 | 14 | 17)) {
             // In particular, secret key/subkey (5/7), compressed,
             // encrypted, literal and additional primary packets are refused.
             return Err(invalid());

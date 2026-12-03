@@ -1,8 +1,7 @@
 //! Isolated public-only OpenPGP verification, not a signing or authorization API.
 
 use std::{
-    fmt,
-    fs,
+    fmt, fs,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -226,8 +225,7 @@ impl OpenPgpVerifier {
         if !output.status.success() {
             return Err(GitError::OpenPgpSignatureRejected);
         }
-        let created_at =
-            verified_status(&output.stdout, matched.primary(), matched.signer(), now)?;
+        let created_at = verified_status(&output.stdout, matched.primary(), matched.signer(), now)?;
         // Recheck exact bytes in the private scratch directory, including the
         // inputs, before returning any evidence.
         for (path, expected) in [
@@ -269,8 +267,15 @@ impl OpenPgpVerifier {
             .ok_or(GitError::UntrustedExecutable)?;
         command.env("PATH", git_path(executable_dir)?);
         for key in [
-            "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME",
-            "GNUPGHOME", "TMPDIR", "TMP", "TEMP",
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+            "GNUPGHOME",
+            "TMPDIR",
+            "TMP",
+            "TEMP",
         ] {
             command.env(key, &home_arg);
         }
@@ -290,8 +295,17 @@ impl OpenPgpVerifier {
                 "--keyring",
             ])
             .arg(git_path(ring)?)
-            .args(["--trust-model", "always", "--no-auto-check-trustdb", "--weak-digest", "SHA1"]);
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            .args([
+                "--trust-model",
+                "always",
+                "--no-auto-check-trustdb",
+                "--weak-digest",
+                "SHA1",
+            ]);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         Ok(command)
     }
 }

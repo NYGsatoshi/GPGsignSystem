@@ -10,9 +10,9 @@ mod limits;
 mod object;
 mod openpgp;
 mod openpgp_status;
-mod public_packets;
 mod paths;
 mod process;
+mod public_packets;
 mod remote_heads;
 mod store;
 
