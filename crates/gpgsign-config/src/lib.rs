@@ -7,16 +7,20 @@
 
 mod casefold;
 mod configuration;
+mod endpoint_observation;
 mod error;
 mod limits;
 mod mapping;
 mod policy;
+mod public_key;
 mod registry_history;
 mod resolution;
 mod revision_history;
 mod shape;
 
+pub use endpoint_observation::{EndpointObservation, EndpointRole, check_endpoint_observation};
 pub use error::{ConfigError, Result};
+pub use public_key::{PublicKeyMatch, check_public_key_listing};
 pub use registry_history::validate_staged_registry;
 pub use resolution::{ResolvedPolicy, ValidatedResolutionContext, resolve_policy};
 pub use revision_history::{

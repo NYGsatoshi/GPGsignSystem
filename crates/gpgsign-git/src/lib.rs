@@ -10,6 +10,7 @@ mod limits;
 mod object;
 mod paths;
 mod process;
+mod remote_heads;
 mod store;
 
 pub use engine::{GitEngine, RefObservation, Snapshot};
@@ -17,4 +18,5 @@ pub use error::{GitError, Result};
 pub use limits::GitLimits;
 pub use object::{Commit, LinearRange};
 pub use process::TrustedGit;
+pub use remote_heads::parse_remote_heads;
 pub use store::ManagedStore;
