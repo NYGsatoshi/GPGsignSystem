@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NYGsatoshi/GPGsignSystem/contracts/policy-resolution-context.schema.json",
+  "title": "GPGsignSystem offline policy resolution context v1",
+  "description": "Bounded per-binding snapshot claims. Resolution must additionally match the complete normalized configuration fragments, derive the concrete route and selected scopes/profiles, and enforce v1 semantics. These fields do not authenticate registrations, enrollment or automatic consent.",
+  "type": "object",
+  "properties": {
+    "contract_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "configuration_digest": {
+      "$ref": "#/$defs/configurationDigest"
+    },
+    "policy_revision_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "repository_alias": {
+      "$ref": "config.schema.json#/$defs/alias"
+    },
+    "registration_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "binding_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "source_ref": {
+      "$ref": "#/$defs/headRef"
+    },
+    "destination_ref": {
+      "$ref": "#/$defs/headRef"
+    },
+    "source_endpoint": {
+      "$ref": "#/$defs/endpointSnapshot"
+    },
+    "destination_endpoint": {
+      "$ref": "#/$defs/endpointSnapshot"
+    },
+    "signing_profile": {
+      "$ref": "#/$defs/signingProfileSnapshot"
+    },
+    "identity_profile": {
+      "$ref": "#/$defs/identityProfileSnapshot"
+    },
+    "scopes": {
+      "type": "object",
+      "properties": {
+        "global": {
+          "$ref": "#/$defs/globalScope"
+        },
+        "repository": {
+          "$ref": "#/$defs/repositoryScope"
+        },
+        "pattern": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/patternScope"
+            }
+          ]
+        },
+        "binding": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/bindingScope"
+            }
+          ]
+        }
+      },
+      "required": [
+        "global",
+        "repository",
+        "pattern",
+        "binding"
+      ],
+      "additionalProperties": false
+    },
+    "binding_state": {
+      "enum": [
+        "pending",
+        "enrolled",
+        "suspended",
+        "retired"
+      ]
+    },
+    "automatic_scope_authorized": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "contract_version",
+    "configuration_digest",
+    "policy_revision_id",
+    "repository_alias",
+    "registration_id",
+    "binding_id",
+    "source_ref",
+    "destination_ref",
+    "source_endpoint",
+    "destination_endpoint",
+    "signing_profile",
+    "identity_profile",
+    "scopes",
+    "binding_state",
+    "automatic_scope_authorized"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "uuid": {
+      "allOf": [
+        {
+          "$ref": "plan.schema.json#/$defs/uuid"
+        }
+      ],
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "configurationDigest": {
+      "type": "string",
+      "minLength": 71,
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "headRef": {
+      "allOf": [
+        {
+          "$ref": "plan.schema.json#/$defs/ref"
+        }
+      ],
+      "minLength": 12,
+      "maxLength": 1024
+    },
+    "endpointSnapshot": {
+      "type": "object",
+      "properties": {
+        "repository_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "value": {
+          "$ref": "config.schema.json#/$defs/endpoint"
+        }
+      },
+      "required": [
+        "repository_id",
+        "endpoint_id",
+        "revision_id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "signingProfileSnapshot": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "value": {
+          "$ref": "config.schema.json#/$defs/signingProfile"
+        }
+      },
+      "required": [
+        "profile_id",
+        "revision_id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "identityProfileSnapshot": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "value": {
+          "$ref": "config.schema.json#/$defs/identityProfile"
+        }
+      },
+      "required": [
+        "profile_id",
+        "revision_id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "bindingSettings": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "config.schema.json#/$defs/mode"
+        },
+        "signingProfile": {
+          "$ref": "config.schema.json#/$defs/alias"
+        },
+        "identityProfile": {
+          "$ref": "config.schema.json#/$defs/alias"
+        },
+        "policy": {
+          "$ref": "config.schema.json#/$defs/policy"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "globalScope": {
+      "type": "object",
+      "properties": {
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "value": {
+          "$ref": "config.schema.json#/$defs/global"
+        }
+      },
+      "required": [
+        "revision_id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "repositoryScope": {
+      "type": "object",
+      "properties": {
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "value": {
+          "$ref": "config.schema.json#/$defs/repository"
+        }
+      },
+      "required": [
+        "revision_id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "patternScope": {
+      "type": "object",
+      "properties": {
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "value": {
+          "$ref": "config.schema.json#/$defs/override"
+        }
+      },
+      "required": [
+        "revision_id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "bindingScope": {
+      "type": "object",
+      "properties": {
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "value": {
+          "$ref": "#/$defs/bindingSettings"
+        }
+      },
+      "required": [
+        "revision_id",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

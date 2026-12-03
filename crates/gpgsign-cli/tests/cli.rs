@@ -15,6 +15,12 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn resolution_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../gpgsign-config/tests/fixtures")
+        .join(name)
+}
+
 #[test]
 fn help_has_no_sign_or_publish_command() {
     let result = cli(&["--help"]);
@@ -198,5 +204,101 @@ fn configuration_commands_reject_yaml_and_redact_input_errors() {
             assert!(!error.contains("PRIVATE_PATH_MARKER"));
             assert!(!error.contains("PRIVATE_VALUE_MARKER"));
         }
+    }
+}
+
+#[test]
+fn resolution_derives_the_frozen_policy_and_retains_unverified_provenance() {
+    let configuration = resolution_fixture("policy-resolution-config-v1.json");
+    let context = resolution_fixture("policy-resolution-context-v1.json");
+    let result = cli(&[
+        "resolve-policy",
+        configuration.to_str().unwrap(),
+        context.to_str().unwrap(),
+    ]);
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    let context: serde_json::Value = serde_json::from_slice(&fs::read(context).unwrap()).unwrap();
+    let policy: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture("effective-policy-v1.json")).unwrap()).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "status": "resolved_contract",
+            "configuration_digest": context["configuration_digest"],
+            "effective_policy_digest": fs::read_to_string(fixture("effective-policy-v1.digest.txt")).unwrap().trim(),
+            "effective_policy": policy,
+            "resolution_context": context,
+            "activated": false,
+            "authorized": false,
+            "registry_verified": false,
+        })
+    );
+}
+
+#[test]
+fn resolution_enforces_both_file_bounds_and_exact_operand_count() {
+    let configuration = resolution_fixture("policy-resolution-config-v1.json");
+    let context = resolution_fixture("policy-resolution-context-v1.json");
+    let dir = tempfile::tempdir().unwrap();
+    let large = dir.path().join("large.json");
+    fs::File::create(&large)
+        .unwrap()
+        .set_len(1024 * 1024 + 1)
+        .unwrap();
+    for (first, second) in [(&large, &context), (&configuration, &large)] {
+        let result = cli(&[
+            "resolve-policy",
+            first.to_str().unwrap(),
+            second.to_str().unwrap(),
+        ]);
+        assert_eq!(result.status.code(), Some(4));
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.starts_with(b"INPUT_TOO_LARGE:"));
+    }
+    for args in [
+        vec!["resolve-policy"],
+        vec!["resolve-policy", configuration.to_str().unwrap()],
+        vec![
+            "resolve-policy",
+            configuration.to_str().unwrap(),
+            context.to_str().unwrap(),
+            "extra",
+        ],
+    ] {
+        let result = cli(&args);
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+    }
+}
+
+#[test]
+fn resolution_rejects_route_drift_and_redacts_context_errors() {
+    let configuration = resolution_fixture("policy-resolution-config-v1.json");
+    let context: serde_json::Value = serde_json::from_slice(
+        &fs::read(resolution_fixture("policy-resolution-context-v1.json")).unwrap(),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("PRIVATE_CONTEXT_PATH.json");
+    for (field, changed) in [
+        ("destination_ref", "refs/heads/fix/PRIVATE_VALUE_MARKER"),
+        ("repository_alias", "PRIVATE_VALUE_MARKER"),
+    ] {
+        let mut value = context.clone();
+        value[field] = serde_json::Value::from(changed);
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let result = cli(&[
+            "resolve-policy",
+            configuration.to_str().unwrap(),
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(result.status.code(), Some(3));
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.starts_with("CONTRACT_INVALID:"));
+        assert!(!error.contains("PRIVATE_CONTEXT_PATH"));
+        assert!(!error.contains("PRIVATE_VALUE_MARKER"));
     }
 }

@@ -7,6 +7,11 @@ normalization and effective-policy document checks in Rust. It adds three
 offline CLI commands. AUTH-01 remains in progress; there is no live approval
 flow, policy resolver, configuration activation or resident signing service.
 
+This document records the first document-validation increment. The subsequent
+[policy-resolution increment](policy-resolution.md) now implements derivation
+over checked configuration and explicit revision snapshots. It adds no live
+registration, approval or activation authority.
+
 The [configuration contract](../phase-0/06-configuration.md),
 [configuration schema](../../contracts/config.schema.json) and
 [policy schema](../../contracts/policy.schema.json) remain normative.

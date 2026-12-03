@@ -8,7 +8,10 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::str::FromStr;
 
-use gpgsign_config::{ConfigError, ValidatedConfiguration, ValidatedEffectivePolicy};
+use gpgsign_config::{
+    ConfigError, ValidatedConfiguration, ValidatedEffectivePolicy, ValidatedResolutionContext,
+    resolve_policy,
+};
 use gpgsign_contracts::{ContractError, ValidatedSigningPlan, canonicalize, digest, parse_strict};
 use gpgsign_domain::DigestDomain;
 
@@ -22,12 +25,14 @@ Usage:\n\
   gpgsign validate-config INPUT.json\n\
   gpgsign normalize-config INPUT.json\n\
   gpgsign validate-policy INPUT.json\n\
+  gpgsign resolve-policy CONFIG.json CONTEXT.json\n\
   gpgsign --help\n\
   gpgsign --version\n\n\
 These commands validate local contract data. They do not authorize, sign,\n\
 publish or cryptographically verify a Git commit. Configuration and policy\n\
 input is strict JSON only, at most 1 MiB. Other inputs allow at most 16 MiB.\n\
-Validation does not activate configuration or verify enrollment or keys.\n";
+Validation or resolution does not activate configuration or verify\n\
+registrations, enrollment or keys. Resolution input limits apply per file.\n";
 
 enum CliError {
     Usage,
@@ -145,6 +150,30 @@ fn execute(args: &[OsString]) -> Result<Vec<u8>, CliError> {
                 "authorized": false,
                 "enrollment_verified": false,
                 "automatic_scope_verified": false,
+            });
+            let mut output = serde_json::to_vec(&summary).map_err(|_| CliError::Output)?;
+            output.push(b'\n');
+            Ok(output)
+        }
+        [command, configuration_path, context_path] if command == "resolve-policy" => {
+            let configuration = ValidatedConfiguration::from_json(&read_input(
+                Path::new(configuration_path),
+                MAX_CONFIGURATION_INPUT,
+            )?)?;
+            let context = ValidatedResolutionContext::from_json(&read_input(
+                Path::new(context_path),
+                MAX_CONFIGURATION_INPUT,
+            )?)?;
+            let resolution = resolve_policy(&configuration, &context)?;
+            let summary = serde_json::json!({
+                "status": "resolved_contract",
+                "configuration_digest": resolution.configuration_digest(),
+                "effective_policy_digest": resolution.policy().digest(),
+                "effective_policy": resolution.policy().document(),
+                "resolution_context": resolution.context().document(),
+                "activated": false,
+                "authorized": false,
+                "registry_verified": false,
             });
             let mut output = serde_json::to_vec(&summary).map_err(|_| CliError::Output)?;
             output.push(b'\n');

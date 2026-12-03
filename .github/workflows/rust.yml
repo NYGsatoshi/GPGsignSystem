@@ -59,6 +59,9 @@ jobs:
               'contracts/sqlite/0001_initial.sql',
               'crates/gpgsign-state/tests/fixtures/pause-v1.json',
               'crates/gpgsign-config/tests/fixtures/configuration-policy-v1.json',
+              'crates/gpgsign-config/tests/fixtures/policy-resolution-v1.json',
+              'crates/gpgsign-config/tests/fixtures/policy-resolution-config-v1.json',
+              'crates/gpgsign-config/tests/fixtures/policy-resolution-context-v1.json',
               'crates/gpgsign-config/src/casefold.rs',
           ]
           paths.extend(sorted(p.as_posix() for p in Path('crates/gpgsign-config/data').rglob('*') if p.is_file()))
@@ -109,6 +112,12 @@ jobs:
         run: python tools/check_rust_configuration.py
       - name: Exercise offline configuration and policy staging
         run: cargo run --locked -p gpgsign-config --example stage_documents
+      - name: Verify independent policy resolution vectors
+        run: python crates/gpgsign-config/tests/fixtures/generate_policy_resolution_vectors.py --check
+      - name: Check actual policy resolution CLI interoperability
+        run: python tools/check_rust_policy_resolution.py
+      - name: Exercise offline policy resolution
+        run: cargo run --locked -p gpgsign-config --example resolve_policy
       - name: Exercise durable control in disposable storage
         run: cargo run --locked -p gpgsign-state --example durable_pause
       - name: Build with release overflow checks

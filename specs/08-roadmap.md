@@ -11,8 +11,11 @@ implements SQLite lifecycle, durable pause/idempotency and audit verification;
 monitoring, intents and cross-store recovery remain unimplemented. The
 [first AUTH-01 increment](implementation/auth-01.md) adds offline JSON
 configuration normalization and effective-policy validation, including mode,
-identity, mapping and budget checks. Policy derivation, trusted activation,
-authenticated approval and all other product work packages remain unimplemented;
+identity, mapping and budget checks. The
+[second AUTH-01 increment](implementation/policy-resolution.md) implements
+deterministic policy derivation from checked configuration/revision snapshots.
+Trusted registration, activation, authenticated approval and all other product
+work packages remain unimplemented;
 no complete AT/ST product acceptance case is claimed.
 
 | Phase | Work package | Dependencies | Exit |

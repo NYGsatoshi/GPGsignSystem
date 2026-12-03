@@ -1,0 +1,972 @@
+{
+  "version": 1,
+  "recorded_date": "2026-12-03",
+  "base_commit": "6159f394b9e714cf1be22201d8cd75a503b4642119e4e83f5d05e9f48255f983",
+  "scope": "Second AUTH-01 deterministic offline policy derivation from configuration and revision snapshot claims; no trusted registry, activation, signing, publication or full product acceptance",
+  "excluded_paths": [
+    "specs/implementation/policy-resolution-validation.md",
+    "specs/implementation/evidence/policy-resolution/artifact-manifest.json"
+  ],
+  "files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 319,
+      "sha256": "a33c3b0f992f84fde8f57905b82289c1971d43ac830389002c8f759483e61201"
+    },
+    {
+      "path": ".github/workflows/contracts.yml",
+      "bytes": 2270,
+      "sha256": "929cc317e0119e1a37be334d3be34e5d8db2d6abafa41cff7ee9740001d2efbc"
+    },
+    {
+      "path": ".github/workflows/rust.yml",
+      "bytes": 7380,
+      "sha256": "c341c021b0808765b9e0279abefa60b646439282eb860db5969353ef320305eb"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 71,
+      "sha256": "b0729b5c08e17d67072fd751ea3b7a7ab197d40720ded1183e8f2a20d0fb7238"
+    },
+    {
+      "path": "AGENTS.md",
+      "bytes": 1769,
+      "sha256": "346ea168f5eb6110d57c49c52a939b0cc2db8a1910db62a13e7a4380dabadc8c"
+    },
+    {
+      "path": "Cargo.lock",
+      "bytes": 18742,
+      "sha256": "986636bfa239933912c4aa383fa433e5fc3b998ba3e1251cdc3249778ead8ea9"
+    },
+    {
+      "path": "Cargo.toml",
+      "bytes": 1201,
+      "sha256": "9b2e43f47834d1d316d6d6e8898fc770fb8fa1d44acf1a7545c77017e91ce54e"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 10280,
+      "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+    },
+    {
+      "path": "NOTICE",
+      "bytes": 650,
+      "sha256": "6248391f1e167b38156dab9390032d3dc7518a421efea6d7670e0a1815589291"
+    },
+    {
+      "path": "README.md",
+      "bytes": 9016,
+      "sha256": "502712ec1df004971ff45088f217fa0028daca95f0eb32b9fe69a800417a8989"
+    },
+    {
+      "path": "contracts/config.schema.json",
+      "bytes": 12683,
+      "sha256": "be1356151e697e934e726b7f95a4fc79a5739fc65c42c7e7452fe001f9acd8a4"
+    },
+    {
+      "path": "contracts/fixtures/configuration-v1.canonical.json",
+      "bytes": 2366,
+      "sha256": "7ee390862356cda5fee284b03e25ba61a30383bcad0d6b5e3cfc75931e954f7a"
+    },
+    {
+      "path": "contracts/fixtures/configuration-v1.digest.txt",
+      "bytes": 72,
+      "sha256": "172a4e192f65dddac7bc74ce560ae18dd75bb90807c4cd68bca891d0e2645b5e"
+    },
+    {
+      "path": "contracts/fixtures/configuration-v1.json",
+      "bytes": 3258,
+      "sha256": "f055270b8a5f4036df0a1acf8ef20effe1526f206d2fad3a9a684707a9e355a5"
+    },
+    {
+      "path": "contracts/fixtures/digest-vectors.json",
+      "bytes": 2091,
+      "sha256": "d2e008d74cd8234e631fba06eda4bbfb2752a448e7c143b5b36c29d4c8e20cbb"
+    },
+    {
+      "path": "contracts/fixtures/effective-policy-v1.canonical.json",
+      "bytes": 1682,
+      "sha256": "88e5cac57ca69f068200f3d0779d6ff815dbc102af56560c7665a28de0cd90c5"
+    },
+    {
+      "path": "contracts/fixtures/effective-policy-v1.digest.txt",
+      "bytes": 72,
+      "sha256": "cef5f5749da04de23facf10bc72c7dec1c5bba1644f2dfcf444cadc29d462ca1"
+    },
+    {
+      "path": "contracts/fixtures/effective-policy-v1.json",
+      "bytes": 1967,
+      "sha256": "959669d222469a453e0233af2eae5540da9aa54f381b596164c25eb053940eb6"
+    },
+    {
+      "path": "contracts/fixtures/plan-new-destination-v1.canonical.json",
+      "bytes": 3930,
+      "sha256": "ada8d8f13ab9708b3df5c1cf0162f054a8ddb8a0349551c705fa2bc2e4738ec3"
+    },
+    {
+      "path": "contracts/fixtures/plan-new-destination-v1.json",
+      "bytes": 4839,
+      "sha256": "5cef99a4b6440a56c27a8445b1b7f2d4f946a9c6ed56f4f439435143d2aa628c"
+    },
+    {
+      "path": "contracts/fixtures/plan-prefix-v1.canonical.json",
+      "bytes": 3227,
+      "sha256": "98cda29bea7743e56f3ed5d3d3a1cc604cc7b6ac557c95ed968a4fba90cb62d1"
+    },
+    {
+      "path": "contracts/fixtures/plan-prefix-v1.json",
+      "bytes": 3924,
+      "sha256": "518cf25e3f41fdbd699be859b96bd77509e75afde06953617e4b0b2ac8af9282"
+    },
+    {
+      "path": "contracts/fixtures/plan-v1.canonical.json",
+      "bytes": 4007,
+      "sha256": "36bc7c071108a912d5a628515a3bd0fc7d3e338b31fbed4eb5bfccd9ae976518"
+    },
+    {
+      "path": "contracts/fixtures/plan-v1.json",
+      "bytes": 4951,
+      "sha256": "0cdd6483c94701aebdc8a245cf6436ca1f664ddbbc7aaf156c056960ec87767f"
+    },
+    {
+      "path": "contracts/fixtures/publication-v1.canonical.json",
+      "bytes": 1731,
+      "sha256": "0e62353e11bf8025f279b1faa46d1215c3a8e8775cd5cd1f931b83555f4835ff"
+    },
+    {
+      "path": "contracts/fixtures/publication-v1.json",
+      "bytes": 2198,
+      "sha256": "772ce49cbd6562c3f99c4382269628cff95c466674e1eff0ef737ccda8c19172"
+    },
+    {
+      "path": "contracts/fixtures/transform-v1.canonical.json",
+      "bytes": 996,
+      "sha256": "fa9a8fd85303d7eca03ede5d5725ec41e79ad03feb45879813fdfd706fbe118f"
+    },
+    {
+      "path": "contracts/fixtures/transform-v1.json",
+      "bytes": 1169,
+      "sha256": "6fd839f69cc7df67a780cc753ede2f0fac5426195888209568df80818bd670ff"
+    },
+    {
+      "path": "contracts/fixtures/verification-v1.canonical.json",
+      "bytes": 1386,
+      "sha256": "ff701d8511e34bd3f52e923e8d6632bd96e6f57562a20823303b78132efb7fcd"
+    },
+    {
+      "path": "contracts/fixtures/verification-v1.json",
+      "bytes": 1795,
+      "sha256": "f8e795034cdb828ea3d978662bf07cf0b1fb57ed8e5f78f53e755c53ae26332e"
+    },
+    {
+      "path": "contracts/fixtures/verifier-profile-v1.canonical.json",
+      "bytes": 641,
+      "sha256": "4c36e33318de27dfc52871035af20ee2faec645f9877e8d75ef71c1fdf21dda9"
+    },
+    {
+      "path": "contracts/fixtures/verifier-profile-v1.json",
+      "bytes": 701,
+      "sha256": "2d904dabf4915e6e4610b2c18bdf62d74136abecb1b22769a9c1609d533dc72c"
+    },
+    {
+      "path": "contracts/ipc.schema.json",
+      "bytes": 43538,
+      "sha256": "a869340984278a6364b07e3fb4cf47b07d02be88573ebeb44ab6f65a75eaced1"
+    },
+    {
+      "path": "contracts/limits.v1.json",
+      "bytes": 1839,
+      "sha256": "33e9221374bdd388895fe9d2e711557f19cde74e9a7394e48ec5fa2b5e23196a"
+    },
+    {
+      "path": "contracts/plan.schema.json",
+      "bytes": 14704,
+      "sha256": "09763c4d51ad7cbdf989ea2a1e5b7b69d9ab4ddab77fdf6263079cbae5049da6"
+    },
+    {
+      "path": "contracts/policy-resolution-context.schema.json",
+      "bytes": 6560,
+      "sha256": "bd76a57a0ca0b093b49134543eaa9c3a08361bcb04bbbef3d455fa28ac862097"
+    },
+    {
+      "path": "contracts/policy.schema.json",
+      "bytes": 6941,
+      "sha256": "fec6dae2150fbffac729eab5c5c40db2d14c46892dd93c0e6ce92cc4d7a99e67"
+    },
+    {
+      "path": "contracts/publication.schema.json",
+      "bytes": 1544,
+      "sha256": "57db156b9648619e6ba1649a0bbaee1be0c2fea819e9253a08685b3b5c811462"
+    },
+    {
+      "path": "contracts/sqlite/0001_initial.sql",
+      "bytes": 40743,
+      "sha256": "25e0bfc6b451991ea50c67422817de6a64c55264b8c98eb0898a90b26db5abbb"
+    },
+    {
+      "path": "contracts/transform.schema.json",
+      "bytes": 3473,
+      "sha256": "d7e94d9ee7948b3e4d0ebfc92acedb3527d97a80c3b058955b408718badefad7"
+    },
+    {
+      "path": "contracts/verification.schema.json",
+      "bytes": 2088,
+      "sha256": "d0f2fe7060bc0e60403c2c12b8894aa46605f8a11d4eca90261bc8dd3fa80eaf"
+    },
+    {
+      "path": "contracts/verifier-profile.schema.json",
+      "bytes": 1616,
+      "sha256": "1c4907bea0cfe9a844a3a7c9fde0fec619b2a154ed01be90a707a37a53131abc"
+    },
+    {
+      "path": "crates/gpgsign-cli/Cargo.toml",
+      "bytes": 540,
+      "sha256": "b103ed3c23731b2191d2e055b1fdc88a18399b7014baa4d2370dd9d04c0d807b"
+    },
+    {
+      "path": "crates/gpgsign-cli/src/main.rs",
+      "bytes": 8091,
+      "sha256": "65d3264b482c95deba483ee4982167373cf4617ad176a2768474eff0e6f26740"
+    },
+    {
+      "path": "crates/gpgsign-cli/tests/cli.rs",
+      "bytes": 11124,
+      "sha256": "a12cd2e933ec1cf4d0f2ba6a46b8be39fdf28015b8b06f3130799a18575b5aac"
+    },
+    {
+      "path": "crates/gpgsign-config/Cargo.toml",
+      "bytes": 416,
+      "sha256": "7a5e980b4e57b6d36326d05fa08e46d06632882780f1ab57ff02a24df1bb3fa6"
+    },
+    {
+      "path": "crates/gpgsign-config/README.md",
+      "bytes": 14129,
+      "sha256": "2465d7ddcd9915a29975c5d838da8b0be0e2756f90171c1812daaa11bed05084"
+    },
+    {
+      "path": "crates/gpgsign-config/data/unicode-15.0.0/CaseFolding.txt",
+      "bytes": 84690,
+      "sha256": "cdd49e55eae3bbf1f0a3f6580c974a0263cb86a6a08daa10fbf705b4808a56f7"
+    },
+    {
+      "path": "crates/gpgsign-config/data/unicode-15.0.0/LICENSE-UNICODE.txt",
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    },
+    {
+      "path": "crates/gpgsign-config/data/unicode-15.0.0/README.md",
+      "bytes": 2890,
+      "sha256": "1d95266ec0186d68eaeaa9c5c4d869920675fb3d51a2c9f0b308dbb6a227e8f2"
+    },
+    {
+      "path": "crates/gpgsign-config/examples/resolve_policy.rs",
+      "bytes": 1236,
+      "sha256": "537660730268d0efaf254d8534e58577166fca3bd6e8fd7b4e707200aa43b582"
+    },
+    {
+      "path": "crates/gpgsign-config/examples/stage_documents.rs",
+      "bytes": 753,
+      "sha256": "b25219abee5db179814225b149e9b2a982d468c082204383fa523e4a686983cb"
+    },
+    {
+      "path": "crates/gpgsign-config/src/casefold.rs",
+      "bytes": 49727,
+      "sha256": "757ac0c5daa744bec53ec5d3163e4a50c83dee3ed16452fe50aa87a2614b83c3"
+    },
+    {
+      "path": "crates/gpgsign-config/src/configuration.rs",
+      "bytes": 17250,
+      "sha256": "fc0828153e5c5282f3894f3eeac452d21060dbc69af58c529c457d6f2ed855af"
+    },
+    {
+      "path": "crates/gpgsign-config/src/error.rs",
+      "bytes": 1086,
+      "sha256": "9e3bd6ff1886998f36aca7feb7204a8ac07a37f09fd34bf9a69e62245ce3934b"
+    },
+    {
+      "path": "crates/gpgsign-config/src/lib.rs",
+      "bytes": 3785,
+      "sha256": "fe78f6bcca97cc7679a246e08aa352494e9a92d70609c8b9f36e62190843f787"
+    },
+    {
+      "path": "crates/gpgsign-config/src/limits.rs",
+      "bytes": 4712,
+      "sha256": "6883b2310af647c568e55a03db23993967ff29ee4109db4e348a012ffd73c46c"
+    },
+    {
+      "path": "crates/gpgsign-config/src/mapping.rs",
+      "bytes": 9100,
+      "sha256": "cece8ae207aa07450abe5ccd78d3f444f0bc0e4482c0ec43cd6f39dbd95f445d"
+    },
+    {
+      "path": "crates/gpgsign-config/src/policy.rs",
+      "bytes": 4241,
+      "sha256": "c758b6a9fee6e16f2ed158c19b727886e1821a9d9f2a808887e07bc36f30b95c"
+    },
+    {
+      "path": "crates/gpgsign-config/src/resolution.rs",
+      "bytes": 19612,
+      "sha256": "567ff3976892d19d5e56e40d49587683446c75c8effec213abb0daa69b80642f"
+    },
+    {
+      "path": "crates/gpgsign-config/src/shape.rs",
+      "bytes": 4579,
+      "sha256": "8c7934b55fe57c04e79ad0c160f4ebf03ec8c0a0e4e9de8214e0570000a6cd35"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/conformance.rs",
+      "bytes": 31956,
+      "sha256": "64f13eff94e2c53f5174d9970ba4f74b7c4985753adb08c3663045d7ce9f8ac1"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/fixtures/configuration-policy-v1.json",
+      "bytes": 292152,
+      "sha256": "b23c599c2a3f134d4bb1360a0927d31d58bce9843b07aa52ca7ad4bac72d9d81"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/fixtures/generate_config_vectors.py",
+      "bytes": 14222,
+      "sha256": "1bb3acdf4363bc817ccda25a37e19e20e88fca701e09a3eb7f1864556f6fcd95"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/fixtures/generate_policy_resolution_vectors.py",
+      "bytes": 11108,
+      "sha256": "7829ab000eeb0074881a85d8dfac6fe60de884f51c73d3a7453541e2495f7502"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/fixtures/policy-resolution-config-v1.json",
+      "bytes": 2952,
+      "sha256": "208b07274ef1493dfed2f9a33a938eec3a27e7dd66b4d6cfb61ea985de0714bb"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/fixtures/policy-resolution-context-v1.json",
+      "bytes": 5126,
+      "sha256": "c6570a407c04ee9ab19ca031b7bef8bd11facebac5e72ae85aa537ebd273c45f"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/fixtures/policy-resolution-v1.json",
+      "bytes": 562481,
+      "sha256": "2dbf78d667c3f2ae842d39525ec3df7cde32f1cd52bee2864bc82b3f2f29f4b1"
+    },
+    {
+      "path": "crates/gpgsign-config/tests/resolution.rs",
+      "bytes": 18151,
+      "sha256": "5f0ee3d12d1ffb1fffd30720a46e05452fd5f85f722678ca7324fce73e8f1be4"
+    },
+    {
+      "path": "crates/gpgsign-contracts/Cargo.toml",
+      "bytes": 342,
+      "sha256": "0321bf37c9d0018b77b18df3e95c84b3fd62ae0df5ceaf4172426511347eab5b"
+    },
+    {
+      "path": "crates/gpgsign-contracts/src/canonical.rs",
+      "bytes": 5985,
+      "sha256": "b4ac7eb88513dfff3234b58f4e437ac0ca9f4ce91e8feebc4211a0dc4c79fadc"
+    },
+    {
+      "path": "crates/gpgsign-contracts/src/error.rs",
+      "bytes": 6128,
+      "sha256": "aec6765b434600445d87804acfd46b57f2978bd0615bdcbeb6ab71b27e1be69a"
+    },
+    {
+      "path": "crates/gpgsign-contracts/src/lib.rs",
+      "bytes": 852,
+      "sha256": "84c335e2586464c88ee8df4ed843ca5f6561605e81c5677f29a0be9404097731"
+    },
+    {
+      "path": "crates/gpgsign-contracts/src/model.rs",
+      "bytes": 12139,
+      "sha256": "24ec77e2dc6d0ad8fe0a0f8feb40907894b01f9c493a88354bfc9d30704ce9d8"
+    },
+    {
+      "path": "crates/gpgsign-contracts/src/parser.rs",
+      "bytes": 10855,
+      "sha256": "93a85381a1ff5352f562db2e8dd26da340b4adecc560b1d046b1f54513f2cedc"
+    },
+    {
+      "path": "crates/gpgsign-contracts/src/validation.rs",
+      "bytes": 27570,
+      "sha256": "821c8c880a4e710729a25c0123df58d73381a6b15777b1a8539d5e7d4fb41ef9"
+    },
+    {
+      "path": "crates/gpgsign-contracts/tests/contract_conformance.rs",
+      "bytes": 33289,
+      "sha256": "6cb0281b65231d7ff67858df339b64ac93c3d79cef15b1530645485944599640"
+    },
+    {
+      "path": "crates/gpgsign-contracts/tests/strict_json.rs",
+      "bytes": 6982,
+      "sha256": "bf5cfe7ac679ea99698b9c77a6076e8cff66a05d39647fe44caa59f9385f9390"
+    },
+    {
+      "path": "crates/gpgsign-domain/Cargo.toml",
+      "bytes": 329,
+      "sha256": "4380a5e6958ae146791fa89259890ce7341ebf465c77def9346ef5f1fe0081a9"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/digest.rs",
+      "bytes": 7361,
+      "sha256": "bcbdf981e4a55af8691a47d1cd1ce683d60861aa2bb528397fceece89a4794bb"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/endpoint.rs",
+      "bytes": 11000,
+      "sha256": "cdc226ed53a15acdbe128277279478298ba8e3d936e0ff973adbce390f89de6b"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/error.rs",
+      "bytes": 1872,
+      "sha256": "19fa78d8fe195a27e36159c53e6479711f9251f938b9bcdbb20f9f35330a1100"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/git.rs",
+      "bytes": 9511,
+      "sha256": "fad8ad6b5af6db1371687d33adfc61f1e5ad6811c63e3d69d3e3427c460e8f59"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/ids.rs",
+      "bytes": 3699,
+      "sha256": "8498a5f52f30d294cdc4a8dc108743a14ed6ecffe0e1af9382e003f8e8e17223"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/lib.rs",
+      "bytes": 1553,
+      "sha256": "e71949ee1b50b1218dd720fa274a5d1f46e0c15119b8f35db1b28b11dc54e528"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/serde_support.rs",
+      "bytes": 2315,
+      "sha256": "c0b8a91d26c6f2696e3d116ca29d20a9ee2356930d096225536961955b857d70"
+    },
+    {
+      "path": "crates/gpgsign-domain/src/values.rs",
+      "bytes": 8832,
+      "sha256": "ee7a53c674c1d096a6974748679838d3c5e94f6d3004835a5e624aff5f05edc2"
+    },
+    {
+      "path": "crates/gpgsign-domain/tests/endpoints.rs",
+      "bytes": 10242,
+      "sha256": "db62c7f9dc5ac265165a23d1b5c2abaada84d921b4a2e487cb31c790625ceb76"
+    },
+    {
+      "path": "crates/gpgsign-domain/tests/git_ref_parity.rs",
+      "bytes": 4242,
+      "sha256": "a8018ef09f2ba46a69e75afb209ec50b857245424556124b38e9a832a9d42333"
+    },
+    {
+      "path": "crates/gpgsign-domain/tests/primitives.rs",
+      "bytes": 15444,
+      "sha256": "675db8b7c62f8e9ce01670b85f333f89d965eed1b3492bb4a3a5964668988a42"
+    },
+    {
+      "path": "crates/gpgsign-git/Cargo.toml",
+      "bytes": 545,
+      "sha256": "ff0c01a5fec0e401e2b1992a1dffe7b437604ac204befdd507d95dfa2aeb4fce"
+    },
+    {
+      "path": "crates/gpgsign-git/README.md",
+      "bytes": 8308,
+      "sha256": "54b4ac64c3b144a4e743bcd89ea840c444293d5bca3f881af8e86f76ffa48736"
+    },
+    {
+      "path": "crates/gpgsign-git/src/engine.rs",
+      "bytes": 19502,
+      "sha256": "a9923a255c1165e5010e53b79b624b5d9996725f84f9cee64b73e58360c2d184"
+    },
+    {
+      "path": "crates/gpgsign-git/src/error.rs",
+      "bytes": 2684,
+      "sha256": "8b6b1c308a89be3a0613730ef3efa8af09d420cc9a3464f9712801c39428c4f2"
+    },
+    {
+      "path": "crates/gpgsign-git/src/lib.rs",
+      "bytes": 620,
+      "sha256": "8348c60f87946d4a38893b94fe7dc3d36ac8bdc5934a69663294b5f69d0d9fcd"
+    },
+    {
+      "path": "crates/gpgsign-git/src/limits.rs",
+      "bytes": 2278,
+      "sha256": "6864cba4c019d26fb78dd133d6e87ca3fd3f2d10d4684ff96cf1e53789e40f02"
+    },
+    {
+      "path": "crates/gpgsign-git/src/object.rs",
+      "bytes": 8488,
+      "sha256": "c7b9972bea92d92c952b68750304b842564f1a285c1b2bffe7a7c825cb539d2b"
+    },
+    {
+      "path": "crates/gpgsign-git/src/paths.rs",
+      "bytes": 6576,
+      "sha256": "dd6e59b44c417d01fe48e1b582b5f4489fa4a93c78b4898fc82da4fc2d0ba17b"
+    },
+    {
+      "path": "crates/gpgsign-git/src/process.rs",
+      "bytes": 18873,
+      "sha256": "a030a912e5a24b3d01a366ea33140d3b093ea3626ef0111b295c53cdfb673387"
+    },
+    {
+      "path": "crates/gpgsign-git/src/store.rs",
+      "bytes": 16761,
+      "sha256": "3ac76d680eed66591761588961a5ca906ed1d5832852f36b25a3f9bd6bb26541"
+    },
+    {
+      "path": "crates/gpgsign-git/tests/read_engine.rs",
+      "bytes": 21334,
+      "sha256": "674f967266c7d4abb76ef6a906681f404eba72be5555dda6618ec938cec10c38"
+    },
+    {
+      "path": "crates/gpgsign-state/Cargo.toml",
+      "bytes": 589,
+      "sha256": "fdc49dac16e6335a92b8a32b67ca3e1d877bf637c304ce0788cbc0fabc41ebc6"
+    },
+    {
+      "path": "crates/gpgsign-state/README.md",
+      "bytes": 10512,
+      "sha256": "fff21832968803d4c0538836bc0056ed6b9a42ccf5912df863f80f03e3bbee92"
+    },
+    {
+      "path": "crates/gpgsign-state/examples/durable_pause.rs",
+      "bytes": 1695,
+      "sha256": "0e5b563ea4e531add7812381218927ad1e842f22dae26c4ee044ef5ae07976e2"
+    },
+    {
+      "path": "crates/gpgsign-state/src/audit.rs",
+      "bytes": 17339,
+      "sha256": "f8504bb53ea1046a4a8596f44282baafb8ce8bb09f16a63b8b98af8a33a430ec"
+    },
+    {
+      "path": "crates/gpgsign-state/src/database.rs",
+      "bytes": 14506,
+      "sha256": "8f81ea6700827ab5b1c00e51211ef4957216c0dbae774434ebc961a47b12b466"
+    },
+    {
+      "path": "crates/gpgsign-state/src/error.rs",
+      "bytes": 3257,
+      "sha256": "191b4b18811f9a3a12e3ba5b6bcd2acab09b9e9a8b8e0312409d76369298a6cc"
+    },
+    {
+      "path": "crates/gpgsign-state/src/filesystem.rs",
+      "bytes": 9657,
+      "sha256": "6cfac36001d5712c924f12347a66004791da0c7b5cfc72b0f5ec7039e759ee84"
+    },
+    {
+      "path": "crates/gpgsign-state/src/lib.rs",
+      "bytes": 7199,
+      "sha256": "104e75788e333688e735b7e0881b1adc274d4ea40d347091fea05233fd806dab"
+    },
+    {
+      "path": "crates/gpgsign-state/src/model.rs",
+      "bytes": 6063,
+      "sha256": "ccb08fdd1544c1a64ef1b5dea237f31c9b942bca270572bf0b445308d4dbe9c4"
+    },
+    {
+      "path": "crates/gpgsign-state/tests/fixtures/generate_pause_vectors.py",
+      "bytes": 4391,
+      "sha256": "5b5fe57c1a68566791aa6a32e99f6133e40fb090d3e527c99bde4164b56dcf7b"
+    },
+    {
+      "path": "crates/gpgsign-state/tests/fixtures/pause-v1.json",
+      "bytes": 4132,
+      "sha256": "1e3affb41289efc4b0ff4106c7f2ade9312770a99b3c975fb58a57ae13dd982a"
+    },
+    {
+      "path": "crates/gpgsign-state/tests/persistence.rs",
+      "bytes": 35389,
+      "sha256": "6b017ceec77c11db16fc609a391416ce44b00a4dadb81ae91b74c15afd617de2"
+    },
+    {
+      "path": "deny.toml",
+      "bytes": 322,
+      "sha256": "a3adccc2df8b7646316ffa8cf5d911d7373aabbeb8d33dffc796a56e91d21ba5"
+    },
+    {
+      "path": "examples/config.valid.json",
+      "bytes": 2953,
+      "sha256": "cf3d908a2de2a31e9ef2d9c76b43ef3fe23b35e16f00348faddebe62379ce6a9"
+    },
+    {
+      "path": "examples/config.yaml",
+      "bytes": 2780,
+      "sha256": "d80b0301a91d379900e7db9162cd30eb3551cbbfc38c196ad38c70a0d4d4e223"
+    },
+    {
+      "path": "requirements-contracts.txt",
+      "bytes": 197,
+      "sha256": "79812338f1263d5633ac2b2e61825f8a71fd77235a84f75642d3d1a5627ceb0e"
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "bytes": 160,
+      "sha256": "eaf9b0e3dc5849a8aa63e080dadefcaa9109687e0b1836b2e9379c7caaf58188"
+    },
+    {
+      "path": "specs/01-product-architecture.md",
+      "bytes": 5640,
+      "sha256": "71ec14364541a338f5b5e7898fd81c01b288721271538300307989f5c783fdb9"
+    },
+    {
+      "path": "specs/02-git-protocol.md",
+      "bytes": 9157,
+      "sha256": "2d19a9d04acd8c3ef14f9ffa7132766bb18f56cb3518b8293aaa075c7c273726"
+    },
+    {
+      "path": "specs/03-policy-approval.md",
+      "bytes": 5792,
+      "sha256": "448da5df65ba8f5e7d22a6f26a0f8e4b0e6d6e3cc7abdfda4758e963dbf2353e"
+    },
+    {
+      "path": "specs/04-security-signing.md",
+      "bytes": 8418,
+      "sha256": "087db0eef83c708bbe08cad90226bd8b4da5e0ed3ec7210ba25844ee9f4e52cb"
+    },
+    {
+      "path": "specs/05-state-recovery.md",
+      "bytes": 6772,
+      "sha256": "e26e1544710e716435348be7965ff7fac843ce1d9c0a3148a86d7489d0f4882b"
+    },
+    {
+      "path": "specs/06-interfaces-operations.md",
+      "bytes": 5627,
+      "sha256": "62a9f221b0c4ef302255a8be5afca06a2859c0253666cc91b26f9961d8e7cae4"
+    },
+    {
+      "path": "specs/07-acceptance.md",
+      "bytes": 5945,
+      "sha256": "71d907cc639e5dc6beb907d5fb405a2423e5a3a4b0361f01f66e4dd03d9fdcc8"
+    },
+    {
+      "path": "specs/08-roadmap.md",
+      "bytes": 4684,
+      "sha256": "74984bc03a56d9b784b6c59886eb8405094f8caa19e5e3c8e1e8f65a6277a709"
+    },
+    {
+      "path": "specs/README.md",
+      "bytes": 3828,
+      "sha256": "25c58cde41e00cfda5138848483d51d09d0bb7a916f43d14c44fa9b0d7293788"
+    },
+    {
+      "path": "specs/decisions/0001-owner-baseline.md",
+      "bytes": 4777,
+      "sha256": "3b226e93ad5cefa32c72b4fec42514cbb45209e7a9170196239c0015421a3817"
+    },
+    {
+      "path": "specs/decisions/0002-phase-0-contracts.md",
+      "bytes": 3272,
+      "sha256": "b85ee10daf0e00674e2612e36c91b27ab4cd76ab9f3a5f14e29e2135568d1dc6"
+    },
+    {
+      "path": "specs/decisions/0003-rust-foundation.md",
+      "bytes": 2905,
+      "sha256": "281d4ce38b70f241a621f45c374c84d302784364d43469b2e282ab2a2e26bb6b"
+    },
+    {
+      "path": "specs/decisions/0004-durable-control.md",
+      "bytes": 4561,
+      "sha256": "823a749e6966ed65ea7ee1dc0d65ac9feaa78b698ef5c09939d5ab82cec244fc"
+    },
+    {
+      "path": "specs/decisions/0005-configuration-policy.md",
+      "bytes": 5345,
+      "sha256": "5a84998bc96b1a3a44230b484a3f42170674d887904cfc06ea0ff0e2a91dc3f7"
+    },
+    {
+      "path": "specs/decisions/0006-policy-resolution.md",
+      "bytes": 6381,
+      "sha256": "d3c44784284e9fb4eb85650637203dbf59556ff4bcd45e90749db523b5325514"
+    },
+    {
+      "path": "specs/implementation/activation-prerequisites.md",
+      "bytes": 17236,
+      "sha256": "1763567a68880cb14fc301e94ad7a60c142c80b2396a1c4c7c9939214bf8ed36"
+    },
+    {
+      "path": "specs/implementation/auth-01-dependencies.md",
+      "bytes": 4023,
+      "sha256": "21d0f3ff6a4ac566de672c72005ba3392c3d406bb6712f0793bc89dd23e03bb0"
+    },
+    {
+      "path": "specs/implementation/auth-01-validation.md",
+      "bytes": 9343,
+      "sha256": "7bd9c2cd579f7e054f827a8ac6cd20648295b826dfffb1094ef837e9d4cdcc1e"
+    },
+    {
+      "path": "specs/implementation/auth-01.md",
+      "bytes": 9681,
+      "sha256": "8e3befad934814a29432b29f9fae2f5403fca58642471f3d6f4260f531589b25"
+    },
+    {
+      "path": "specs/implementation/core-01-dependencies.md",
+      "bytes": 4079,
+      "sha256": "695fc27aa5784a5a92b2a1fb97b7cc68049e757bc83160074b698ef6355bf928"
+    },
+    {
+      "path": "specs/implementation/core-01-validation.md",
+      "bytes": 12239,
+      "sha256": "5929b03dcf207cdfcc8a8ec23723c2845673c5d6e8da450f502214c28b10afe8"
+    },
+    {
+      "path": "specs/implementation/core-01.md",
+      "bytes": 10124,
+      "sha256": "027948f6738670b1aa40e7cc244f7f23b250b170b07f8ebb6deb816ad4d3b386"
+    },
+    {
+      "path": "specs/implementation/core-03-dependencies.md",
+      "bytes": 5950,
+      "sha256": "dff6c292ff9f8d19341f3a97f951dff295a50c4129b22369e59e939f26f45b53"
+    },
+    {
+      "path": "specs/implementation/core-03-validation.md",
+      "bytes": 11159,
+      "sha256": "850c158e3bb214c9c910665a572ffb8bbb43823304cae0448fa2cebea85a24a0"
+    },
+    {
+      "path": "specs/implementation/core-03.md",
+      "bytes": 10214,
+      "sha256": "aeda17eba51f0c97e2aa36e53cf3193ea7d207df1177b0f39c42757557303211"
+    },
+    {
+      "path": "specs/implementation/evidence/auth-01/admitted-packages.json",
+      "bytes": 11230,
+      "sha256": "eda5738a40b6db60802cbbfdbda6bf8f2fe01a61221f877d5aecfd4ba17f56f8"
+    },
+    {
+      "path": "specs/implementation/evidence/auth-01/artifact-manifest.json",
+      "bytes": 30176,
+      "sha256": "69f4eafee40ecd8a2bfb6c168e7c7fe436b8f06f6d12bc3b97fc012ff6f4c023"
+    },
+    {
+      "path": "specs/implementation/evidence/auth-01/environment.json",
+      "bytes": 1004,
+      "sha256": "0951067d90ee73b63bbc53f76a76790148500927b2ce1d0af20484154d7d722d"
+    },
+    {
+      "path": "specs/implementation/evidence/auth-01/local-checks.txt",
+      "bytes": 40719,
+      "sha256": "560cd53c3da22d41618d2d009262255b7c9b6ba4f5a3c5902d3842495e2fc50e"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/artifact-manifest.json",
+      "bytes": 21217,
+      "sha256": "1566ea501d5c2228c8ada8582322a18cb9b506506d2ab533a58e79c51bdb5f78"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/ci-followup.txt",
+      "bytes": 6286,
+      "sha256": "157d23fcd974f641bb6da97e013f9b298ba170f66d7a6717c632dee4f4c78f93"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/ci-windows-fixture.txt",
+      "bytes": 5736,
+      "sha256": "0bfa4b7e6a42645918d3038737c73c4846b9a15336aaba90ed5e41e20b2b7bc9"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/ci-windows-lock.txt",
+      "bytes": 4223,
+      "sha256": "031f3525375ff11217c6ba4c54ffb01a7215acf65fcd59a289ecf084c5e71d49"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/ci-windows-paths.txt",
+      "bytes": 6667,
+      "sha256": "55cacd9ccf32a652fd3434cf71b7adea3bb33327714450fe64d94ddedcf59a8b"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/environment.json",
+      "bytes": 596,
+      "sha256": "77a2670721d370a7d10d85f5a171aedf1120e84579570dc29030ba96fc63051c"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/local-checks.txt",
+      "bytes": 29284,
+      "sha256": "6c7443a789e9081637fdd83eb4c980a05fc8af9d3b1e2cdebdb592319c84bdf9"
+    },
+    {
+      "path": "specs/implementation/evidence/core-03/admitted-packages.json",
+      "bytes": 5141,
+      "sha256": "7c6392db8cbf6a6931cca27ee457466bd3d57fca4256b866bacfeb999f3eef21"
+    },
+    {
+      "path": "specs/implementation/evidence/core-03/artifact-manifest.json",
+      "bytes": 25121,
+      "sha256": "991b12c64ef181e1bc2da56cd15c7b5ba5a964531e7e64eacc0b5026cd45a520"
+    },
+    {
+      "path": "specs/implementation/evidence/core-03/ci-windows-line-endings.txt",
+      "bytes": 6018,
+      "sha256": "487f461cdbe3eb65a5ca2e0f4867f7d5da776954dbba851d7071c8938a8f2f9e"
+    },
+    {
+      "path": "specs/implementation/evidence/core-03/environment.json",
+      "bytes": 974,
+      "sha256": "a984a07a2805ddecb58c22300f27683b3a32b6a83fa15cb5c24d2a526ef69a35"
+    },
+    {
+      "path": "specs/implementation/evidence/core-03/local-checks.txt",
+      "bytes": 32128,
+      "sha256": "5afc026ee70e8584fd34e6c7dc29abec41c87733dd85d5a7d1c267baaee9b0cd"
+    },
+    {
+      "path": "specs/implementation/evidence/policy-resolution/admitted-packages.json",
+      "bytes": 11273,
+      "sha256": "9c53199f728a3e8d2673ad59703b8b515c00abf4e34d1736fe4848af7d1cf328"
+    },
+    {
+      "path": "specs/implementation/evidence/policy-resolution/environment.json",
+      "bytes": 1004,
+      "sha256": "df47775dc125022b3b72b1227787fc447ab39432bc2344201b46f2e66d7be492"
+    },
+    {
+      "path": "specs/implementation/evidence/policy-resolution/local-checks.txt",
+      "bytes": 45955,
+      "sha256": "1a1fa5134f167f5fbc7ceff1f570ccf20ed10d26efb96a258eb02b4bac930f95"
+    },
+    {
+      "path": "specs/implementation/policy-resolution.md",
+      "bytes": 10982,
+      "sha256": "71b3276004b09c044ed4a615a3b666966f311c9f6ac206b7c2c6cb13c21e7fc2"
+    },
+    {
+      "path": "specs/phase-0/01-domain.md",
+      "bytes": 11413,
+      "sha256": "a71d5f5306b4322cb7186accc630ea04f45120f7a316745b47bf28b83cae6dad"
+    },
+    {
+      "path": "specs/phase-0/02-approval-digest.md",
+      "bytes": 21794,
+      "sha256": "552aa6bffa913ff2d5dbd07f4028d6bb14ecf0b46b5bdc47648f28cb25017598"
+    },
+    {
+      "path": "specs/phase-0/03-ipc.md",
+      "bytes": 19010,
+      "sha256": "d614fd360fcb5812b7c1d5713f390cc402a87bda7d70e2ea90bd322527117acb"
+    },
+    {
+      "path": "specs/phase-0/04-persistence.md",
+      "bytes": 26435,
+      "sha256": "ea20bba07f259d4d9617c04df1956682f84dd63d64390ed60bc7d250bfb92b32"
+    },
+    {
+      "path": "specs/phase-0/05-git-execution.md",
+      "bytes": 22745,
+      "sha256": "83af41d1bb0585f9ef5c13023c6b13b884afba01ea4c18e22a95a2e3e1fd26fa"
+    },
+    {
+      "path": "specs/phase-0/06-configuration.md",
+      "bytes": 11538,
+      "sha256": "a8645bf9b2fbcb3fe4d5f43de72a665b36762a2c0f5249af6fc33ec59a89f46f"
+    },
+    {
+      "path": "specs/phase-0/07-qualification.md",
+      "bytes": 8502,
+      "sha256": "ab6c904a4e75a8df614473f120639fe353435d93114f473a21586a36cebfe54e"
+    },
+    {
+      "path": "specs/phase-0/README.md",
+      "bytes": 3690,
+      "sha256": "675c6c4694c1a9ff4e94dcc30388b624e5e62d3d8461b95f56859ffdd18d39dc"
+    },
+    {
+      "path": "specs/phase-0/evidence/artifact-manifest.json",
+      "bytes": 12076,
+      "sha256": "6a114479e4bd426dcfc42f57bf7b7e5c57a79b32ede9d30b6d4e1633a6028bd0"
+    },
+    {
+      "path": "specs/phase-0/evidence/ci-checkout.md",
+      "bytes": 2501,
+      "sha256": "08f23a4230a158f0719be4a53a19f090ca124fbfb38e426eb97f8a2c4925de6f"
+    },
+    {
+      "path": "specs/phase-0/evidence/contract-checks.txt",
+      "bytes": 13296,
+      "sha256": "a1879cb89f740646de652a0254c108d55a766ee883976f7d096663a47cedefc8"
+    },
+    {
+      "path": "specs/phase-0/validation-2026-12-03.md",
+      "bytes": 6388,
+      "sha256": "39a7cc29e2918b371933fecb820210025791b203cc1814ca8de34813a75470d7"
+    },
+    {
+      "path": "tests/contracts/canonical.py",
+      "bytes": 15421,
+      "sha256": "1b9aec66abfcf424126288e16a5757d9cb66a6f5011feabf1c3a49c88a77ed8b"
+    },
+    {
+      "path": "tests/contracts/config_reference.py",
+      "bytes": 20358,
+      "sha256": "9d17f8397176aee8af73e5e69391d65bb8074cc4c8304cf9957762614b890a4f"
+    },
+    {
+      "path": "tests/contracts/policy_resolution_reference.py",
+      "bytes": 15348,
+      "sha256": "e10fff635ef926230df9e0abec970b5919b751181644f055f86005b9db782d9b"
+    },
+    {
+      "path": "tests/contracts/test_approval.py",
+      "bytes": 17305,
+      "sha256": "06568f53f18f90aee6ef8b348670f01446c81470c3adac49c8e77e686b35f4af"
+    },
+    {
+      "path": "tests/contracts/test_config.py",
+      "bytes": 9081,
+      "sha256": "2cc5002253991ddc9baf8b75a7a66698ffbb77c1c45994db475f4b6c06630caa"
+    },
+    {
+      "path": "tests/contracts/test_config_semantics.py",
+      "bytes": 9718,
+      "sha256": "f2276bd6141396b8b9a4fe7794993457bb4accb2e73633d382e3bdcdbbf3290e"
+    },
+    {
+      "path": "tests/contracts/test_ipc.py",
+      "bytes": 9992,
+      "sha256": "f2b0e41008116a63b74cd28373c92b968d6d1ae1d7fd7a9ee1c81d51e95fcec0"
+    },
+    {
+      "path": "tests/contracts/test_persistence.py",
+      "bytes": 23286,
+      "sha256": "8feac076f85ee60961c8c56517b49b53a5043bbcf001d17a3121ea865eabd4dd"
+    },
+    {
+      "path": "tests/contracts/test_policy_resolution.py",
+      "bytes": 12849,
+      "sha256": "963cfc840e1d2c6e228efc5060a20298fc25d0ba74a3d66a3e9f712c90da2953"
+    },
+    {
+      "path": "tools/check-digests.mjs",
+      "bytes": 2507,
+      "sha256": "2e44045ff08afd9e0458b91684d605dc012336e6aa8cbe41c7b1f85b45217d1e"
+    },
+    {
+      "path": "tools/check_contracts.py",
+      "bytes": 4044,
+      "sha256": "58a4d5b386410945da050709ff31ba29d2b03426382b6d5336e83c95b25ca709"
+    },
+    {
+      "path": "tools/check_rust_configuration.py",
+      "bytes": 6576,
+      "sha256": "75e7b69800bfd0106858e8dca5d3096831ed038f83f26b3e43bfbef926b7e444"
+    },
+    {
+      "path": "tools/check_rust_contracts.py",
+      "bytes": 4504,
+      "sha256": "ed9c3236e62e47c18e9a6efdc9c677954b2587187431f8360788598cefc12623"
+    },
+    {
+      "path": "tools/check_rust_policy_resolution.py",
+      "bytes": 4639,
+      "sha256": "3e5a2b750c9f6d44cd3358da65136295bf47348fa34c785289d3e97767f37b9c"
+    },
+    {
+      "path": "tools/generate_casefold.py",
+      "bytes": 8715,
+      "sha256": "c8daa26e24a8fd38181cb7c8225d6921a98366fea289c2b0c6e7ec60db59f5b6"
+    },
+    {
+      "path": "tools/install_cargo_deny.py",
+      "bytes": 2007,
+      "sha256": "3d1a8ee4e81995b359ad31f873bbee9ce142ecdcff8e07ff7f307e3f6eb32e90"
+    },
+    {
+      "path": "tools/probe_windows_git_paths.py",
+      "bytes": 6022,
+      "sha256": "192c710b52c7c288ee159d8b60704b8fbee79fc3a319b45b6f63f90dc8e98752"
+    }
+  ]
+}
