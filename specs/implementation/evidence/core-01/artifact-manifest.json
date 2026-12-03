@@ -1,7 +1,7 @@
 {
   "version": 1,
   "recorded_date": "2026-12-03",
-  "base_commit": "3758ceb0be32a04aac2b453a40a9201ae79962077f0a07c9fc3487127dcfe6fa",
+  "base_commit": "79b8d7a3289c030eb3e89b1c3e57eab5d45356d1b2546718962fce725e32037e",
   "scope": "First CORE-01 Rust foundation increment and documented CI correction; no complete product acceptance or operational signing",
   "excluded_paths": [
     "specs/implementation/core-01-validation.md",
@@ -375,8 +375,8 @@
     },
     {
       "path": "crates/gpgsign-git/tests/read_engine.rs",
-      "bytes": 20824,
-      "sha256": "3a7cad45aba1c8ab43402bd8f9ba60af5152840e598544d516234bc3d689faa5"
+      "bytes": 20706,
+      "sha256": "93fa04b1ec706b62bb6b7dccbe12d408b4153e5ecda419ccb2501fa21a194a7d"
     },
     {
       "path": "deny.toml",
@@ -477,6 +477,11 @@
       "path": "specs/implementation/evidence/core-01/ci-followup.txt",
       "bytes": 6286,
       "sha256": "157d23fcd974f641bb6da97e013f9b298ba170f66d7a6717c632dee4f4c78f93"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/ci-windows-fixture.txt",
+      "bytes": 5736,
+      "sha256": "0bfa4b7e6a42645918d3038737c73c4846b9a15336aaba90ed5e41e20b2b7bc9"
     },
     {
       "path": "specs/implementation/evidence/core-01/environment.json",

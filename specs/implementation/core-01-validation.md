@@ -28,7 +28,13 @@ The subsequent runtime correction changes only the conditional mutability of a
 Git store directory builder. The affected Git crate passed targeted formatting,
 Clippy and all 21 active tests again on Linux; see the
 [CI follow-up evidence](evidence/core-01/ci-followup.txt). The other runtime crates
-and dependency graph are unchanged by that correction.
+and dependency graph are unchanged by that correction. A subsequent test-only
+fixture correction and Windows-target cross-compilation check are recorded in the
+[Windows fixture follow-up](evidence/core-01/ci-windows-fixture.txt). The targeted
+wrong-OID rejection test passed (1 test; 15 unrelated cases filtered out).
+`cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings`
+also passed on Linux with the Windows standard library installed. This is
+Windows-target compilation/lint evidence, not execution on Windows.
 
 ## Observed local environment
 
@@ -116,9 +122,16 @@ weakening the check. The
 [reference run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47066631464)
 passed on both operating systems, with 88 Python tests and 9 Node vectors each.
 
-A new hosted run is required after the correction. Check the exact current
+The [second hosted Rust run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47067132414)
+passed Ubuntu and dependency checks, then identified a Windows-only lint in the
+fixture that intentionally corrupts an object. The fixture's writable permissions
+are now taken from a fresh synthetic temporary file without changing production
+permission admission or disabling the lint. That failed Windows job also did not
+execute downstream runtime tests.
+
+A new hosted run is required after the fixture correction. Check the exact current
 commit's Actions/checks and [PR #1](https://github.com/NYGsatoshi/GPGsignSystem/pull/1)
-for its outcome; the initial failed Windows job is retained as failure evidence.
+for its outcome; both initial failed Windows jobs are retained as failure evidence.
 Both workflows verify that checkout matches the immutable event revision and
 this repository's SHA-256 storage format. The product's v1 execution format
 remains SHA-1.

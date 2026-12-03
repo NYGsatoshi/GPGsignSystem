@@ -580,17 +580,9 @@ async fn object_content_stored_under_the_wrong_oid_is_rejected() {
             .join(&oid.hex()[2..])
     };
     let target = object_path(&first);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        let mut permissions = fs::metadata(&target).unwrap().permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(&target, permissions).unwrap();
-    }
+    // Git makes loose objects read-only; reuse private temporary-file permissions.
+    let writable = tempfile::tempfile_in(fixture._directory.path()).unwrap();
+    fs::set_permissions(&target, writable.metadata().unwrap().permissions()).unwrap();
     fs::write(&target, fs::read(object_path(&second)).unwrap()).unwrap();
     assert_eq!(
         fixture
