@@ -490,11 +490,9 @@ fn second_history_context() -> Value {
 #[test]
 fn canonical_configuration_record_requires_exact_normalized_bytes_and_digest() {
     let checked = staged(&configuration());
-    let record = ValidatedConfiguration::from_canonical_record(
-        checked.canonical_bytes(),
-        checked.digest(),
-    )
-    .unwrap();
+    let record =
+        ValidatedConfiguration::from_canonical_record(checked.canonical_bytes(), checked.digest())
+            .unwrap();
     assert_eq!(record.canonical_bytes(), checked.canonical_bytes());
     let mut whitespace = checked.canonical_bytes().to_vec();
     whitespace.push(b'\n');
@@ -505,19 +503,14 @@ fn canonical_configuration_record_requires_exact_normalized_bytes_and_digest() {
         "CONFIGURATION_RECORD_MISMATCH"
     );
     let raw = serde_json::to_vec(&configuration()).unwrap();
-    assert!(
-        ValidatedConfiguration::from_canonical_record(&raw, checked.digest()).is_err()
-    );
+    assert!(ValidatedConfiguration::from_canonical_record(&raw, checked.digest()).is_err());
     let mut other = configuration();
     other["global"]["pollingInterval"] = json!("31s");
     let other = staged(&other);
     assert_eq!(
-        ValidatedConfiguration::from_canonical_record(
-            checked.canonical_bytes(),
-            other.digest(),
-        )
-        .unwrap_err()
-        .code(),
+        ValidatedConfiguration::from_canonical_record(checked.canonical_bytes(), other.digest(),)
+            .unwrap_err()
+            .code(),
         "CONFIGURATION_RECORD_MISMATCH"
     );
 }
@@ -534,7 +527,8 @@ fn history_allows_exact_replay_and_shared_revisions_for_distinct_bindings() {
 fn history_rejects_equal_binding_scope_bytes_with_a_different_owner() {
     let first = resolve(&configuration(), &context()).unwrap();
     let mut second = second_history_context();
-    second["scopes"]["binding"]["revision_id"] = context()["scopes"]["binding"]["revision_id"].clone();
+    second["scopes"]["binding"]["revision_id"] =
+        context()["scopes"]["binding"]["revision_id"].clone();
     let second = resolve(&configuration(), &second).unwrap();
     assert_eq!(
         gpgsign_config::validate_revision_history(&[first, second])
