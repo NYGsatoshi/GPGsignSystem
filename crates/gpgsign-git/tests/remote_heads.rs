@@ -14,7 +14,11 @@ fn remote_heads_preserve_exact_ref_and_oid_bytes() {
         heads[&HeadRef::new("refs/heads/AgentFix/Topic").unwrap()].as_str(),
         OID
     );
-    assert!(parse_remote_heads(b"", GitObjectFormat::Sha1, 1).unwrap().is_empty());
+    assert!(
+        parse_remote_heads(b"", GitObjectFormat::Sha1, 1)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

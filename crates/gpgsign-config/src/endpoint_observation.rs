@@ -1,7 +1,9 @@
 //! Match a host-supplied endpoint observation to an exact resolved role.
 //! Lexical equality and typed IDs do not prove physical/provider identity.
 
-use gpgsign_domain::{EndpointId, EndpointLocator, EndpointRevisionId, GitObjectFormat, RepositoryId};
+use gpgsign_domain::{
+    EndpointId, EndpointLocator, EndpointRevisionId, GitObjectFormat, RepositoryId,
+};
 
 use crate::{ConfigError, ResolvedPolicy, Result};
 

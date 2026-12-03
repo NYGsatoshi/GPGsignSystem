@@ -16,7 +16,9 @@ pub fn parse_remote_heads(
     format: GitObjectFormat,
     max_refs: usize,
 ) -> Result<BTreeMap<HeadRef, GitOid>> {
-    format.require_v1().map_err(|_| GitError::UnsupportedObjectFormat)?;
+    format
+        .require_v1()
+        .map_err(|_| GitError::UnsupportedObjectFormat)?;
     if !(1..=1024).contains(&max_refs) {
         return Err(GitError::InvalidInput);
     }

@@ -84,7 +84,9 @@ impl<'a> KeyRecord<'a> {
         matches!(self.validity, "o" | "-" | "q" | "m" | "f" | "u")
             && !self.capabilities.contains(['D', '?'])
             && self.created.as_u64() <= now.as_u64()
-            && self.expires.is_none_or(|expiry| now.as_u64() < expiry.as_u64())
+            && self
+                .expires
+                .is_none_or(|expiry| now.as_u64() < expiry.as_u64())
     }
 }
 

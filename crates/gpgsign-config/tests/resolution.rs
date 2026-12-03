@@ -741,10 +741,7 @@ fn public_listing_checks_signing_capability_and_selected_key_lifetime() {
         PUBLIC_LISTING.replace("sub:-:", "sub:e:"),
         PUBLIC_LISTING.replace("::::::s:", "::::::e:"),
         PUBLIC_LISTING.replace(":::cSC:", ":::cSCD:"),
-        PUBLIC_LISTING.replace(
-            "1796338008::::::s:",
-            "1796338008:1796338009:::::s:",
-        ),
+        PUBLIC_LISTING.replace("1796338008::::::s:", "1796338008:1796338009:::::s:"),
     ] {
         assert_eq!(
             gpgsign_config::check_public_key_listing(&policy, listing.as_bytes(), now)
