@@ -29,6 +29,9 @@ jobs:
     steps:
       - name: Checkout exact event revision
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env:
+          # This specification repository stores SHA-256 Git objects.
+          GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
       - name: Set up contract-check Python
@@ -37,6 +40,22 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements-contracts.txt
+      - name: Verify exact event revision and repository format
+        shell: python
+        env:
+          EXPECTED_EVENT_COMMIT: ${{ github.sha }}
+        run: |
+          import os
+          import re
+          import subprocess
+          expected = os.environ['EXPECTED_EVENT_COMMIT'].lower()
+          if not re.fullmatch(r'[0-9a-f]{64}', expected):
+              raise SystemExit('Expected a full SHA-256 event commit for this repository')
+          actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          algorithm = subprocess.check_output(['git', 'rev-parse', '--show-object-format'], text=True).strip()
+          if actual != expected or algorithm != 'sha256':
+              raise SystemExit('Checkout does not match the immutable event revision and object format')
+          print(f'Validated event commit {actual} ({algorithm})')
       - name: Install pinned reference-check dependencies
         run: python -m pip install -r requirements-contracts.txt
       - name: Validate contracts and independent digest vectors

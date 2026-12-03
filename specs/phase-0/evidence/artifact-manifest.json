@@ -1,7 +1,7 @@
 {
   "version": 1,
   "recorded_date": "2026-12-03",
-  "base_commit": "7ec100f92e4b46587f40a4ed94541e739d04217e8da2ba7f9f1f92ab2fb9b004",
+  "base_commit": "9bf3e69c6b767d1b402488cb5b485046dac48ae6cf63a3ee3df0b3949a6457aa",
   "scope": "Phase 0 contracts and offline reference checks; no product runtime acceptance",
   "excluded_paths": [
     "specs/phase-0/evidence/artifact-manifest.json",
@@ -10,8 +10,8 @@
   "files": [
     {
       "path": ".github/workflows/contracts.yml",
-      "bytes": 1186,
-      "sha256": "58dace6a73ca435c08d641e1a3589e10f27dc9cca23612e6ef85da45a053e454"
+      "bytes": 2183,
+      "sha256": "c5bf0dff21bd5347eca74674b9924459efaf1bde037a25fade924190d9616a31"
     },
     {
       "path": ".gitignore",
@@ -300,8 +300,8 @@
     },
     {
       "path": "specs/phase-0/07-qualification.md",
-      "bytes": 8110,
-      "sha256": "e8812e63fd1cf05b272cabff6b166357e0e15c8c12e50de0115f621b2237e0c2"
+      "bytes": 8502,
+      "sha256": "ab6c904a4e75a8df614473f120639fe353435d93114f473a21586a36cebfe54e"
     },
     {
       "path": "specs/phase-0/README.md",
@@ -309,9 +309,14 @@
       "sha256": "675c6c4694c1a9ff4e94dcc30388b624e5e62d3d8461b95f56859ffdd18d39dc"
     },
     {
+      "path": "specs/phase-0/evidence/ci-checkout.md",
+      "bytes": 2501,
+      "sha256": "08f23a4230a158f0719be4a53a19f090ca124fbfb38e426eb97f8a2c4925de6f"
+    },
+    {
       "path": "specs/phase-0/evidence/contract-checks.txt",
       "bytes": 13296,
-      "sha256": "9d2a063019b1a09992afe6f69b7949d81fc56904f6bf10a6efd449cad9f2d2fb"
+      "sha256": "a1879cb89f740646de652a0254c108d55a766ee883976f7d096663a47cedefc8"
     },
     {
       "path": "tests/contracts/canonical.py",

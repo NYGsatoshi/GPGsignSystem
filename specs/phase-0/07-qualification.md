@@ -56,6 +56,12 @@ job runs the complete contract checker; unsupported prerequisites fail the job
 rather than silently marking tests skipped/passed. Python SQLite versions are
 printed, and only the schema/constraint contract is asserted.
 
+This specification repository itself uses SHA-256 Git objects. The checkout
+step explicitly selects that initialization format and checks HEAD against the
+immutable workflow event OID. This CI repository setting does not extend the
+signing product's v1 SHA-1-only capability. The initial checkout failure and
+its narrow correction are recorded in the [CI evidence](evidence/ci-checkout.md).
+
 Hosted contract CI is separate from future product CI. It cannot satisfy the
 Windows daemon, Pinentry, credential-helper, IPC ACL, process-group termination,
 disk quota or crash qualification gates. Release signing must use an authorized

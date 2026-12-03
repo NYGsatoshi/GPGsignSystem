@@ -7,11 +7,12 @@ acceptance or release qualification is asserted.
 
 The accepted specification baseline is commit
 `db2c1649ce4b2eecfe1ae75e01fd5f29048fb20396f20bd28f280da45c615e9e`.
-The publication parent is
-`7ec100f92e4b46587f40a4ed94541e739d04217e8da2ba7f9f1f92ab2fb9b004`:
-the concurrent removal of LICENSE-MIT-LEGACY is retained, and references to that
-notice now point to its historical revision. Neither parent identifies the new
-tested payload. The exact payload is
+The initial Phase 0 publication retained the concurrent removal of
+LICENSE-MIT-LEGACY in `7ec100f92e4b46587f40a4ed94541e739d04217e8da2ba7f9f1f92ab2fb9b004`;
+references to that notice now point to its historical revision. The CI checkout
+follow-up starts from the published Phase 0 commit
+`9bf3e69c6b767d1b402488cb5b485046dac48ae6cf63a3ee3df0b3949a6457aa`.
+These earlier commits do not identify the new tested payload. The exact payload is
 identified by the per-file SHA-256 values in the
 [artifact manifest](evidence/artifact-manifest.json); the Git commit containing
 this record binds the final published tree. The manifest excludes itself and
@@ -96,6 +97,11 @@ remains a runtime gate.
 - The Linux/Windows GitHub Actions workflow is included. Its hosted result is
   separate evidence available on the exact published commit's Actions/checks
   page; a local PASS does not assert a hosted CI PASS.
+
+The first hosted run failed at checkout before executing any contract tests.
+The [CI checkout evidence](evidence/ci-checkout.md) records the cause, isolated
+reproduction and correction. A failed/skipped hosted step is not reported as
+a passed test.
 
 The next implementation package is CORE-01. It must port these contracts and
 vectors into the real Rust workspace and provide its own compile/runtime

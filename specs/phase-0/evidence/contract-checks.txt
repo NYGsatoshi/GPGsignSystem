@@ -90,7 +90,7 @@ test_stale_state_compare_and_swap_cannot_advance_job (test_persistence.Persisten
 test_unresolved_effect_prevents_retry_or_terminal_state (test_persistence.PersistenceContractTests.test_unresolved_effect_prevents_retry_or_terminal_state) ... ok
 
 ----------------------------------------------------------------------
-Ran 88 tests in 0.734s
+Ran 88 tests in 0.846s
 
 OK
 Independent checker runtime: Node v24.22.3
