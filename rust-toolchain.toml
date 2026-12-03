@@ -1,0 +1,5 @@
+# Phase 0 implementation target; no Rust application exists at this baseline.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

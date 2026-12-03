@@ -1,7 +1,9 @@
 # 08 — Roadmap and execution backlog
 
-Status: all work packages below are planned, not started. Specification baseline
-is accepted; no implementation or CI success is claimed.
+Status: FND-01's detailed contract baseline is delivered in the
+[Phase 0 package](phase-0/README.md). Its reference validation evidence is
+[recorded separately](phase-0/validation-2026-12-03.md). CORE-01 and later product
+work packages are not implemented; no runtime acceptance is claimed.
 
 | Phase | Work package | Dependencies | Exit |
 |---|---|---|---|
@@ -38,12 +40,13 @@ applicable acceptance evidence, security review, signed package and an
 operational guide. No automatic publication of release artifacts before their
 own approval and validation.
 
-## Deferred engineering decisions
+## Phase 0 resolutions and remaining qualification
 
-Formal schemas and canonical digest serialization; exact supported Git/GnuPG
-versions and object formats; resource budget defaults; Windows named-pipe
-implementation and ACL verification; candidate crate selection and dependency
-audit; signing timestamp/retry strategy; adoption proof details; backup and
-ledger anchoring procedure; compatibility and packaging matrix. These refine
-approved decisions and do not reopen owner approval unless they change an
-accepted trade-off or safety invariant.
+Formal schemas, digest serialization, timestamp/reuse rules, IPC framing,
+SQLite DDL, recovery/backup procedures, command boundaries, resource defaults
+and candidate toolchain versions are now specified in Phase 0. Implement and
+qualify them in CORE-01 onward. Windows named-pipe/ACL behavior, process and
+disk quotas, credential helpers, real signing/publication, power-loss recovery,
+dependency graph admission, adoption proofs and packaging still require direct
+runtime evidence. Candidate versions are not advertised as qualified product
+support. Material changes to accepted decisions still require an ADR.

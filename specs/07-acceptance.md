@@ -5,7 +5,9 @@ declared operational. The headless core milestone does not imply GUI acceptance.
 Tests must use isolated temporary repositories, disposable credentials and test
 signers, with no live personal key. Mark each case Not Run, Pass, Fail or
 Blocked, include exact revision, platform, Git/GnuPG version, test command
-and evidence. No tests have been executed for this specification-only baseline.
+and evidence. The [Phase 0 reference checks](phase-0/validation-2026-12-03.md)
+exercise selected contract properties only. None of the following AT/ST cases
+is claimed fully qualified as product runtime behavior by those checks.
 
 | ID | Required observable result |
 |---|---|

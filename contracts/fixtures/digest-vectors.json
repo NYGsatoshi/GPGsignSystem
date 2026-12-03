@@ -1,0 +1,54 @@
+{
+  "fixture_status": "Synthetic object IDs; no live keys, signatures, endpoints or Git evidence.",
+  "vectors": [
+    {
+      "name": "plan-v1",
+      "document": "plan-v1.json",
+      "canonical_document": "plan-v1.canonical.json",
+      "domain": "signing-plan",
+      "expected_digest": "sha256:842865f1fd4e9105806c9e8e13cd8cfcf0fe43a670d10865def37d6fb82f86ae"
+    },
+    {
+      "name": "plan-prefix-v1",
+      "document": "plan-prefix-v1.json",
+      "canonical_document": "plan-prefix-v1.canonical.json",
+      "domain": "signing-plan",
+      "expected_digest": "sha256:a72bf69fd5be85e96c30c34a4f4f3e90a5b4c7aa91df43e3b869b323f6349d29"
+    },
+    {
+      "name": "plan-new-destination-v1",
+      "document": "plan-new-destination-v1.json",
+      "canonical_document": "plan-new-destination-v1.canonical.json",
+      "domain": "signing-plan",
+      "expected_digest": "sha256:f66dc6c9eec3be23ab415fa2008a19aeed927876bcadd12091dfb7efd05be69a"
+    },
+    {
+      "name": "verification-v1",
+      "document": "verification-v1.json",
+      "canonical_document": "verification-v1.canonical.json",
+      "domain": "verification",
+      "expected_digest": "sha256:6a98c1ca899b3754b8b90cc3e6151820979ee48a72363d0164c68d9c693f5756"
+    },
+    {
+      "name": "verifier-profile-v1",
+      "document": "verifier-profile-v1.json",
+      "canonical_document": "verifier-profile-v1.canonical.json",
+      "domain": "verifier-profile",
+      "expected_digest": "sha256:ee2f56fc524192cc127b5ae72980d4d7c4cb84f34ea6f6b7d053f3c9e5c98418"
+    },
+    {
+      "name": "publication-v1",
+      "document": "publication-v1.json",
+      "canonical_document": "publication-v1.canonical.json",
+      "domain": "publication",
+      "expected_digest": "sha256:36e3d4d69320ad36e94e9b970c2ef565ec04a1f6288f1a92b252920537c4f851"
+    },
+    {
+      "name": "transform-v1",
+      "document": "transform-v1.json",
+      "canonical_document": "transform-v1.canonical.json",
+      "domain": "commit-transform",
+      "expected_digest": "sha256:f7162dc51a44c25edd1f42e6475c76a829ae4c50ed5458b82188959b44543cbf"
+    }
+  ]
+}

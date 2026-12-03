@@ -1,0 +1,559 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NYGsatoshi/GPGsignSystem/contracts/config.schema.json",
+  "title": "GPGsignSystem local configuration v1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "global": {
+      "$ref": "#/$defs/global"
+    },
+    "signingProfiles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/signingProfile"
+      },
+      "maxItems": 64
+    },
+    "identityProfiles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/identityProfile"
+      },
+      "maxItems": 64
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/repository"
+      },
+      "maxItems": 64
+    }
+  },
+  "required": [
+    "version",
+    "global",
+    "signingProfiles",
+    "identityProfiles",
+    "repositories"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "alias": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "duration": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 12,
+      "pattern": "^[1-9][0-9]*(s|m|h|d)$"
+    },
+    "mode": {
+      "enum": [
+        "Automatic",
+        "ManualApproval",
+        "ManualPublication",
+        "FullyManual",
+        "SignOnly",
+        "MonitorOnly",
+        "Disabled"
+      ]
+    },
+    "fingerprint": {
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 64,
+      "pattern": "^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$"
+    },
+    "person": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254,
+          "pattern": "^[^<> \\x00-\\x1f\\x7f]+@[^<> \\x00-\\x1f\\x7f]+$"
+        }
+      },
+      "required": [
+        "name",
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "commitsPerPlan": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "refsPerRepository": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192,
+          "default": 1024
+        },
+        "configBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576,
+          "default": 1048576
+        },
+        "planBytes": {
+          "type": "integer",
+          "minimum": 4096,
+          "maximum": 16777216,
+          "default": 16777216
+        },
+        "commitMessageBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576,
+          "default": 1048576
+        },
+        "stderrBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576,
+          "default": 262144
+        },
+        "diffPageBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65536,
+          "default": 65536
+        },
+        "diffPreviewBytes": {
+          "type": "integer",
+          "minimum": 65536,
+          "maximum": 16777216,
+          "default": 4194304
+        },
+        "ipcFrameBytes": {
+          "type": "integer",
+          "minimum": 4096,
+          "maximum": 1048576,
+          "default": 1048576
+        },
+        "cacheBytesPerRepository": {
+          "type": "integer",
+          "minimum": 1073741824,
+          "maximum": 1099511627776,
+          "default": 21474836480
+        },
+        "cacheBytesTotal": {
+          "type": "integer",
+          "minimum": 1073741824,
+          "maximum": 1099511627776,
+          "default": 42949672960
+        },
+        "minimumFreeDiskBytes": {
+          "type": "integer",
+          "minimum": 1073741824,
+          "maximum": 1099511627776,
+          "default": 2147483648
+        },
+        "fetchGrowthBytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 1099511627776,
+          "default": 4294967296
+        },
+        "operationTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 60
+        },
+        "fetchTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200,
+          "default": 600
+        },
+        "publicationTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200,
+          "default": 600
+        },
+        "signingTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1800,
+          "default": 120
+        },
+        "maxPendingJobsPerRepository": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096,
+          "default": 256
+        },
+        "maxJsonDepth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "default": 32
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "endpoint": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "credentialRef": {
+          "$ref": "#/$defs/alias"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "upstream": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "credentialRef": {
+          "$ref": "#/$defs/alias"
+        },
+        "baseBranch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "url",
+        "baseBranch"
+      ],
+      "additionalProperties": false
+    },
+    "mapping": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "source",
+        "destination"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/mode"
+        },
+        "enrollment": {
+          "enum": [
+            "Explicit",
+            "PatternDiscovery",
+            "PatternAutoEnrollment",
+            "ManualImport"
+          ]
+        },
+        "historyRewrite": {
+          "enum": [
+            "Reject",
+            "RequireApproval",
+            "CreateNewBranch",
+            "AllowControlledRewrite"
+          ]
+        },
+        "destinationConflict": {
+          "const": "Block"
+        },
+        "mergeCommits": {
+          "const": "Block"
+        },
+        "dco": {
+          "enum": [
+            "Disabled",
+            "Preserve",
+            "RequireExisting",
+            "AttestOnApproval",
+            "ExternalPolicy"
+          ]
+        },
+        "signOnlyApproval": {
+          "enum": [
+            "Manual",
+            "Automatic"
+          ]
+        },
+        "requireKnownAuthor": {
+          "type": "boolean"
+        },
+        "approvalExpiration": {
+          "$ref": "#/$defs/duration"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "override": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "mode": {
+          "$ref": "#/$defs/mode"
+        },
+        "signingProfile": {
+          "$ref": "#/$defs/alias"
+        },
+        "identityProfile": {
+          "$ref": "#/$defs/alias"
+        },
+        "policy": {
+          "$ref": "#/$defs/policy"
+        }
+      },
+      "required": [
+        "branch"
+      ],
+      "additionalProperties": false
+    },
+    "security": {
+      "type": "object",
+      "properties": {
+        "executeRepositoryCode": {
+          "const": false
+        },
+        "allowUnconditionalForcePush": {
+          "const": false
+        },
+        "allowUnregisteredRepositories": {
+          "const": false
+        },
+        "requireSignatureVerification": {
+          "const": true
+        },
+        "requireTreeEquality": {
+          "const": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "global": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/mode"
+        },
+        "pollingInterval": {
+          "$ref": "#/$defs/duration"
+        },
+        "maxConcurrentFetches": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "maxConcurrentSigningJobs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "maxConcurrentPublications": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "approvalExpiration": {
+          "$ref": "#/$defs/duration"
+        },
+        "retryInitialDelay": {
+          "$ref": "#/$defs/duration"
+        },
+        "retryMaximumDelay": {
+          "$ref": "#/$defs/duration"
+        },
+        "operationalLogRetention": {
+          "$ref": "#/$defs/duration"
+        },
+        "startupReconciliation": {
+          "const": true
+        },
+        "idleBackoff": {
+          "type": "boolean"
+        },
+        "telemetry": {
+          "const": false
+        },
+        "security": {
+          "$ref": "#/$defs/security"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "mandatoryManualApproval": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "signingProfile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/alias"
+        },
+        "provider": {
+          "const": "openpgp"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/fingerprint"
+        },
+        "signingSubkeyFingerprint": {
+          "$ref": "#/$defs/fingerprint"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "identityProfile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/alias"
+        },
+        "committer": {
+          "$ref": "#/$defs/person"
+        },
+        "allowedAuthors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/person"
+          },
+          "maxItems": 256
+        },
+        "dcoIdentity": {
+          "$ref": "#/$defs/person"
+        }
+      },
+      "required": [
+        "id",
+        "committer",
+        "allowedAuthors"
+      ],
+      "additionalProperties": false
+    },
+    "repository": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/alias"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "destination": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "upstream": {
+          "$ref": "#/$defs/upstream"
+        },
+        "signingProfile": {
+          "$ref": "#/$defs/alias"
+        },
+        "identityProfile": {
+          "$ref": "#/$defs/alias"
+        },
+        "policy": {
+          "$ref": "#/$defs/policy"
+        },
+        "mappings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mapping"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        },
+        "publication": {
+          "type": "object",
+          "properties": {
+            "autoCreatePullRequest": {
+              "const": false
+            },
+            "autoMerge": {
+              "const": false
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/override"
+          },
+          "maxItems": 128
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        }
+      },
+      "required": [
+        "id",
+        "enabled",
+        "source",
+        "destination",
+        "signingProfile",
+        "identityProfile",
+        "policy",
+        "mappings"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

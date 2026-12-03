@@ -3,6 +3,12 @@
 Version: 0.1.0. Owner approval: 2026-12-03.
 Status: accepted design baseline; implementation and validation pending.
 
+The [Phase 0 contract package v0.2.0](phase-0/README.md) refines this baseline
+with exact schemas, digests, IPC and persistence contracts and reference checks.
+Runtime implementation and product acceptance remain pending. See
+[ADR-0002](decisions/0002-phase-0-contracts.md) and the
+[validation evidence](phase-0/validation-2026-12-03.md).
+
 The owner chose Rust (J02) instead of the proposed C# core and approved the
 remaining recommended decisions J01 and J03–J50. The existing approved
 Avalonia desktop choice is retained as a non-secret presentation client; all

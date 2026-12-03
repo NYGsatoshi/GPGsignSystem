@@ -1,0 +1,64 @@
+{
+  "type": "object",
+  "properties": {
+    "contract_version": {
+      "const": 1
+    },
+    "plan_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "signing_plan_digest": {
+      "$ref": "plan.schema.json#/$defs/digest"
+    },
+    "binding_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "history_epoch_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "destination": {
+      "$ref": "plan.schema.json#/$defs/destination"
+    },
+    "mappings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "plan.schema.json#/$defs/mapping"
+      }
+    },
+    "signed_head_oid": {
+      "$ref": "plan.schema.json#/$defs/oid"
+    },
+    "verification_digest": {
+      "$ref": "plan.schema.json#/$defs/digest"
+    },
+    "policy_revision_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "created_at": {
+      "$ref": "plan.schema.json#/$defs/seconds"
+    },
+    "expires_at": {
+      "$ref": "plan.schema.json#/$defs/seconds"
+    }
+  },
+  "required": [
+    "contract_version",
+    "plan_id",
+    "signing_plan_digest",
+    "binding_id",
+    "history_epoch_id",
+    "destination",
+    "mappings",
+    "signed_head_oid",
+    "verification_digest",
+    "policy_revision_id",
+    "created_at",
+    "expires_at"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NYGsatoshi/GPGsignSystem/contracts/publication.schema.json",
+  "title": "GPGsignSystem publication manifest v1"
+}

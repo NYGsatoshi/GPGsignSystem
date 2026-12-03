@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NYGsatoshi/GPGsignSystem/contracts/policy.schema.json",
+  "title": "GPGsignSystem immutable effective policy v1",
+  "type": "object",
+  "properties": {
+    "contract_version": {
+      "const": 1
+    },
+    "revision_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "binding_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "source_endpoint_revision_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "destination_endpoint_revision_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "signing_profile_revision_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "identity_profile_revision_id": {
+      "$ref": "plan.schema.json#/$defs/uuid"
+    },
+    "scope_revision_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "plan.schema.json#/$defs/uuid"
+      }
+    },
+    "mode": {
+      "enum": [
+        "Automatic",
+        "ManualApproval",
+        "ManualPublication",
+        "FullyManual",
+        "SignOnly",
+        "MonitorOnly",
+        "Disabled"
+      ]
+    },
+    "signing_gate": {
+      "enum": [
+        "manual",
+        "automatic",
+        "disabled"
+      ]
+    },
+    "publication_gate": {
+      "enum": [
+        "covered_by_signing_approval",
+        "manual",
+        "automatic",
+        "disabled"
+      ]
+    },
+    "enrollment": {
+      "enum": [
+        "Explicit",
+        "PatternDiscovery",
+        "PatternAutoEnrollment",
+        "ManualImport"
+      ]
+    },
+    "enrolled": {
+      "type": "boolean"
+    },
+    "automatic_scope_authorized": {
+      "type": "boolean"
+    },
+    "dco_mode": {
+      "enum": [
+        "Disabled",
+        "Preserve",
+        "RequireExisting",
+        "AttestOnApproval"
+      ]
+    },
+    "history_rewrite": {
+      "enum": [
+        "Reject",
+        "RequireApproval"
+      ]
+    },
+    "require_known_author": {
+      "type": "boolean"
+    },
+    "approval_expiration_seconds": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 604800
+    },
+    "author_policy": {
+      "const": "preserve"
+    },
+    "merge_commits": {
+      "const": "Block"
+    },
+    "pending_manual_hold": {
+      "const": true
+    },
+    "ci": {
+      "const": {
+        "kind": "disabled"
+      }
+    },
+    "host_verification": {
+      "const": "report_only"
+    },
+    "hard_denials": {
+      "type": "object",
+      "properties": {
+        "repository_code_execution": {
+          "const": true
+        },
+        "unconditional_force": {
+          "const": true
+        },
+        "unregistered_signing": {
+          "const": true
+        },
+        "unsigned_publication": {
+          "const": true
+        },
+        "tree_mutation": {
+          "const": true
+        },
+        "auto_merge": {
+          "const": true
+        }
+      },
+      "required": [
+        "repository_code_execution",
+        "unconditional_force",
+        "unregistered_signing",
+        "unsigned_publication",
+        "tree_mutation",
+        "auto_merge"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "commitsPerPlan": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "refsPerRepository": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "configBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576
+        },
+        "planBytes": {
+          "type": "integer",
+          "minimum": 4096,
+          "maximum": 16777216
+        },
+        "commitMessageBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576
+        },
+        "stderrBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576
+        },
+        "diffPageBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65536
+        },
+        "diffPreviewBytes": {
+          "type": "integer",
+          "minimum": 65536,
+          "maximum": 16777216
+        },
+        "ipcFrameBytes": {
+          "type": "integer",
+          "minimum": 4096,
+          "maximum": 1048576
+        },
+        "cacheBytesPerRepository": {
+          "type": "integer",
+          "minimum": 1073741824,
+          "maximum": 1099511627776
+        },
+        "cacheBytesTotal": {
+          "type": "integer",
+          "minimum": 1073741824,
+          "maximum": 1099511627776
+        },
+        "minimumFreeDiskBytes": {
+          "type": "integer",
+          "minimum": 1073741824,
+          "maximum": 1099511627776
+        },
+        "fetchGrowthBytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 1099511627776
+        },
+        "operationTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "fetchTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200
+        },
+        "publicationTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200
+        },
+        "signingTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1800
+        },
+        "maxPendingJobsPerRepository": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "maxJsonDepth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        }
+      },
+      "required": [
+        "commitsPerPlan",
+        "refsPerRepository",
+        "configBytes",
+        "planBytes",
+        "commitMessageBytes",
+        "stderrBytes",
+        "diffPageBytes",
+        "diffPreviewBytes",
+        "ipcFrameBytes",
+        "cacheBytesPerRepository",
+        "cacheBytesTotal",
+        "minimumFreeDiskBytes",
+        "fetchGrowthBytes",
+        "operationTimeoutSeconds",
+        "fetchTimeoutSeconds",
+        "publicationTimeoutSeconds",
+        "signingTimeoutSeconds",
+        "maxPendingJobsPerRepository",
+        "maxJsonDepth"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "contract_version",
+    "revision_id",
+    "binding_id",
+    "source_endpoint_revision_id",
+    "destination_endpoint_revision_id",
+    "signing_profile_revision_id",
+    "identity_profile_revision_id",
+    "scope_revision_ids",
+    "mode",
+    "signing_gate",
+    "publication_gate",
+    "enrollment",
+    "enrolled",
+    "automatic_scope_authorized",
+    "dco_mode",
+    "history_rewrite",
+    "require_known_author",
+    "approval_expiration_seconds",
+    "author_policy",
+    "merge_commits",
+    "pending_manual_hold",
+    "ci",
+    "host_verification",
+    "hard_denials",
+    "limits"
+  ],
+  "additionalProperties": false
+}

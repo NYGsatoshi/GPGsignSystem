@@ -1,0 +1,60 @@
+{
+  "contract_version": 1,
+  "revision_id": "00000000-0000-4000-8000-000000000016",
+  "binding_id": "00000000-0000-4000-8000-000000000010",
+  "source_endpoint_revision_id": "00000000-0000-4000-8000-000000000003",
+  "destination_endpoint_revision_id": "00000000-0000-4000-8000-000000000007",
+  "signing_profile_revision_id": "00000000-0000-4000-8000-000000000013",
+  "identity_profile_revision_id": "00000000-0000-4000-8000-000000000015",
+  "scope_revision_ids": [
+    "00000000-0000-4000-8000-000000000017",
+    "00000000-0000-4000-8000-000000000018",
+    "00000000-0000-4000-8000-000000000019"
+  ],
+  "mode": "ManualApproval",
+  "signing_gate": "manual",
+  "publication_gate": "covered_by_signing_approval",
+  "enrollment": "PatternDiscovery",
+  "enrolled": true,
+  "automatic_scope_authorized": false,
+  "dco_mode": "Preserve",
+  "history_rewrite": "RequireApproval",
+  "require_known_author": true,
+  "approval_expiration_seconds": 86400,
+  "author_policy": "preserve",
+  "merge_commits": "Block",
+  "pending_manual_hold": true,
+  "ci": {
+    "kind": "disabled"
+  },
+  "host_verification": "report_only",
+  "hard_denials": {
+    "repository_code_execution": true,
+    "unconditional_force": true,
+    "unregistered_signing": true,
+    "unsigned_publication": true,
+    "tree_mutation": true,
+    "auto_merge": true
+  },
+  "limits": {
+    "commitsPerPlan": 128,
+    "refsPerRepository": 1024,
+    "configBytes": 1048576,
+    "planBytes": 16777216,
+    "commitMessageBytes": 1048576,
+    "stderrBytes": 262144,
+    "diffPageBytes": 65536,
+    "diffPreviewBytes": 4194304,
+    "ipcFrameBytes": 1048576,
+    "cacheBytesPerRepository": 21474836480,
+    "cacheBytesTotal": 42949672960,
+    "minimumFreeDiskBytes": 2147483648,
+    "fetchGrowthBytes": 4294967296,
+    "operationTimeoutSeconds": 60,
+    "fetchTimeoutSeconds": 600,
+    "publicationTimeoutSeconds": 600,
+    "signingTimeoutSeconds": 120,
+    "maxPendingJobsPerRepository": 256,
+    "maxJsonDepth": 32
+  }
+}

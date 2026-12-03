@@ -1,0 +1,1583 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NYGsatoshi/GPGsignSystem/contracts/ipc.schema.json",
+  "title": "GPGsignSystem local IPC v1",
+  "$comment": "Schema validates message shape. Framing, strict JSON lexical profile, peer authentication, session matching, authorization, digest/state equality and idempotency are runtime requirements in specs/phase-0/03-ipc.md.",
+  "oneOf": [
+    {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "hello"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "client_name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "client_version": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "client_name",
+                "client_version"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "status.get"
+            },
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "plan.inspect"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "plan_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "document_kind": {
+                  "enum": [
+                    "signing",
+                    "publication"
+                  ]
+                }
+              },
+              "required": [
+                "plan_id",
+                "document_kind"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "plans.list"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "cursor": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "page_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "cursor",
+                "page_size"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "job.inspect"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "$ref": "#/$defs/uuid"
+                }
+              },
+              "required": [
+                "job_id"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "jobs.list"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "cursor": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "page_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "cursor",
+                "page_size"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "operation.get"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "operation_id": {
+                  "$ref": "#/$defs/uuid"
+                }
+              },
+              "required": [
+                "operation_id"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "document.read"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "read_handle": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16777216
+                },
+                "length": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                }
+              },
+              "required": [
+                "read_handle",
+                "offset",
+                "length"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "events.read"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "after_sequence": {
+                  "$ref": "#/$defs/uint"
+                },
+                "page_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "after_sequence",
+                "page_size"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "configuration.validate"
+            },
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "approval.decide"
+            },
+            "params": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "plan_id": {
+                      "$ref": "#/$defs/uuid"
+                    },
+                    "plan_digest": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "gate": {
+                      "const": "signing"
+                    },
+                    "decision": {
+                      "enum": [
+                        "approve",
+                        "reject"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "dco_attestation": {
+                      "type": "object",
+                      "properties": {
+                        "accepted": {
+                          "const": true
+                        },
+                        "identity_b64": {
+                          "type": "string",
+                          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+                          "maxLength": 4096
+                        },
+                        "plan_digest": {
+                          "$ref": "#/$defs/digest"
+                        }
+                      },
+                      "required": [
+                        "accepted",
+                        "identity_b64",
+                        "plan_digest"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "plan_id",
+                    "plan_digest",
+                    "gate",
+                    "decision",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "decision": {
+                            "const": "reject"
+                          }
+                        }
+                      },
+                      "then": {
+                        "not": {
+                          "required": [
+                            "dco_attestation"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "plan_id": {
+                      "$ref": "#/$defs/uuid"
+                    },
+                    "plan_digest": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "publication_digest": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "gate": {
+                      "const": "publication"
+                    },
+                    "decision": {
+                      "enum": [
+                        "approve",
+                        "reject"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string",
+                      "maxLength": 512
+                    }
+                  },
+                  "required": [
+                    "plan_id",
+                    "plan_digest",
+                    "publication_digest",
+                    "gate",
+                    "decision",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "expected_state_revision": {
+              "$ref": "#/$defs/uint"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id",
+            "operation_id",
+            "expected_state_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "approval.revoke"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "approval_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 512
+                }
+              },
+              "required": [
+                "approval_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "expected_state_revision": {
+              "$ref": "#/$defs/uint"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id",
+            "operation_id",
+            "expected_state_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "configuration.activate"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "configuration_digest": {
+                  "$ref": "#/$defs/digest"
+                }
+              },
+              "required": [
+                "configuration_digest"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "expected_state_revision": {
+              "$ref": "#/$defs/uint"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id",
+            "operation_id",
+            "expected_state_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "service.pause"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "const": "all"
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 512
+                }
+              },
+              "required": [
+                "scope",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "expected_state_revision": {
+              "$ref": "#/$defs/uint"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id",
+            "operation_id",
+            "expected_state_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "service.resume"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "const": "all"
+                }
+              },
+              "required": [
+                "scope"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "expected_state_revision": {
+              "$ref": "#/$defs/uint"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id",
+            "operation_id",
+            "expected_state_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "reconcile.request"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "$ref": "#/$defs/uuid"
+                }
+              },
+              "required": [
+                "job_id"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "operation_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "expected_state_revision": {
+              "$ref": "#/$defs/uint"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id",
+            "operation_id",
+            "expected_state_revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "type": {
+              "const": "request"
+            },
+            "request_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "method": {
+              "const": "discovery.hint"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "endpoint_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 12,
+                  "maxLength": 1024,
+                  "pattern": "^refs/heads/[^\\u0000-\\u0020]+$"
+                }
+              },
+              "required": [
+                "endpoint_id",
+                "ref"
+              ],
+              "additionalProperties": false
+            },
+            "session_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "version",
+            "type",
+            "request_id",
+            "method",
+            "params",
+            "session_id"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "success"
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "hello"
+                },
+                "session_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "instance_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "protocol_version": {
+                  "const": 1
+                },
+                "max_frame_bytes": {
+                  "type": "integer",
+                  "minimum": 4096,
+                  "maximum": 1048576
+                },
+                "manual_authorization_boundary": {
+                  "const": "trusted_user_session"
+                }
+              },
+              "required": [
+                "kind",
+                "session_id",
+                "instance_id",
+                "protocol_version",
+                "max_frame_bytes",
+                "manual_authorization_boundary"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "status"
+                },
+                "worker_state": {
+                  "enum": [
+                    "running",
+                    "paused",
+                    "blocked"
+                  ]
+                },
+                "state_revision": {
+                  "$ref": "#/$defs/uint"
+                },
+                "pending_jobs": {
+                  "$ref": "#/$defs/uint"
+                },
+                "signed_commits": {
+                  "$ref": "#/$defs/uint"
+                }
+              },
+              "required": [
+                "kind",
+                "worker_state",
+                "state_revision",
+                "pending_jobs",
+                "signed_commits"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "document"
+                },
+                "document_kind": {
+                  "enum": [
+                    "signing",
+                    "publication",
+                    "configuration"
+                  ]
+                },
+                "plan_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "digest": {
+                  "$ref": "#/$defs/digest"
+                },
+                "read_handle": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "size_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16777216
+                },
+                "state_revision": {
+                  "$ref": "#/$defs/uint"
+                }
+              },
+              "required": [
+                "kind",
+                "document_kind",
+                "plan_id",
+                "digest",
+                "read_handle",
+                "size_bytes",
+                "state_revision"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "chunk"
+                },
+                "read_handle": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16777216
+                },
+                "bytes_b64": {
+                  "type": "string",
+                  "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+                  "maxLength": 349528
+                },
+                "eof": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "read_handle",
+                "offset",
+                "bytes_b64",
+                "eof"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "plans"
+                },
+                "items": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "plan_id": {
+                        "$ref": "#/$defs/uuid"
+                      },
+                      "plan_digest": {
+                        "$ref": "#/$defs/digest"
+                      },
+                      "state": {
+                        "enum": [
+                          "Discovered",
+                          "Fetched",
+                          "Analyzed",
+                          "AwaitingSigningApproval",
+                          "Approved",
+                          "Signing",
+                          "Verifying",
+                          "AwaitingPublicationApproval",
+                          "Publishing",
+                          "Reconciling",
+                          "Published",
+                          "SignedOnly",
+                          "Monitored",
+                          "Rejected",
+                          "Blocked",
+                          "Conflict",
+                          "KeyLocked",
+                          "RetryPending",
+                          "Superseded",
+                          "Failed",
+                          "Cancelled"
+                        ]
+                      },
+                      "state_revision": {
+                        "$ref": "#/$defs/uint"
+                      },
+                      "selected_commit_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    },
+                    "required": [
+                      "plan_id",
+                      "plan_digest",
+                      "state",
+                      "state_revision",
+                      "selected_commit_count"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "next_cursor": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "items",
+                "next_cursor"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "jobs"
+                },
+                "items": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "job_id": {
+                        "$ref": "#/$defs/uuid"
+                      },
+                      "plan_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/uuid"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "Discovered",
+                          "Fetched",
+                          "Analyzed",
+                          "AwaitingSigningApproval",
+                          "Approved",
+                          "Signing",
+                          "Verifying",
+                          "AwaitingPublicationApproval",
+                          "Publishing",
+                          "Reconciling",
+                          "Published",
+                          "SignedOnly",
+                          "Monitored",
+                          "Rejected",
+                          "Blocked",
+                          "Conflict",
+                          "KeyLocked",
+                          "RetryPending",
+                          "Superseded",
+                          "Failed",
+                          "Cancelled"
+                        ]
+                      },
+                      "state_revision": {
+                        "$ref": "#/$defs/uint"
+                      },
+                      "reason_code": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 512
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "job_id",
+                      "plan_id",
+                      "state",
+                      "state_revision",
+                      "reason_code"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "next_cursor": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "items",
+                "next_cursor"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "job"
+                },
+                "item": {
+                  "type": "object",
+                  "properties": {
+                    "job_id": {
+                      "$ref": "#/$defs/uuid"
+                    },
+                    "plan_id": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/uuid"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "Discovered",
+                        "Fetched",
+                        "Analyzed",
+                        "AwaitingSigningApproval",
+                        "Approved",
+                        "Signing",
+                        "Verifying",
+                        "AwaitingPublicationApproval",
+                        "Publishing",
+                        "Reconciling",
+                        "Published",
+                        "SignedOnly",
+                        "Monitored",
+                        "Rejected",
+                        "Blocked",
+                        "Conflict",
+                        "KeyLocked",
+                        "RetryPending",
+                        "Superseded",
+                        "Failed",
+                        "Cancelled"
+                      ]
+                    },
+                    "state_revision": {
+                      "$ref": "#/$defs/uint"
+                    },
+                    "reason_code": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 512
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "job_id",
+                    "plan_id",
+                    "state",
+                    "state_revision",
+                    "reason_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind",
+                "item"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "events"
+                },
+                "items": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sequence": {
+                        "$ref": "#/$defs/uint"
+                      },
+                      "event_type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "resource_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/uuid"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "state_revision": {
+                        "$ref": "#/$defs/uint"
+                      }
+                    },
+                    "required": [
+                      "sequence",
+                      "event_type",
+                      "resource_id",
+                      "state_revision"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "next_sequence": {
+                  "$ref": "#/$defs/uint"
+                }
+              },
+              "required": [
+                "kind",
+                "items",
+                "next_sequence"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "operation"
+                },
+                "operation_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "status": {
+                  "enum": [
+                    "accepted",
+                    "completed",
+                    "failed"
+                  ]
+                },
+                "resource_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "job_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state_revision": {
+                  "$ref": "#/$defs/uint"
+                }
+              },
+              "required": [
+                "kind",
+                "operation_id",
+                "status",
+                "resource_id",
+                "job_id",
+                "state_revision"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "hint"
+                },
+                "accepted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "accepted"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "request_id",
+        "session_id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "error"
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "UNSUPPORTED_VERSION",
+                "INVALID_REQUEST",
+                "UNAUTHENTICATED",
+                "FORBIDDEN",
+                "NOT_FOUND",
+                "STALE_REVISION",
+                "STALE_PLAN",
+                "APPROVAL_EXPIRED",
+                "POLICY_BLOCKED",
+                "DCO_REQUIRED",
+                "KEY_LOCKED",
+                "BUDGET_EXCEEDED",
+                "BUSY",
+                "RECOVERY_REQUIRED",
+                "IDEMPOTENCY_CONFLICT",
+                "CURSOR_EXPIRED",
+                "INTERNAL_ERROR"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "resource_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state_revision": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/uint"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable",
+            "resource_id",
+            "state_revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "request_id",
+        "session_id",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "not": {
+        "const": "00000000-0000-0000-0000-000000000000"
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "uint": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  }
+}

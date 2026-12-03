@@ -1,0 +1,693 @@
+{
+  "type": "object",
+  "properties": {
+    "contract_version": {
+      "const": 1
+    },
+    "plan_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "binding_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "history_epoch_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "source": {
+      "$ref": "#/$defs/endpoint"
+    },
+    "destination": {
+      "$ref": "#/$defs/destination"
+    },
+    "base_oid": {
+      "$ref": "#/$defs/oid"
+    },
+    "source_anchor_oid": {
+      "$ref": "#/$defs/oid"
+    },
+    "destination_anchor_oid": {
+      "$ref": "#/$defs/oid"
+    },
+    "observed_source_head_oid": {
+      "$ref": "#/$defs/oid"
+    },
+    "selected_source_head_oid": {
+      "$ref": "#/$defs/oid"
+    },
+    "eligible_source_oids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/oid"
+      }
+    },
+    "commits": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/commit"
+      }
+    },
+    "signing": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "profile_revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "format": {
+          "const": "openpgp"
+        },
+        "primary_fingerprint": {
+          "$ref": "#/$defs/fingerprint"
+        },
+        "signing_fingerprint": {
+          "$ref": "#/$defs/fingerprint"
+        }
+      },
+      "required": [
+        "profile_id",
+        "profile_revision_id",
+        "format",
+        "primary_fingerprint",
+        "signing_fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "profile_revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^<>\\u0000-\\u001f\\u007f]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254,
+          "pattern": "^[^<> \\u0000-\\u001f\\u007f]+@[^<> \\u0000-\\u001f\\u007f]+$"
+        }
+      },
+      "required": [
+        "profile_id",
+        "profile_revision_id",
+        "name",
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "mode": {
+          "enum": [
+            "Automatic",
+            "ManualApproval",
+            "ManualPublication",
+            "FullyManual",
+            "SignOnly"
+          ]
+        }
+      },
+      "required": [
+        "revision_id",
+        "digest",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "authorization": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "enum": [
+            "sign",
+            "sign_and_publish"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/seconds"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/seconds"
+        }
+      },
+      "required": [
+        "scope",
+        "created_at",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "dco": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "Disabled",
+            "Preserve",
+            "RequireExisting",
+            "AttestOnApproval"
+          ]
+        },
+        "attestor_identity_b64": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/base64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "attestor_identity_b64"
+      ],
+      "additionalProperties": false
+    },
+    "ci": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "disabled"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "transform_version": {
+      "const": 1
+    },
+    "author_policy": {
+      "const": "preserve"
+    },
+    "message_policy": {
+      "enum": [
+        "preserve",
+        "dco_append"
+      ]
+    }
+  },
+  "required": [
+    "contract_version",
+    "plan_id",
+    "binding_id",
+    "history_epoch_id",
+    "source",
+    "destination",
+    "base_oid",
+    "source_anchor_oid",
+    "destination_anchor_oid",
+    "observed_source_head_oid",
+    "selected_source_head_oid",
+    "eligible_source_oids",
+    "commits",
+    "signing",
+    "identity",
+    "policy",
+    "authorization",
+    "dco",
+    "ci",
+    "transform_version",
+    "author_policy",
+    "message_policy"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NYGsatoshi/GPGsignSystem/contracts/plan.schema.json",
+  "title": "GPGsignSystem signing plan v1",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "not": {
+        "const": "00000000-0000-0000-0000-000000000000"
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "base64": {
+      "type": "string",
+      "maxLength": 1398104,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+    },
+    "fingerprint": {
+      "type": "string",
+      "pattern": "^[0-9A-F]{40}$"
+    },
+    "ref": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 1024,
+      "pattern": "^refs/heads/[^\\u0000-\\u0020\\u007f]+$"
+    },
+    "oid": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "algorithm": {
+              "const": "sha1"
+            },
+            "hex": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          },
+          "required": [
+            "algorithm",
+            "hex"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "algorithm": {
+              "const": "sha256"
+            },
+            "hex": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "algorithm",
+            "hex"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "expectation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "absent"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "present"
+            },
+            "oid": {
+              "$ref": "#/$defs/oid"
+            }
+          },
+          "required": [
+            "kind",
+            "oid"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "endpoint": {
+      "type": "object",
+      "properties": {
+        "repository_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint_revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint_identity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "transport": {
+          "enum": [
+            "https",
+            "ssh",
+            "local"
+          ]
+        },
+        "credential_profile_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/ref"
+        }
+      },
+      "required": [
+        "repository_id",
+        "endpoint_id",
+        "endpoint_revision_id",
+        "endpoint_identity",
+        "transport",
+        "credential_profile_id",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "destination": {
+      "type": "object",
+      "properties": {
+        "repository_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint_revision_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint_identity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "transport": {
+          "enum": [
+            "https",
+            "ssh",
+            "local"
+          ]
+        },
+        "credential_profile_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "expected": {
+          "$ref": "#/$defs/expectation"
+        }
+      },
+      "required": [
+        "repository_id",
+        "endpoint_id",
+        "endpoint_revision_id",
+        "endpoint_identity",
+        "transport",
+        "credential_profile_id",
+        "ref",
+        "expected"
+      ],
+      "additionalProperties": false
+    },
+    "destination_parent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "anchor"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "prior"
+            },
+            "source_oid": {
+              "$ref": "#/$defs/oid"
+            }
+          },
+          "required": [
+            "kind",
+            "source_oid"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "commit": {
+      "type": "object",
+      "properties": {
+        "source_oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "source_parent_oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "tree_oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "destination_parent": {
+          "$ref": "#/$defs/destination_parent"
+        },
+        "source_author_b64": {
+          "$ref": "#/$defs/base64"
+        },
+        "output_author_b64": {
+          "$ref": "#/$defs/base64"
+        },
+        "source_message_b64": {
+          "$ref": "#/$defs/base64"
+        },
+        "output_message_b64": {
+          "$ref": "#/$defs/base64"
+        },
+        "committer_time": {
+          "$ref": "#/$defs/seconds"
+        },
+        "committer_timezone": {
+          "type": "string",
+          "pattern": "^[+-](?:0[0-9]|1[0-4])[0-5][0-9]$"
+        },
+        "action": {
+          "enum": [
+            "rebuild",
+            "reuse"
+          ]
+        },
+        "reuse_oid": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/oid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source_oid",
+        "source_parent_oid",
+        "tree_oid",
+        "destination_parent",
+        "source_author_b64",
+        "output_author_b64",
+        "source_message_b64",
+        "output_message_b64",
+        "committer_time",
+        "committer_timezone",
+        "action",
+        "reuse_oid"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "rebuild"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reuse_oid": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "reuse_oid": {
+                "$ref": "#/$defs/oid"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "mapping": {
+      "type": "object",
+      "properties": {
+        "source_oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "signed_oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "tree_oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "signed_parent_oid": {
+          "$ref": "#/$defs/oid"
+        }
+      },
+      "required": [
+        "source_oid",
+        "signed_oid",
+        "tree_oid",
+        "signed_parent_oid"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "dco": {
+            "properties": {
+              "mode": {
+                "const": "AttestOnApproval"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "dco": {
+            "properties": {
+              "attestor_identity_b64": {
+                "$ref": "#/$defs/base64"
+              }
+            }
+          },
+          "message_policy": {
+            "enum": [
+              "preserve",
+              "dco_append"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "dco": {
+            "properties": {
+              "attestor_identity_b64": {
+                "type": "null"
+              }
+            }
+          },
+          "message_policy": {
+            "const": "preserve"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "policy": {
+            "properties": {
+              "mode": {
+                "const": "ManualApproval"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authorization": {
+            "properties": {
+              "scope": {
+                "const": "sign_and_publish"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "policy": {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "FullyManual",
+                  "ManualPublication",
+                  "SignOnly"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authorization": {
+            "properties": {
+              "scope": {
+                "const": "sign"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

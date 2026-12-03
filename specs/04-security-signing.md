@@ -32,7 +32,9 @@ files. If a future adapter genuinely requires application-held secrets, it
 requires separate threat review, bounded secret buffers, explicit erasure tests
 and an approved design decision. Optional OS memory locking/dump restrictions
 are defense-in-depth with documented platform limits, not a guarantee.
-No private key, passphrase or real credential in CI or test fixtures.
+No personal/production private key, passphrase or real credential in CI or
+committed test fixtures. Future signing tests may generate disposable synthetic
+keys in an isolated ephemeral keyring, which must be removed after the test.
 
 Avalonia is a thin UI; it never receives signing key material or passphrases.
 GnuPG agent cache behavior is governed by the provider, not Rust memory
@@ -100,6 +102,11 @@ a bare repository alone is not isolation.
 ## 4. Runtime authorization and release
 
 One authenticated local owner controls policy; no remote approval API in MVP.
+OS peer identity alone does not prove human consent. An unrestricted agent
+running as that same OS user can invoke local approval interfaces. The manual
+approval trust boundary assumes agents cannot access the signer's user account,
+IPC or control files; otherwise external OS/sandbox separation is required.
+See the [Phase 0 IPC boundary](phase-0/03-ipc.md).
 Separate credential contexts for source read and destination write where
 available. Secure IPC via OS identity/ACL checks, local endpoint ownership,
 bounded framed messages, protocol version and request correlation. Reject

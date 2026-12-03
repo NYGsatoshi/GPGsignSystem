@@ -1,0 +1,156 @@
+{
+  "type": "object",
+  "properties": {
+    "contract_version": {
+      "const": 1
+    },
+    "transform_version": {
+      "const": 1
+    },
+    "source_oid": {
+      "$ref": "plan.schema.json#/$defs/oid"
+    },
+    "tree_oid": {
+      "$ref": "plan.schema.json#/$defs/oid"
+    },
+    "parent_oids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "$ref": "plan.schema.json#/$defs/oid"
+      }
+    },
+    "output_author_b64": {
+      "$ref": "plan.schema.json#/$defs/base64"
+    },
+    "output_message_b64": {
+      "$ref": "plan.schema.json#/$defs/base64"
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "plan.schema.json#/$defs/uuid"
+        },
+        "profile_revision_id": {
+          "$ref": "plan.schema.json#/$defs/uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^<>\\u0000-\\u001f\\u007f]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254,
+          "pattern": "^[^<> \\u0000-\\u001f\\u007f]+@[^<> \\u0000-\\u001f\\u007f]+$"
+        }
+      },
+      "required": [
+        "profile_id",
+        "profile_revision_id",
+        "name",
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "committer_time": {
+      "$ref": "plan.schema.json#/$defs/seconds"
+    },
+    "committer_timezone": {
+      "type": "string",
+      "pattern": "^[+-](?:0[0-9]|1[0-4])[0-5][0-9]$"
+    },
+    "signing": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "$ref": "plan.schema.json#/$defs/uuid"
+        },
+        "profile_revision_id": {
+          "$ref": "plan.schema.json#/$defs/uuid"
+        },
+        "format": {
+          "const": "openpgp"
+        },
+        "primary_fingerprint": {
+          "$ref": "plan.schema.json#/$defs/fingerprint"
+        },
+        "signing_fingerprint": {
+          "$ref": "plan.schema.json#/$defs/fingerprint"
+        }
+      },
+      "required": [
+        "profile_id",
+        "profile_revision_id",
+        "format",
+        "primary_fingerprint",
+        "signing_fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "action": {
+      "enum": [
+        "rebuild",
+        "reuse"
+      ]
+    },
+    "reuse_oid": {
+      "oneOf": [
+        {
+          "$ref": "plan.schema.json#/$defs/oid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "contract_version",
+    "transform_version",
+    "source_oid",
+    "tree_oid",
+    "parent_oids",
+    "output_author_b64",
+    "output_message_b64",
+    "identity",
+    "committer_time",
+    "committer_timezone",
+    "signing",
+    "action",
+    "reuse_oid"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "rebuild"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reuse_oid": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "reuse_oid": {
+            "$ref": "plan.schema.json#/$defs/oid"
+          }
+        }
+      }
+    }
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NYGsatoshi/GPGsignSystem/contracts/transform.schema.json",
+  "title": "GPGsignSystem resolved commit transform v1"
+}

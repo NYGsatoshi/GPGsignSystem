@@ -1,0 +1,97 @@
+{
+  "commitsPerPlan": {
+    "default": 128,
+    "minimum": 1,
+    "maximum": 256
+  },
+  "refsPerRepository": {
+    "default": 1024,
+    "minimum": 1,
+    "maximum": 8192
+  },
+  "configBytes": {
+    "default": 1048576,
+    "minimum": 1024,
+    "maximum": 1048576
+  },
+  "planBytes": {
+    "default": 16777216,
+    "minimum": 4096,
+    "maximum": 16777216
+  },
+  "commitMessageBytes": {
+    "default": 1048576,
+    "minimum": 1024,
+    "maximum": 1048576
+  },
+  "stderrBytes": {
+    "default": 262144,
+    "minimum": 1024,
+    "maximum": 1048576
+  },
+  "diffPageBytes": {
+    "default": 65536,
+    "minimum": 1024,
+    "maximum": 65536
+  },
+  "diffPreviewBytes": {
+    "default": 4194304,
+    "minimum": 65536,
+    "maximum": 16777216
+  },
+  "ipcFrameBytes": {
+    "default": 1048576,
+    "minimum": 4096,
+    "maximum": 1048576
+  },
+  "cacheBytesPerRepository": {
+    "default": 21474836480,
+    "minimum": 1073741824,
+    "maximum": 1099511627776
+  },
+  "cacheBytesTotal": {
+    "default": 42949672960,
+    "minimum": 1073741824,
+    "maximum": 1099511627776
+  },
+  "minimumFreeDiskBytes": {
+    "default": 2147483648,
+    "minimum": 1073741824,
+    "maximum": 1099511627776
+  },
+  "fetchGrowthBytes": {
+    "default": 4294967296,
+    "minimum": 1048576,
+    "maximum": 1099511627776
+  },
+  "operationTimeoutSeconds": {
+    "default": 60,
+    "minimum": 1,
+    "maximum": 3600
+  },
+  "fetchTimeoutSeconds": {
+    "default": 600,
+    "minimum": 1,
+    "maximum": 7200
+  },
+  "publicationTimeoutSeconds": {
+    "default": 600,
+    "minimum": 1,
+    "maximum": 7200
+  },
+  "signingTimeoutSeconds": {
+    "default": 120,
+    "minimum": 1,
+    "maximum": 1800
+  },
+  "maxPendingJobsPerRepository": {
+    "default": 256,
+    "minimum": 1,
+    "maximum": 4096
+  },
+  "maxJsonDepth": {
+    "default": 32,
+    "minimum": 1,
+    "maximum": 32
+  }
+}

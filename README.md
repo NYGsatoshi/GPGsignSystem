@@ -12,6 +12,13 @@ human approval are independently configurable.
 > No executable implementation, signed release or operational security claim exists yet.
 > The working name AgentSigner used during design refers to GPGsignSystem.
 
+**Phase 0 contract baseline v0.2.0 is now available.** Start with the
+[detailed foundation contracts](specs/phase-0/README.md) for canonical approval
+digests, Rust domain boundaries, IPC, SQLite, safe Git execution and configuration.
+The repository includes executable offline contract checks; these do not
+implement or qualify the signing daemon. See the
+[validation record](specs/phase-0/validation-2026-12-03.md).
+
 ## Example
 
     AgentFix/issue-20256 --> fix/issue-20256
@@ -50,8 +57,24 @@ Start at [the specification index](specs/README.md).
 | [Roadmap](specs/08-roadmap.md) | Phases, dependencies and release gates |
 | [Example configuration](examples/config.yaml) | Non-executable illustrative configuration |
 | [Agent contribution rules](AGENTS.md) | Implementation and evidence requirements |
+| [Phase 0 contracts](specs/phase-0/README.md) | Detailed schemas, vectors, SQLite migration, IPC and qualification |
+| [Phase 0 decisions](specs/decisions/0002-phase-0-contracts.md) | Recorded implementation refinements |
+
+## Validate the specification contracts
+
+With Python 3.12 and Node 22 or later, run:
+
+```sh
+python -m pip install -r requirements-contracts.txt
+python tools/check_contracts.py
+```
+
+This checks synthetic fixtures, strict schemas, canonical digests, configuration,
+SQL constraints and documentation links. It does not contact a configured Git
+remote, use a personal signing key, install a service or approve a real commit.
 
 ## License
 
 New work is licensed under [Apache-2.0](LICENSE). The initial revision's
-[MIT notice](LICENSE-MIT-LEGACY) is preserved. See [NOTICE](NOTICE).
+[MIT notice](https://github.com/NYGsatoshi/GPGsignSystem/blob/db2c1649ce4b2eecfe1ae75e01fd5f29048fb20396f20bd28f280da45c615e9e/LICENSE-MIT-LEGACY)
+is available in repository history. See [NOTICE](NOTICE).

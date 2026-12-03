@@ -1,0 +1,55 @@
+{
+  "contract_version": 1,
+  "plan_id": "00000000-0000-4000-8000-000000000009",
+  "signing_plan_digest": "sha256:842865f1fd4e9105806c9e8e13cd8cfcf0fe43a670d10865def37d6fb82f86ae",
+  "verifier_profile_digest": "sha256:ee2f56fc524192cc127b5ae72980d4d7c4cb84f34ea6f6b7d053f3c9e5c98418",
+  "verified_at": 1796256060,
+  "results": [
+    {
+      "source_oid": {
+        "algorithm": "sha1",
+        "hex": "0000000000000000000000000000000000000066"
+      },
+      "signed_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000ca"
+      },
+      "tree_oid": {
+        "algorithm": "sha1",
+        "hex": "000000000000000000000000000000000000012e"
+      },
+      "signed_parent_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000c9"
+      },
+      "format": "openpgp",
+      "primary_fingerprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "signing_fingerprint": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "signature_status": "valid",
+      "metadata_status": "match"
+    },
+    {
+      "source_oid": {
+        "algorithm": "sha1",
+        "hex": "0000000000000000000000000000000000000067"
+      },
+      "signed_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000cb"
+      },
+      "tree_oid": {
+        "algorithm": "sha1",
+        "hex": "000000000000000000000000000000000000012f"
+      },
+      "signed_parent_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000ca"
+      },
+      "format": "openpgp",
+      "primary_fingerprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "signing_fingerprint": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "signature_status": "valid",
+      "metadata_status": "match"
+    }
+  ]
+}

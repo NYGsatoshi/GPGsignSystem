@@ -1,0 +1,37 @@
+{
+  "contract_version": 1,
+  "transform_version": 1,
+  "source_oid": {
+    "algorithm": "sha1",
+    "hex": "0000000000000000000000000000000000000066"
+  },
+  "tree_oid": {
+    "algorithm": "sha1",
+    "hex": "000000000000000000000000000000000000012e"
+  },
+  "parent_oids": [
+    {
+      "algorithm": "sha1",
+      "hex": "00000000000000000000000000000000000000c9"
+    }
+  ],
+  "output_author_b64": "RXhhbXBsZSBDb250cmlidXRvciA8Y29udHJpYnV0b3JAZXhhbXBsZS50ZXN0PiAxNzk2MTY5NjAwICswOTAw",
+  "output_message_b64": "RXhhbXBsZSBjaGFuZ2UgMQo=",
+  "identity": {
+    "profile_id": "00000000-0000-4000-8000-000000000014",
+    "profile_revision_id": "00000000-0000-4000-8000-000000000015",
+    "name": "Example Signer",
+    "email": "signer@example.test"
+  },
+  "committer_time": 1796256000,
+  "committer_timezone": "+0000",
+  "signing": {
+    "profile_id": "00000000-0000-4000-8000-000000000012",
+    "profile_revision_id": "00000000-0000-4000-8000-000000000013",
+    "format": "openpgp",
+    "primary_fingerprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "signing_fingerprint": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+  },
+  "action": "rebuild",
+  "reuse_oid": null
+}

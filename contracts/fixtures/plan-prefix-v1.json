@@ -1,0 +1,121 @@
+{
+  "contract_version": 1,
+  "plan_id": "00000000-0000-4000-8000-000000000019",
+  "binding_id": "00000000-0000-4000-8000-000000000010",
+  "history_epoch_id": "00000000-0000-4000-8000-000000000011",
+  "source": {
+    "repository_id": "00000000-0000-4000-8000-000000000001",
+    "endpoint_id": "00000000-0000-4000-8000-000000000002",
+    "endpoint_revision_id": "00000000-0000-4000-8000-000000000003",
+    "endpoint_identity": "https://git.example.test/agent/project.git",
+    "transport": "https",
+    "credential_profile_id": "00000000-0000-4000-8000-000000000004",
+    "ref": "refs/heads/AgentFix/example"
+  },
+  "destination": {
+    "repository_id": "00000000-0000-4000-8000-000000000005",
+    "endpoint_id": "00000000-0000-4000-8000-000000000006",
+    "endpoint_revision_id": "00000000-0000-4000-8000-000000000007",
+    "endpoint_identity": "https://git.example.test/owner/project.git",
+    "transport": "https",
+    "credential_profile_id": "00000000-0000-4000-8000-000000000008",
+    "ref": "refs/heads/fix/example",
+    "expected": {
+      "kind": "present",
+      "oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000c9"
+      }
+    }
+  },
+  "base_oid": {
+    "algorithm": "sha1",
+    "hex": "0000000000000000000000000000000000000064"
+  },
+  "source_anchor_oid": {
+    "algorithm": "sha1",
+    "hex": "0000000000000000000000000000000000000065"
+  },
+  "destination_anchor_oid": {
+    "algorithm": "sha1",
+    "hex": "00000000000000000000000000000000000000c9"
+  },
+  "observed_source_head_oid": {
+    "algorithm": "sha1",
+    "hex": "0000000000000000000000000000000000000067"
+  },
+  "selected_source_head_oid": {
+    "algorithm": "sha1",
+    "hex": "0000000000000000000000000000000000000066"
+  },
+  "eligible_source_oids": [
+    {
+      "algorithm": "sha1",
+      "hex": "0000000000000000000000000000000000000066"
+    },
+    {
+      "algorithm": "sha1",
+      "hex": "0000000000000000000000000000000000000067"
+    }
+  ],
+  "commits": [
+    {
+      "source_oid": {
+        "algorithm": "sha1",
+        "hex": "0000000000000000000000000000000000000066"
+      },
+      "source_parent_oid": {
+        "algorithm": "sha1",
+        "hex": "0000000000000000000000000000000000000065"
+      },
+      "tree_oid": {
+        "algorithm": "sha1",
+        "hex": "000000000000000000000000000000000000012e"
+      },
+      "destination_parent": {
+        "kind": "anchor"
+      },
+      "source_author_b64": "RXhhbXBsZSBDb250cmlidXRvciA8Y29udHJpYnV0b3JAZXhhbXBsZS50ZXN0PiAxNzk2MTY5NjAwICswOTAw",
+      "output_author_b64": "RXhhbXBsZSBDb250cmlidXRvciA8Y29udHJpYnV0b3JAZXhhbXBsZS50ZXN0PiAxNzk2MTY5NjAwICswOTAw",
+      "source_message_b64": "RXhhbXBsZSBjaGFuZ2UgMQo=",
+      "output_message_b64": "RXhhbXBsZSBjaGFuZ2UgMQo=",
+      "committer_time": 1796256000,
+      "committer_timezone": "+0000",
+      "action": "rebuild",
+      "reuse_oid": null
+    }
+  ],
+  "signing": {
+    "profile_id": "00000000-0000-4000-8000-000000000012",
+    "profile_revision_id": "00000000-0000-4000-8000-000000000013",
+    "format": "openpgp",
+    "primary_fingerprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "signing_fingerprint": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+  },
+  "identity": {
+    "profile_id": "00000000-0000-4000-8000-000000000014",
+    "profile_revision_id": "00000000-0000-4000-8000-000000000015",
+    "name": "Example Signer",
+    "email": "signer@example.test"
+  },
+  "policy": {
+    "revision_id": "00000000-0000-4000-8000-000000000016",
+    "digest": "sha256:be9882c3522d2af4b95ad4685c3b687e1793cd7ba14d4e9ac5b26924c9b0c269",
+    "mode": "ManualApproval"
+  },
+  "authorization": {
+    "scope": "sign_and_publish",
+    "created_at": 1796256000,
+    "expires_at": 1796342400
+  },
+  "dco": {
+    "mode": "Preserve",
+    "attestor_identity_b64": null
+  },
+  "ci": {
+    "kind": "disabled"
+  },
+  "transform_version": 1,
+  "author_policy": "preserve",
+  "message_policy": "preserve"
+}

@@ -1,4 +1,6 @@
 # Illustrative contract only; not executable or validated by an implemented parser.
+# Phase 0: intentionally non-deployable placeholder template. Use config.valid.json
+# for a schema-valid, disabled synthetic example. The production parser is not built.
 version: 1
 global:
   mode: ManualApproval
@@ -23,9 +25,20 @@ signingProfiles:
   - id: personal-openpgp
     provider: openpgp
     fingerprint: REPLACE_WITH_PUBLIC_FINGERPRINT
+identityProfiles:
+  - id: example-developer
+    committer:
+      name: Example Developer
+      email: developer@example.invalid
+    allowedAuthors:
+      - name: Example Developer
+        email: developer@example.invalid
+    dcoIdentity:
+      name: Example Developer
+      email: developer@example.invalid
 repositories:
   - id: o3de
-    enabled: true
+    enabled: false
     source:
       url: https://github.com/NYGsatoshi/o3de.git
     destination:
@@ -34,6 +47,7 @@ repositories:
       url: https://github.com/o3de/o3de.git
       baseBranch: development
     signingProfile: personal-openpgp
+    identityProfile: example-developer
     policy:
       mode: ManualApproval
       enrollment: PatternDiscovery
@@ -69,6 +83,7 @@ repositories:
     destination:
       url: https://example.org/developer/project.git
     signingProfile: personal-openpgp
+    identityProfile: example-developer
     policy:
       mode: Automatic
       enrollment: Explicit

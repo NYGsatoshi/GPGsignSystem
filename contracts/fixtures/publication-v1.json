@@ -1,0 +1,69 @@
+{
+  "contract_version": 1,
+  "plan_id": "00000000-0000-4000-8000-000000000009",
+  "signing_plan_digest": "sha256:842865f1fd4e9105806c9e8e13cd8cfcf0fe43a670d10865def37d6fb82f86ae",
+  "binding_id": "00000000-0000-4000-8000-000000000010",
+  "history_epoch_id": "00000000-0000-4000-8000-000000000011",
+  "destination": {
+    "repository_id": "00000000-0000-4000-8000-000000000005",
+    "endpoint_id": "00000000-0000-4000-8000-000000000006",
+    "endpoint_revision_id": "00000000-0000-4000-8000-000000000007",
+    "endpoint_identity": "https://git.example.test/owner/project.git",
+    "transport": "https",
+    "credential_profile_id": "00000000-0000-4000-8000-000000000008",
+    "ref": "refs/heads/fix/example",
+    "expected": {
+      "kind": "present",
+      "oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000c9"
+      }
+    }
+  },
+  "mappings": [
+    {
+      "source_oid": {
+        "algorithm": "sha1",
+        "hex": "0000000000000000000000000000000000000066"
+      },
+      "signed_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000ca"
+      },
+      "tree_oid": {
+        "algorithm": "sha1",
+        "hex": "000000000000000000000000000000000000012e"
+      },
+      "signed_parent_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000c9"
+      }
+    },
+    {
+      "source_oid": {
+        "algorithm": "sha1",
+        "hex": "0000000000000000000000000000000000000067"
+      },
+      "signed_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000cb"
+      },
+      "tree_oid": {
+        "algorithm": "sha1",
+        "hex": "000000000000000000000000000000000000012f"
+      },
+      "signed_parent_oid": {
+        "algorithm": "sha1",
+        "hex": "00000000000000000000000000000000000000ca"
+      }
+    }
+  ],
+  "signed_head_oid": {
+    "algorithm": "sha1",
+    "hex": "00000000000000000000000000000000000000cb"
+  },
+  "verification_digest": "sha256:6a98c1ca899b3754b8b90cc3e6151820979ee48a72363d0164c68d9c693f5756",
+  "policy_revision_id": "00000000-0000-4000-8000-000000000016",
+  "created_at": 1796256060,
+  "expires_at": 1796342400
+}
