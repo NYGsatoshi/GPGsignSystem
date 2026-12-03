@@ -12,10 +12,14 @@ mod limits;
 mod mapping;
 mod policy;
 mod resolution;
+mod revision_history;
 mod shape;
 
 pub use error::{ConfigError, Result};
 pub use resolution::{ResolvedPolicy, ValidatedResolutionContext, resolve_policy};
+pub use revision_history::{
+    MAX_REVISION_HISTORY_BYTES, MAX_REVISION_HISTORY_POLICIES, validate_revision_history,
+};
 
 use std::fmt;
 
@@ -50,6 +54,20 @@ impl ValidatedConfiguration {
             canonical,
             digest,
         })
+    }
+
+    /// Reconstruct an immutable configuration from a stored canonical record.
+    /// A valid digest-shaped string or a semantically equivalent noncanonical
+    /// document is insufficient. This checks consistency, not trusted origin.
+    pub fn from_canonical_record(
+        input: &[u8],
+        expected_digest: &ConfigurationDigest,
+    ) -> Result<Self> {
+        let checked = Self::from_json(input)?;
+        if checked.canonical_bytes() != input || checked.digest() != expected_digest {
+            return Err(ConfigError::new("CONFIGURATION_RECORD_MISMATCH"));
+        }
+        Ok(checked)
     }
 
     pub fn document(&self) -> &Value {

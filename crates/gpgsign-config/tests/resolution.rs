@@ -472,3 +472,148 @@ fn historical_revision_authentication_is_not_implied_by_a_stateless_resolution()
         second_result.policy().canonical_bytes()
     );
 }
+
+fn history_id(number: u32) -> String {
+    format!("00000000-0000-4000-8000-{number:012x}")
+}
+
+fn second_history_context() -> Value {
+    let mut document = context();
+    document["binding_id"] = json!(history_id(300));
+    document["policy_revision_id"] = json!(history_id(301));
+    document["scopes"]["binding"]["revision_id"] = json!(history_id(302));
+    document["source_ref"] = json!("refs/heads/AgentFix/second");
+    document["destination_ref"] = json!("refs/heads/fix/second");
+    document
+}
+
+#[test]
+fn canonical_configuration_record_requires_exact_normalized_bytes_and_digest() {
+    let checked = staged(&configuration());
+    let record =
+        ValidatedConfiguration::from_canonical_record(checked.canonical_bytes(), checked.digest())
+            .unwrap();
+    assert_eq!(record.canonical_bytes(), checked.canonical_bytes());
+    let mut whitespace = checked.canonical_bytes().to_vec();
+    whitespace.push(b'\n');
+    assert_eq!(
+        ValidatedConfiguration::from_canonical_record(&whitespace, checked.digest())
+            .unwrap_err()
+            .code(),
+        "CONFIGURATION_RECORD_MISMATCH"
+    );
+    let raw = serde_json::to_vec(&configuration()).unwrap();
+    assert!(ValidatedConfiguration::from_canonical_record(&raw, checked.digest()).is_err());
+    let mut other = configuration();
+    other["global"]["pollingInterval"] = json!("31s");
+    let other = staged(&other);
+    assert_eq!(
+        ValidatedConfiguration::from_canonical_record(checked.canonical_bytes(), other.digest(),)
+            .unwrap_err()
+            .code(),
+        "CONFIGURATION_RECORD_MISMATCH"
+    );
+}
+
+#[test]
+fn history_allows_exact_replay_and_shared_revisions_for_distinct_bindings() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let second = resolve(&configuration(), &second_history_context()).unwrap();
+    gpgsign_config::validate_revision_history(&[first.clone(), second, first]).unwrap();
+    gpgsign_config::validate_revision_history(&[]).unwrap();
+}
+
+#[test]
+fn history_rejects_equal_binding_scope_bytes_with_a_different_owner() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let mut second = second_history_context();
+    second["scopes"]["binding"]["revision_id"] =
+        context()["scopes"]["binding"]["revision_id"].clone();
+    let second = resolve(&configuration(), &second).unwrap();
+    assert_eq!(
+        gpgsign_config::validate_revision_history(&[first, second])
+            .unwrap_err()
+            .code(),
+        "REGISTRATION_CONFLICT"
+    );
+}
+
+#[test]
+fn history_rejects_equal_repository_scope_bytes_with_a_different_registration() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let mut second = second_history_context();
+    second["registration_id"] = json!(history_id(303));
+    let second = resolve(&configuration(), &second).unwrap();
+    assert_eq!(
+        gpgsign_config::validate_revision_history(&[first, second])
+            .unwrap_err()
+            .code(),
+        "REGISTRATION_CONFLICT"
+    );
+}
+
+#[test]
+fn history_rejects_policy_id_reuse_even_when_the_effective_policy_bytes_match() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let mut second = context();
+    second["source_ref"] = json!("refs/heads/AgentFix/second");
+    second["destination_ref"] = json!("refs/heads/fix/second");
+    let second = resolve(&configuration(), &second).unwrap();
+    assert_eq!(
+        first.policy().canonical_bytes(),
+        second.policy().canonical_bytes()
+    );
+    assert_eq!(
+        gpgsign_config::validate_revision_history(&[first, second])
+            .unwrap_err()
+            .code(),
+        "REGISTRATION_CONFLICT"
+    );
+}
+
+#[test]
+fn history_rejects_cross_document_revision_kind_collision() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let mut second = second_history_context();
+    second["scopes"]["global"]["revision_id"] = context()["policy_revision_id"].clone();
+    let second = resolve(&configuration(), &second).unwrap();
+    assert_eq!(
+        gpgsign_config::validate_revision_history(&[first, second])
+            .unwrap_err()
+            .code(),
+        "REGISTRATION_CONFLICT"
+    );
+}
+
+#[test]
+fn history_rejects_same_profile_revision_with_changed_snapshot_and_accepts_new_revision() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let mut config = configuration();
+    config["signingProfiles"][0]["fingerprint"] = json!("3333333333333333333333333333333333333333");
+    let mut changed = refreshed(&config);
+    changed["policy_revision_id"] = json!(history_id(304));
+    let second = resolve(&config, &changed).unwrap();
+    assert_eq!(
+        gpgsign_config::validate_revision_history(&[first.clone(), second])
+            .unwrap_err()
+            .code(),
+        "REGISTRATION_CONFLICT"
+    );
+    changed["signing_profile"]["revision_id"] = json!(history_id(305));
+    let second = resolve(&config, &changed).unwrap();
+    gpgsign_config::validate_revision_history(&[first, second]).unwrap();
+}
+
+#[test]
+fn history_count_budget_is_inclusive_and_order_independent() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let mut history = vec![first.clone(); gpgsign_config::MAX_REVISION_HISTORY_POLICIES];
+    gpgsign_config::validate_revision_history(&history).unwrap();
+    history.push(first);
+    assert_eq!(
+        gpgsign_config::validate_revision_history(&history)
+            .unwrap_err()
+            .code(),
+        "REVISION_HISTORY_BUDGET"
+    );
+}
