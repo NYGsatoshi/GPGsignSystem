@@ -6,8 +6,11 @@ Status: FND-01's detailed contract baseline is delivered in the
 [first CORE-01 increment](implementation/core-01.md) implements Rust domain and
 document contracts, a diagnostic CLI and managed-store Git reads. CORE-01 remains
 in progress because generic source ingestion and production storage/platform
-admission are not complete. Later product work packages remain unimplemented;
-no complete AT/ST product acceptance case is claimed.
+admission are not complete. The [first CORE-03 increment](implementation/core-03.md)
+implements SQLite lifecycle, durable pause/idempotency and audit verification;
+monitoring, intents and cross-store recovery remain unimplemented. Other product
+work packages remain unimplemented; no complete AT/ST product acceptance case is
+claimed.
 
 | Phase | Work package | Dependencies | Exit |
 |---|---|---|---|

@@ -74,6 +74,10 @@ jobs:
         run: |
           python -m pip install -r requirements-contracts.txt
           python tools/check_rust_contracts.py
+      - name: Verify durable-control reference vectors
+        run: python crates/gpgsign-state/tests/fixtures/generate_pause_vectors.py --check
+      - name: Exercise durable control in disposable storage
+        run: cargo run --locked -p gpgsign-state --example durable_pause
       - name: Build with release overflow checks
         run: cargo build --release --workspace --locked
 

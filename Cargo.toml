@@ -21,6 +21,7 @@ tempfile = "=3.27.0"
 tokio = { version = "=1.54.1", features = ["process", "io-util", "time", "rt", "macros", "sync"] }
 process-wrap = { version = "=11.0.0", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
 rustix = { version = "=1.1.6", features = ["process"] }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "limits", "load_extension"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

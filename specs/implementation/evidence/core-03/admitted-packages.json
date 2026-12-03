@@ -1,0 +1,144 @@
+{
+  "format_version": 1,
+  "base_commit": "4082133ddef60a0dc52cff3ef53f65e791e53205e224ea5040c94988a22cfeaa",
+  "lockfile_sha256": "941ed6d4b4a6c37b9f4597a9ac2cbcae6436697c3f4a5eda94c96945a5083ed3",
+  "first_party_packages": 5,
+  "external_packages": 77,
+  "new_external_packages": [
+    {
+      "name": "cc",
+      "version": "1.12.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-lang/cc-rs",
+      "rust_version": "1.65.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66",
+      "selected_features": [],
+      "build_script": false
+    },
+    {
+      "name": "fallible-iterator",
+      "version": "0.3.0",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/sfackler/rust-fallible-iterator",
+      "rust_version": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649",
+      "selected_features": [
+        "alloc",
+        "default"
+      ],
+      "build_script": false
+    },
+    {
+      "name": "fallible-streaming-iterator",
+      "version": "0.1.9",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/sfackler/fallible-streaming-iterator",
+      "rust_version": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a",
+      "selected_features": [],
+      "build_script": false
+    },
+    {
+      "name": "find-msvc-tools",
+      "version": "0.1.16",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-lang/cc-rs",
+      "rust_version": "1.65.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8",
+      "selected_features": [],
+      "build_script": false
+    },
+    {
+      "name": "libsqlite3-sys",
+      "version": "0.40.0",
+      "license": "MIT",
+      "repository": "https://github.com/rusqlite/rusqlite",
+      "rust_version": "1.88.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215",
+      "selected_features": [
+        "bundled",
+        "bundled_bindings",
+        "cc",
+        "default",
+        "min_sqlite_version_3_45_3",
+        "pkg-config",
+        "vcpkg"
+      ],
+      "build_script": true
+    },
+    {
+      "name": "pkg-config",
+      "version": "0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-lang/pkg-config-rs",
+      "rust_version": "1.63",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548",
+      "selected_features": [],
+      "build_script": false
+    },
+    {
+      "name": "rusqlite",
+      "version": "0.43.0",
+      "license": "MIT",
+      "repository": "https://github.com/rusqlite/rusqlite",
+      "rust_version": "1.89.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba",
+      "selected_features": [
+        "bundled",
+        "limits",
+        "load_extension",
+        "modern_sqlite"
+      ],
+      "build_script": false
+    },
+    {
+      "name": "shlex",
+      "version": "2.0.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/comex/rust-shlex",
+      "rust_version": "1.46.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+      "selected_features": [
+        "default",
+        "std"
+      ],
+      "build_script": false
+    },
+    {
+      "name": "smallvec",
+      "version": "1.16.6",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/smallvec/smallvec",
+      "rust_version": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59",
+      "selected_features": [],
+      "build_script": false
+    },
+    {
+      "name": "vcpkg",
+      "version": "0.2.15",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/mcgoo/vcpkg-rs",
+      "rust_version": null,
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "archive_sha256": "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426",
+      "selected_features": [],
+      "build_script": false
+    }
+  ],
+  "sqlite": {
+    "version": "3.54.1",
+    "source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+    "sqlite3_c_sha3_256": "e2b869d3003b33c942b7dd7063604fbc53553e1b66609570df39b9b7b558ee81",
+    "official_release": "https://sqlite.org/releaselog/3_54_1.html"
+  }
+}

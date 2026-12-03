@@ -9,7 +9,7 @@ without receiving the private signing key. Automatic operation and explicit
 human approval are independently configurable.
 
 > Status: Rust foundation v0.3.0 in development, 2026-12-03.
-> A local contract CLI and managed Git inspection libraries are implemented.
+> A local contract CLI, managed Git inspection and durable pause-control libraries are implemented.
 > Signing, live approval, publication, the daemon and desktop UI remain future work.
 > The working name AgentSigner used during design refers to GPGsignSystem.
 
@@ -24,6 +24,11 @@ The [CORE-01 implementation guide](specs/implementation/core-01.md) describes
 the executable Rust increment, supported commands, tests and remaining admission
 gates. CORE-01 is still in progress; this is not an installable signing service.
 
+The [first CORE-03 increment](specs/implementation/core-03.md) adds daemon-owned
+SQLite storage, durable pause receipts and audit verification. It remains a
+library with a disposable demonstration; operational monitoring, approval,
+signing and service installation are not yet implemented.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:
@@ -36,6 +41,18 @@ cargo run --locked --bin gpgsign -- validate-plan contracts/fixtures/plan-v1.jso
 The example validates a synthetic signing-plan document. Its result explicitly
 reports that authorization, real Git object checks and signature verification
 have not been performed. See the [validation evidence](specs/implementation/core-01-validation.md).
+
+To exercise durable pause, retry and restart behavior in synthetic temporary
+storage:
+
+```sh
+cargo run --locked -p gpgsign-state --example durable_pause
+```
+
+The workspace now builds its pinned SQLite C source, so a supported native C
+compiler is required in addition to Rust. The example creates its own disposable
+directory; it does not connect to a running daemon or open a user's state database.
+See the [CORE-03 validation record](specs/implementation/core-03-validation.md).
 
 ## Example
 
@@ -79,6 +96,8 @@ Start at [the specification index](specs/README.md).
 | [Phase 0 decisions](specs/decisions/0002-phase-0-contracts.md) | Recorded implementation refinements |
 | [Rust foundation](specs/implementation/core-01.md) | Workspace, diagnostic CLI, managed reads and capability boundaries |
 | [Dependency review](specs/implementation/core-01-dependencies.md) | Exact versions, lockfile, source/license/advisory policy |
+| [Durable control](specs/implementation/core-03.md) | SQLite lifecycle, pause idempotency, verified audit and unsupported-state boundaries |
+| [SQLite dependency review](specs/implementation/core-03-dependencies.md) | Bundled SQLite build, connection configuration and additional dependency admission |
 
 ## Validate the specification contracts
 
