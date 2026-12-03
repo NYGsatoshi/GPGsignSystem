@@ -195,9 +195,8 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
     // Compare every stored projection. Unknown/orphan rows or omitted links
     // must not be ignored, even when all individual documents are valid.
     {
-        let mut statement = connection.prepare(
-            "SELECT id,kind,owner_key FROM staged_revision_identity ORDER BY id",
-        )?;
+        let mut statement = connection
+            .prepare("SELECT id,kind,owner_key FROM staged_revision_identity ORDER BY id")?;
         let mut rows = statement.query([])?;
         let mut count = 0;
         while let Some(row) = rows.next()? {
@@ -226,7 +225,13 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
             if count > MAX_LINKS {
                 return Err(ErrorCode::BudgetExceeded.into());
             }
-            let link: Link = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?);
+            let link: Link = (
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            );
             if !links.contains(&link) {
                 return Err(ErrorCode::CorruptState.into());
             }
@@ -301,7 +306,13 @@ pub(crate) fn insert_resolution(
     })?;
     connection.execute(
         "INSERT INTO staged_policy_resolution VALUES (?1,?2,?3,?4,?5)",
-        params![id, context.configuration_digest().as_str(), digest, context.canonical_bytes(), now.as_u64() as i64],
+        params![
+            id,
+            context.configuration_digest().as_str(),
+            digest,
+            context.canonical_bytes(),
+            now.as_u64() as i64
+        ],
     )?;
     for link in links {
         let identity = (link.3.clone(), link.4.clone());

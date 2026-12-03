@@ -27,12 +27,7 @@ fn context() -> ValidatedResolutionContext {
 }
 
 fn revision(context: &ValidatedResolutionContext) -> PolicyRevisionId {
-    PolicyRevisionId::parse(
-        context.document()["policy_revision_id"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap()
+    PolicyRevisionId::parse(context.document()["policy_revision_id"].as_str().unwrap()).unwrap()
 }
 
 fn id(number: u32) -> String {
@@ -67,7 +62,9 @@ fn v2_is_explicit_and_never_implicitly_upgrades_v1() {
     assert_eq!(old.runtime().storage_version(), 1);
     assert!(old.runtime().staging_migration_digest().is_none());
     assert_eq!(
-        old.stage_configuration(&config(), time(1)).unwrap_err().code(),
+        old.stage_configuration(&config(), time(1))
+            .unwrap_err()
+            .code(),
         ErrorCode::UnsupportedSchema
     );
     drop(old);
@@ -97,7 +94,10 @@ fn exact_records_and_shared_revisions_survive_reopen_without_activation() {
         "sha256:ea093c2eb5436fbdaef8348f9f9670c0bc4b66344f88748971aa4a932e3f9987"
     );
     assert_eq!(
-        store.stage_resolution(&context, time(1)).unwrap_err().code(),
+        store
+            .stage_resolution(&context, time(1))
+            .unwrap_err()
+            .code(),
         ErrorCode::NotFound
     );
     assert!(store.stage_configuration(&config, time(2)).unwrap());
@@ -130,22 +130,36 @@ fn exact_records_and_shared_revisions_survive_reopen_without_activation() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.canonical_bytes(), config.canonical_bytes());
-    let stored = reopened.staged_resolution(&revision(&context)).unwrap().unwrap();
-    assert_eq!(stored.context().canonical_bytes(), context.canonical_bytes());
+    let stored = reopened
+        .staged_resolution(&revision(&context))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored.context().canonical_bytes(),
+        context.canonical_bytes()
+    );
     assert_eq!(
         stored.policy().canonical_bytes(),
         expected.policy().canonical_bytes()
     );
     assert!(!reopened.stage_resolution(&second, time(8)).unwrap());
     assert_eq!(reopened.verify_audit(Some(&anchor)).unwrap(), anchor);
-    assert!(reopened.control().unwrap().active_configuration_digest().is_none());
+    assert!(
+        reopened
+            .control()
+            .unwrap()
+            .active_configuration_digest()
+            .is_none()
+    );
     drop(reopened);
     let db = Connection::open(root.join(DATABASE_FILE_NAME)).unwrap();
-    let created: i64 = db.query_row(
-        "SELECT created_at FROM configuration_snapshot WHERE digest=?1",
-        [config.digest().as_str()],
-        |row| row.get(0),
-    ).unwrap();
+    let created: i64 = db
+        .query_row(
+            "SELECT created_at FROM configuration_snapshot WHERE digest=?1",
+            [config.digest().as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(created, 2);
 }
 
@@ -164,19 +178,32 @@ fn conflicting_owner_and_effective_policy_reuse_roll_back() {
         store.stage_resolution(&second, time(3)).unwrap_err().code(),
         ErrorCode::IdempotencyConflict
     );
-    assert!(store.staged_resolution(&revision(&second)).unwrap().is_none());
+    assert!(
+        store
+            .staged_resolution(&revision(&second))
+            .unwrap()
+            .is_none()
+    );
     let mut changed = first.document().clone();
     changed["source_ref"] = json!("refs/heads/AgentFix/changed");
     changed["destination_ref"] = json!("refs/heads/fix/changed");
     assert_eq!(
-        store.stage_resolution(&checked(&changed), time(4)).unwrap_err().code(),
+        store
+            .stage_resolution(&checked(&changed), time(4))
+            .unwrap_err()
+            .code(),
         ErrorCode::IdempotencyConflict
     );
     let accepted = checked(&second_context());
     assert!(store.stage_resolution(&accepted, time(5)).unwrap());
     drop(store);
     let reopened = StateStore::open_staging(directory.path().join("state"), None).unwrap();
-    assert!(reopened.staged_resolution(&revision(&accepted)).unwrap().is_some());
+    assert!(
+        reopened
+            .staged_resolution(&revision(&accepted))
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -204,12 +231,15 @@ fn independently_inconsistent_links_and_contexts_are_rejected_on_reopen() {
         {
             let db = Connection::open(root.join(DATABASE_FILE_NAME)).unwrap();
             db.pragma_update(None, "foreign_keys", false).unwrap();
-            let original: String = db.query_row(
-                "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
-                params![guard],
-                |row| row.get(0),
-            ).unwrap();
-            db.execute_batch(&format!("DROP TRIGGER {guard}; {mutation}; {original};")).unwrap();
+            let original: String = db
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
+                    params![guard],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            db.execute_batch(&format!("DROP TRIGGER {guard}; {mutation}; {original};"))
+                .unwrap();
         }
         assert_eq!(
             StateStore::open_staging(&root, None).unwrap_err().code(),

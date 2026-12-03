@@ -241,7 +241,9 @@ impl StateStore {
         configuration: &ValidatedConfiguration,
         now: UtcSeconds,
     ) -> Result<bool> {
-        self.stage_mutation(|connection| staging::insert_configuration(connection, configuration, now))
+        self.stage_mutation(|connection| {
+            staging::insert_configuration(connection, configuration, now)
+        })
     }
 
     /// Resolve against the already staged configuration and retain the exact
@@ -261,13 +263,15 @@ impl StateStore {
         Ok(self.read_staging()?.configurations.remove(digest))
     }
 
-    pub fn staged_resolution(
-        &self,
-        revision: &PolicyRevisionId,
-    ) -> Result<Option<ResolvedPolicy>> {
-        Ok(self.read_staging()?.resolutions.into_iter().find(|resolution| {
-            resolution.context().document()["policy_revision_id"].as_str() == Some(revision.as_str())
-        }))
+    pub fn staged_resolution(&self, revision: &PolicyRevisionId) -> Result<Option<ResolvedPolicy>> {
+        Ok(self
+            .read_staging()?
+            .resolutions
+            .into_iter()
+            .find(|resolution| {
+                resolution.context().document()["policy_revision_id"].as_str()
+                    == Some(revision.as_str())
+            }))
     }
 
     fn require_staging(&self) -> Result<()> {
