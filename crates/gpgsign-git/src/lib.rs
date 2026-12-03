@@ -8,6 +8,7 @@ mod engine;
 mod error;
 mod limits;
 mod object;
+mod paths;
 mod process;
 mod store;
 

@@ -23,6 +23,7 @@ fn git_path() -> PathBuf {
 
 struct Fixture {
     _directory: TempDir,
+    control: PathBuf,
     git: PathBuf,
     engine: GitEngine,
     store: ManagedStore,
@@ -33,12 +34,13 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("private fixture directory");
         let git = git_path();
         let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), limits).unwrap();
-        let store = engine
-            .create_store(directory.path().join("cache"))
-            .await
-            .unwrap();
+        // Keep the original ordinary fixture spelling for test-only Git argv/env.
+        // The engine separately retains canonical OS paths for validation.
+        let control = directory.path().join("cache");
+        let store = engine.create_store(&control).await.unwrap();
         Self {
             _directory: directory,
+            control,
             git,
             engine,
             store,
@@ -51,10 +53,11 @@ impl Fixture {
         command.env_clear().current_dir(self.store.path());
         #[cfg(windows)]
         command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
-        command.env("PATH", self.git.parent().unwrap());
+        // Fixture commands are built-ins and launch the explicit executable.
+        command.env("PATH", "");
         command.env("GIT_CONFIG_NOSYSTEM", "1");
-        command.env("GIT_CONFIG_GLOBAL", self.store.path().join("empty-config"));
-        command.env("GIT_CONFIG_SYSTEM", self.store.path().join("empty-config"));
+        command.env("GIT_CONFIG_GLOBAL", self.control.join("empty-config"));
+        command.env("GIT_CONFIG_SYSTEM", self.control.join("empty-config"));
         command.env("GIT_DEFAULT_HASH", "sha1");
         for (key, value) in [
             ("GIT_AUTHOR_NAME", "Synthetic Author"),
@@ -66,10 +69,13 @@ impl Fixture {
         ] {
             command.env(key, value);
         }
-        command.arg(format!("--git-dir={}", self.store.git_dir().display()));
+        command.arg(format!(
+            "--git-dir={}",
+            self.control.join("objects.git").display()
+        ));
         command.arg("-c").arg(format!(
             "core.hooksPath={}",
-            self.store.path().join("empty").display()
+            self.control.join("empty").display()
         ));
         command.arg("-c").arg("commit.gpgsign=false");
         command

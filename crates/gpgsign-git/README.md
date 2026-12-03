@@ -56,6 +56,26 @@ disabled. A real read operation additionally uses `hash-object --stdin` without
 `-w` to check object identity: `cat-file` by itself does not prove that a loose
 object is stored under the correct content hash.
 
+On Windows, canonical OS paths are retained for executable identity, ownership
+and reparse checks. Git-facing path arguments and environment values use a
+separate, conservative drive-letter spelling. Rust canonicalization produces
+the verbatim prefix `\\?\`, while Git's Windows directory creation rejects the
+`?` character in that spelling. The adapter removes only that prefix, after
+checking the original lexical components; it does not normalize caller input.
+UNC shares, device/volume namespaces, relative paths, dot segments, repeated
+separators, trailing dots/spaces, reserved device names even before multiple
+extensions, alternate data streams and invalid characters are rejected. A
+semicolon is also rejected because these paths may enter a search-path value.
+The adapter accepts at most 247 UTF-16 code units in the ordinary spelling and
+does not enable Git's long-path option. Deeper paths created internally by Git
+can still exceed its limits; long-path support is not qualified.
+
+This conversion does not establish local-volume identity or Windows ACL
+protection; the trusted host must still admit a private local application
+directory and Git installation. The OS executable and working directory use
+their canonical paths. No inherited PATH entries, config, hooks or credentials
+are added to make the conversion work.
+
 Stdout and stderr are drained independently under byte limits. Operation
 deadlines include the async read/range operation, and concurrent use of one
 store returns `GIT_STORE_BUSY` rather than entering an unbounded queue. The
@@ -108,6 +128,13 @@ signing keys or use a configured remote.
 - [Git cat-file](https://git-scm.com/docs/git-cat-file)
 - [Git hash-object](https://git-scm.com/docs/git-hash-object)
 - [Git update-ref](https://git-scm.com/docs/git-update-ref)
+- [Rust canonicalize platform behavior](https://doc.rust-lang.org/std/fs/fn.canonicalize.html)
+- [Windows file names and namespaces](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file)
+- [Windows path limits](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)
+- [Git for Windows path validation](https://github.com/git-for-windows/git/blob/main/compat/mingw.c)
+  and [drive-prefix handling](https://github.com/git-for-windows/git/blob/main/compat/win32/path-utils.c):
+  reviewed content blobs `3cca0db8a77fef98073f6ea433efcaf0557a327e` and
+  `f779f367cfc35982a0d73c3ef396cb08d3b39fc4`, respectively.
 - [process-wrap upstream](https://github.com/watchexec/process-wrap), version
   11.0.0 source reviewed for process groups, Windows suspension/Job assignment,
   cancellation and cleanup behavior.

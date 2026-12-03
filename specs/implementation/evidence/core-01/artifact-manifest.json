@@ -1,7 +1,7 @@
 {
   "version": 1,
   "recorded_date": "2026-12-03",
-  "base_commit": "79b8d7a3289c030eb3e89b1c3e57eab5d45356d1b2546718962fce725e32037e",
+  "base_commit": "a955f181278d66b81d07adccccd9ddba3d387ee3954f0c928bf9b28c03b9bcb7",
   "scope": "First CORE-01 Rust foundation increment and documented CI correction; no complete product acceptance or operational signing",
   "excluded_paths": [
     "specs/implementation/core-01-validation.md",
@@ -15,8 +15,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 4272,
-      "sha256": "e786681113f37f28fd48641ed0373d370851a60155f6db5e2c98496395eceeee"
+      "bytes": 4411,
+      "sha256": "90fddb7328aea05bf46ca33e5520fdbeccdc072a933b3a2cfcef32c4c4da229d"
     },
     {
       "path": ".gitignore",
@@ -335,13 +335,13 @@
     },
     {
       "path": "crates/gpgsign-git/README.md",
-      "bytes": 6321,
-      "sha256": "3bf8ecd5f8ecac8ef897f11796de0762fe188f7dedb353c9507848201651508e"
+      "bytes": 8308,
+      "sha256": "54b4ac64c3b144a4e743bcd89ea840c444293d5bca3f881af8e86f76ffa48736"
     },
     {
       "path": "crates/gpgsign-git/src/engine.rs",
-      "bytes": 19475,
-      "sha256": "3e75e2dd15e35f54c51394e7e8868b18f14e317d41377d8838e685d7f14259d0"
+      "bytes": 19502,
+      "sha256": "a9923a255c1165e5010e53b79b624b5d9996725f84f9cee64b73e58360c2d184"
     },
     {
       "path": "crates/gpgsign-git/src/error.rs",
@@ -350,8 +350,8 @@
     },
     {
       "path": "crates/gpgsign-git/src/lib.rs",
-      "bytes": 609,
-      "sha256": "4fa0821952c5d5bc401f86614815bde24cd6b7fd77255e2d1e369cc590de9a68"
+      "bytes": 620,
+      "sha256": "8348c60f87946d4a38893b94fe7dc3d36ac8bdc5934a69663294b5f69d0d9fcd"
     },
     {
       "path": "crates/gpgsign-git/src/limits.rs",
@@ -364,9 +364,14 @@
       "sha256": "c7b9972bea92d92c952b68750304b842564f1a285c1b2bffe7a7c825cb539d2b"
     },
     {
+      "path": "crates/gpgsign-git/src/paths.rs",
+      "bytes": 6576,
+      "sha256": "dd6e59b44c417d01fe48e1b582b5f4489fa4a93c78b4898fc82da4fc2d0ba17b"
+    },
+    {
       "path": "crates/gpgsign-git/src/process.rs",
-      "bytes": 18668,
-      "sha256": "9c971ad729fd833bc3758350e1b09946ffde13526bc6935eee9a8902fd4393d5"
+      "bytes": 18873,
+      "sha256": "a030a912e5a24b3d01a366ea33140d3b093ea3626ef0111b295c53cdfb673387"
     },
     {
       "path": "crates/gpgsign-git/src/store.rs",
@@ -375,8 +380,8 @@
     },
     {
       "path": "crates/gpgsign-git/tests/read_engine.rs",
-      "bytes": 20706,
-      "sha256": "93fa04b1ec706b62bb6b7dccbe12d408b4153e5ecda419ccb2501fa21a194a7d"
+      "bytes": 20986,
+      "sha256": "bcab60f9f0755acf966e49fd884d697ce0401a6659112d7f2a547cbbb06f174d"
     },
     {
       "path": "deny.toml",
@@ -470,8 +475,8 @@
     },
     {
       "path": "specs/implementation/core-01.md",
-      "bytes": 9425,
-      "sha256": "e03bbf2b390c94369d9edff5f957f3590ac89d68b7d3ab091dd533be457897aa"
+      "bytes": 10124,
+      "sha256": "027948f6738670b1aa40e7cc244f7f23b250b170b07f8ebb6deb816ad4d3b386"
     },
     {
       "path": "specs/implementation/evidence/core-01/ci-followup.txt",
@@ -482,6 +487,11 @@
       "path": "specs/implementation/evidence/core-01/ci-windows-fixture.txt",
       "bytes": 5736,
       "sha256": "0bfa4b7e6a42645918d3038737c73c4846b9a15336aaba90ed5e41e20b2b7bc9"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/ci-windows-paths.txt",
+      "bytes": 6667,
+      "sha256": "55cacd9ccf32a652fd3434cf71b7adea3bb33327714450fe64d94ddedcf59a8b"
     },
     {
       "path": "specs/implementation/evidence/core-01/environment.json",
@@ -602,6 +612,11 @@
       "path": "tools/install_cargo_deny.py",
       "bytes": 2007,
       "sha256": "3d1a8ee4e81995b359ad31f873bbee9ce142ecdcff8e07ff7f307e3f6eb32e90"
+    },
+    {
+      "path": "tools/probe_windows_git_paths.py",
+      "bytes": 6022,
+      "sha256": "192c710b52c7c288ee159d8b60704b8fbee79fc3a319b45b6f63f90dc8e98752"
     }
   ]
 }

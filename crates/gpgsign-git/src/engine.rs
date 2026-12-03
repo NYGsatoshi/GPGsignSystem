@@ -10,6 +10,7 @@ use tokio::time::timeout;
 use crate::{
     Commit, GitError, GitLimits, LinearRange, ManagedStore, Result, TrustedGit,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
+    paths::git_path,
     process::{Runner, args},
 };
 
@@ -84,10 +85,10 @@ impl GitEngine {
             OsString::from("--initial-branch=main"),
             OsString::from(format!(
                 "--template={}",
-                store.path().join("empty").display()
+                git_path(&store.path().join("empty"))?
             )),
             OsString::from("--"),
-            store.git_dir().as_os_str().to_owned(),
+            OsString::from(git_path(store.git_dir())?),
         ];
         let output = self
             .runner

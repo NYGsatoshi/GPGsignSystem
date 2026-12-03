@@ -21,7 +21,7 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{GitError, GitLimits, Result};
+use crate::{GitError, GitLimits, Result, paths::git_path};
 
 /// An explicitly admitted local executable, not a trust claim based on a version string.
 ///
@@ -238,19 +238,21 @@ impl Runner {
             // The only inherited platform value identifies the Windows OS installation.
             #[cfg(windows)]
             if let Some(system_root) = std::env::var_os("SystemRoot") {
-                command.env("SystemRoot", system_root);
+                command.env("SystemRoot", git_path(Path::new(&system_root))?);
             }
             let path = self
                 .git
                 .path()
                 .parent()
                 .ok_or(GitError::UntrustedExecutable)?;
-            command.env("PATH", path);
+            command.env("PATH", git_path(path)?);
+            let control_argument = git_path(control)?;
             for key in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"] {
-                command.env(key, control);
+                command.env(key, &control_argument);
             }
+            let temporary_argument = git_path(&control.join("temp"))?;
             for key in ["TMPDIR", "TMP", "TEMP"] {
-                command.env(key, control.join("temp"));
+                command.env(key, &temporary_argument);
             }
             for (key, value) in [
                 ("LC_ALL", "C"),
@@ -269,20 +271,18 @@ impl Runner {
             ] {
                 command.env(key, value);
             }
-            command.env("GIT_CONFIG_GLOBAL", control.join("empty-config"));
-            command.env("GIT_CONFIG_SYSTEM", control.join("empty-config"));
-            command.env("GIT_EXEC_PATH", control.join("empty"));
+            let configuration_argument = git_path(&control.join("empty-config"))?;
+            let empty_argument = git_path(&control.join("empty"))?;
+            command.env("GIT_CONFIG_GLOBAL", &configuration_argument);
+            command.env("GIT_CONFIG_SYSTEM", &configuration_argument);
+            command.env("GIT_EXEC_PATH", &empty_argument);
             command.arg("--no-pager");
             if let Some(directory) = git_dir {
-                command.arg(format!(
-                    "--git-dir={}",
-                    directory.to_str().ok_or(GitError::InvalidInput)?
-                ));
+                command.arg(format!("--git-dir={}", git_path(directory)?));
             }
-            command.arg("-c").arg(format!(
-                "core.hooksPath={}",
-                control.join("empty").display()
-            ));
+            command
+                .arg("-c")
+                .arg(format!("core.hooksPath={}", empty_argument));
             for setting in [
                 "core.fsmonitor=false",
                 "gc.auto=0",

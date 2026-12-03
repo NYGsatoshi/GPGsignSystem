@@ -114,7 +114,19 @@ to 256 KiB, and the engine limits concurrent subprocess work.
 The host must supply a private trusted application directory. Unix mode/owner
 and symlink checks and Windows reparse-point rejection are implemented. Windows
 owner/DACL admission remains a production gate; same-user unrestricted attackers
-remain outside the approved trust boundary. Local metadata traversal and storage
+remain outside the approved trust boundary.
+
+Windows filesystem validation retains the canonical OS path. At the external Git
+boundary, supported local drive paths are rendered in an ordinary Win32 spelling
+only after checking that namespace conversion cannot change their meaning.
+Ambiguous components, device/UNC namespaces and unsupported lengths are rejected.
+The initial adapter caps each rendered path at 247 UTF-16 code units; it does not
+qualify general long-path or network-volume operation. See the
+[Git crate boundary](../../crates/gpgsign-git/README.md) and the synthetic
+[Windows path probe](../../tools/probe_windows_git_paths.py). The probe contrasts
+ordinary and verbatim spellings without reading personal Git configuration.
+
+Local metadata traversal and storage
 inventory limits are not an OS-enforced disk quota or a physical-I/O deadline.
 No arbitrary source fetch is enabled on the strength of a periodic size check.
 

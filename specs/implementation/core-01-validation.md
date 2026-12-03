@@ -34,7 +34,13 @@ fixture correction and Windows-target cross-compilation check are recorded in th
 wrong-OID rejection test passed (1 test; 15 unrelated cases filtered out).
 `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings`
 also passed on Linux with the Windows standard library installed. This is
-Windows-target compilation/lint evidence, not execution on Windows.
+Windows-target compilation/lint evidence, not execution on Windows. A later
+Windows runtime failure required a Git path serialization adapter; its initial
+failure and targeted verification are captured in the
+[Windows path evidence](evidence/core-01/ci-windows-paths.txt). The corrected Git
+crate passed Linux formatting, all-target Clippy and 25 active tests, plus
+Windows-target all-target Clippy. Those targeted checks do not replace native
+Windows execution of the new same-file reopening case or the full read engine.
 
 ## Observed local environment
 
@@ -95,9 +101,12 @@ The Git unit-test harness reports **one intentionally ignored helper entry**,
 processes to test bounded output, timeout and cancellation of descendants. It is
 not counted as a passed standalone test or concealed as zero ignored entries.
 
-Linux runs the Unix symlink fixture. Windows selects the same active cases except
-that Unix-only fixture: 85 active Rust tests are expected there, plus 3
-documentation tests. An expected count is not evidence of execution.
+The initial Linux run includes the Unix symlink fixture; the initial Windows
+selection had 85 active Rust cases. The later path adapter adds four portable
+spelling/ambiguity tests and one Windows-only real-file reopening test. The
+current tree therefore selects 90 active Rust tests on each OS, plus 3
+documentation tests; the platform-specific case selection differs. These counts
+are not substitutes for execution evidence on the exact current revision.
 
 The dependency checker reports one reviewed duplicate-version warning: syn 2.x
 is selected through Windows bindings, while syn 3.x is selected by current derive
@@ -129,9 +138,19 @@ are now taken from a fresh synthetic temporary file without changing production
 permission admission or disabling the lint. That failed Windows job also did not
 execute downstream runtime tests.
 
-A new hosted run is required after the fixture correction. Check the exact current
+The [third hosted Rust run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47067745299)
+passed Windows formatting, Clippy and the debug build. It then exposed a shared
+store-initialization failure in 14 Git integration cases, while domain, contract,
+CLI and process-control tests passed. Canonical Windows paths were crossing into
+Git arguments and environment values in a verbatim namespace. A narrow adapter
+now retains canonical OS paths for validation and emits only equivalent, supported
+ordinary drive paths at the Git boundary. It rejects ambiguous or unsupported
+names instead of broadening the environment or disabling isolation. A separate
+synthetic Windows probe compares the two spellings on the actual runner.
+
+A new hosted run is required after the path correction. Check the exact current
 commit's Actions/checks and [PR #1](https://github.com/NYGsatoshi/GPGsignSystem/pull/1)
-for its outcome; both initial failed Windows jobs are retained as failure evidence.
+for its outcome; the earlier failed Windows jobs remain failure evidence.
 Both workflows verify that checkout matches the immutable event revision and
 this repository's SHA-256 storage format. The product's v1 execution format
 remains SHA-1.

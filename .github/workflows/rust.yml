@@ -50,6 +50,9 @@ jobs:
           if not re.fullmatch(r'[0-9a-f]{64}', expected) or actual != expected or algorithm != 'sha256':
               raise SystemExit('Checkout does not match the immutable event revision and object format')
           print(f'Validated event commit {actual} ({algorithm})')
+      - name: Probe Windows Git path compatibility
+        if: runner.os == 'Windows'
+        run: python tools/probe_windows_git_paths.py
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Record tool versions
