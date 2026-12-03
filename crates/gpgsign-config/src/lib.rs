@@ -11,9 +11,11 @@ mod error;
 mod limits;
 mod mapping;
 mod policy;
+mod resolution;
 mod shape;
 
 pub use error::{ConfigError, Result};
+pub use resolution::{ResolvedPolicy, ValidatedResolutionContext, resolve_policy};
 
 use std::fmt;
 

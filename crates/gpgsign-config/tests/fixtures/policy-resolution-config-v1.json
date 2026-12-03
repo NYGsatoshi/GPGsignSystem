@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "global": {
+    "mode": "ManualApproval",
+    "pollingInterval": "30s",
+    "maxConcurrentFetches": 2,
+    "maxConcurrentSigningJobs": 1,
+    "maxConcurrentPublications": 2,
+    "approvalExpiration": "24h",
+    "retryInitialDelay": "10s",
+    "retryMaximumDelay": "5m",
+    "operationalLogRetention": "90d",
+    "startupReconciliation": true,
+    "idleBackoff": true,
+    "telemetry": false,
+    "mandatoryManualApproval": false,
+    "limits": {
+      "commitsPerPlan": 128,
+      "refsPerRepository": 1024,
+      "configBytes": 1048576,
+      "planBytes": 16777216,
+      "commitMessageBytes": 1048576,
+      "stderrBytes": 262144,
+      "diffPageBytes": 65536,
+      "diffPreviewBytes": 4194304,
+      "ipcFrameBytes": 1048576,
+      "cacheBytesPerRepository": 21474836480,
+      "cacheBytesTotal": 42949672960,
+      "minimumFreeDiskBytes": 2147483648,
+      "fetchGrowthBytes": 4294967296,
+      "operationTimeoutSeconds": 60,
+      "fetchTimeoutSeconds": 600,
+      "publicationTimeoutSeconds": 600,
+      "signingTimeoutSeconds": 120,
+      "maxPendingJobsPerRepository": 256,
+      "maxJsonDepth": 32
+    }
+  },
+  "signingProfiles": [
+    {
+      "id": "example-openpgp",
+      "provider": "openpgp",
+      "fingerprint": "1111111111111111111111111111111111111111",
+      "signingSubkeyFingerprint": "2222222222222222222222222222222222222222"
+    }
+  ],
+  "identityProfiles": [
+    {
+      "id": "example-developer",
+      "committer": {
+        "name": "Example Developer",
+        "email": "developer@example.invalid"
+      },
+      "allowedAuthors": [
+        {
+          "name": "Example Developer",
+          "email": "developer@example.invalid"
+        }
+      ],
+      "dcoIdentity": {
+        "name": "Example Developer",
+        "email": "developer@example.invalid"
+      }
+    }
+  ],
+  "repositories": [
+    {
+      "id": "example",
+      "enabled": true,
+      "source": {
+        "url": "https://example.invalid/agent/project.git"
+      },
+      "destination": {
+        "url": "https://example.invalid/developer/project.git"
+      },
+      "upstream": {
+        "url": "https://example.invalid/upstream/project.git",
+        "baseBranch": "main"
+      },
+      "signingProfile": "example-openpgp",
+      "identityProfile": "example-developer",
+      "policy": {
+        "mode": "ManualApproval",
+        "enrollment": "PatternDiscovery",
+        "historyRewrite": "RequireApproval",
+        "destinationConflict": "Block",
+        "mergeCommits": "Block",
+        "dco": "Preserve",
+        "signOnlyApproval": "Manual",
+        "requireKnownAuthor": true
+      },
+      "mappings": [
+        {
+          "source": "AgentFix/*",
+          "destination": "fix/*"
+        }
+      ],
+      "publication": {
+        "autoCreatePullRequest": false,
+        "autoMerge": false
+      },
+      "overrides": [
+        {
+          "branch": "AgentSecurity/*",
+          "mode": "FullyManual"
+        }
+      ]
+    }
+  ]
+}

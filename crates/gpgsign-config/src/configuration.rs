@@ -41,7 +41,7 @@ const SECURITY: &[(&str, bool)] = &[
     ("requireTreeEquality", true),
 ];
 
-fn policy_shape(value: &Value) -> Result<()> {
+pub(crate) fn policy_shape(value: &Value) -> Result<()> {
     let value = shape::object(value, POLICY_FIELDS, &[])?;
     for (name, choices) in [
         ("mode", shape::MODES),
@@ -89,7 +89,7 @@ fn policy_shape(value: &Value) -> Result<()> {
     )
 }
 
-fn endpoint_shape(value: &Value, upstream: bool) -> Result<()> {
+pub(crate) fn endpoint_shape(value: &Value, upstream: bool) -> Result<()> {
     let allowed: &[&str] = if upstream {
         &["url", "credentialRef", "baseBranch"]
     } else {
@@ -112,7 +112,7 @@ fn endpoint_shape(value: &Value, upstream: bool) -> Result<()> {
     Ok(())
 }
 
-fn global_shape(value: &Value) -> Result<()> {
+pub(crate) fn global_shape(value: &Value) -> Result<()> {
     let value = shape::object(value, GLOBAL_FIELDS, &["mode"])?;
     shape::choice(&value["mode"], shape::MODES)?;
     for (name, maximum) in [
@@ -170,37 +170,83 @@ fn global_shape(value: &Value) -> Result<()> {
 
 fn profiles(value: &Value) -> Result<()> {
     for profile in shape::array(&value["signingProfiles"], 0, 64)? {
-        let profile = shape::object(
-            profile,
-            &["id", "provider", "fingerprint", "signingSubkeyFingerprint"],
-            &["id", "provider", "fingerprint"],
-        )?;
-        shape::alias(&profile["id"])?;
-        shape::choice(&profile["provider"], &["openpgp"])?;
-        shape::fingerprint(&profile["fingerprint"])?;
-        if let Some(value) = profile.get("signingSubkeyFingerprint") {
-            shape::fingerprint(value)?;
-        }
+        signing_profile_shape(profile)?;
     }
     for profile in shape::array(&value["identityProfiles"], 0, 64)? {
-        let profile = shape::object(
-            profile,
-            &["id", "committer", "allowedAuthors", "dcoIdentity"],
-            &["id", "committer", "allowedAuthors"],
-        )?;
-        shape::alias(&profile["id"])?;
-        shape::person(&profile["committer"])?;
-        for author in shape::array(&profile["allowedAuthors"], 0, 256)? {
-            shape::person(author)?;
-        }
-        if let Some(value) = profile.get("dcoIdentity") {
-            shape::person(value)?;
-        }
+        identity_profile_shape(profile)?;
     }
     Ok(())
 }
 
-fn repository_shape(repository: &Value) -> Result<()> {
+pub(crate) fn signing_profile_shape(profile: &Value) -> Result<()> {
+    let profile = shape::object(
+        profile,
+        &["id", "provider", "fingerprint", "signingSubkeyFingerprint"],
+        &["id", "provider", "fingerprint"],
+    )?;
+    shape::alias(&profile["id"])?;
+    shape::choice(&profile["provider"], &["openpgp"])?;
+    shape::fingerprint(&profile["fingerprint"])?;
+    if let Some(value) = profile.get("signingSubkeyFingerprint") {
+        shape::fingerprint(value)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn identity_profile_shape(profile: &Value) -> Result<()> {
+    let profile = shape::object(
+        profile,
+        &["id", "committer", "allowedAuthors", "dcoIdentity"],
+        &["id", "committer", "allowedAuthors"],
+    )?;
+    shape::alias(&profile["id"])?;
+    shape::person(&profile["committer"])?;
+    for author in shape::array(&profile["allowedAuthors"], 0, 256)? {
+        shape::person(author)?;
+    }
+    if let Some(value) = profile.get("dcoIdentity") {
+        shape::person(value)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn override_shape(value: &Value, pattern: bool) -> Result<()> {
+    let fields: &[&str] = if pattern {
+        &[
+            "branch",
+            "mode",
+            "signingProfile",
+            "identityProfile",
+            "policy",
+        ]
+    } else {
+        &["mode", "signingProfile", "identityProfile", "policy"]
+    };
+    let value = shape::object(value, fields, if pattern { &["branch"] } else { &[] })?;
+    if pattern {
+        shape::string(&value["branch"], 1, 1024)?;
+    }
+    if let Some(value) = value.get("mode") {
+        shape::choice(value, shape::MODES)?;
+    }
+    for name in ["signingProfile", "identityProfile"] {
+        if let Some(value) = value.get(name) {
+            shape::alias(value)?;
+        }
+    }
+    if let Some(value) = value.get("policy") {
+        policy_shape(value)?;
+    }
+    shape::require(
+        !(value.contains_key("mode")
+            && value
+                .get("policy")
+                .is_some_and(|policy| policy.get("mode").is_some())),
+        "OVERRIDE_AMBIGUOUS",
+    )
+}
+
+pub(crate) fn repository_shape(repository: &Value) -> Result<()> {
     let repository = shape::object(
         repository,
         &[
@@ -251,36 +297,7 @@ fn repository_shape(repository: &Value) -> Result<()> {
     }
     if let Some(overrides) = repository.get("overrides") {
         for rule in shape::array(overrides, 0, 128)? {
-            let rule = shape::object(
-                rule,
-                &[
-                    "branch",
-                    "mode",
-                    "signingProfile",
-                    "identityProfile",
-                    "policy",
-                ],
-                &["branch"],
-            )?;
-            shape::string(&rule["branch"], 1, 1024)?;
-            if let Some(value) = rule.get("mode") {
-                shape::choice(value, shape::MODES)?;
-            }
-            for name in ["signingProfile", "identityProfile"] {
-                if let Some(value) = rule.get(name) {
-                    shape::alias(value)?;
-                }
-            }
-            if let Some(value) = rule.get("policy") {
-                policy_shape(value)?;
-            }
-            shape::require(
-                !(rule.contains_key("mode")
-                    && rule
-                        .get("policy")
-                        .is_some_and(|policy| policy.get("mode").is_some())),
-                "OVERRIDE_AMBIGUOUS",
-            )?;
+            override_shape(rule, true)?;
         }
     }
     if let Some(value) = repository.get("limits") {

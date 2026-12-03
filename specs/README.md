@@ -28,6 +28,14 @@ Unicode comparison version and reference-check corrections. AUTH-01 remains
 in progress: validated claims are not authenticated enrollment, approval or
 configuration activation, and restricted YAML input is not implemented.
 
+The [second AUTH-01 increment](implementation/policy-resolution.md) implements
+deterministic policy derivation from configuration and checked per-binding
+snapshot claims. [ADR-0006](decisions/0006-policy-resolution.md) fixes the input
+contract, precedence, defaults and retained provenance. Trusted registration,
+historical revision immutability and activation remain future work; their
+[concrete prerequisites](implementation/activation-prerequisites.md) do not
+change the accepted storage-v1 migration or current paused/unconfigured profile.
+
 The owner chose Rust (J02) instead of the proposed C# core and approved the
 remaining recommended decisions J01 and J03–J50. The existing approved
 Avalonia desktop choice is retained as a non-secret presentation client; all

@@ -54,6 +54,46 @@ fn namespace_conflict(a: &str, b: &str) -> bool {
     a == b || directory_prefix(a, b) || directory_prefix(b, a)
 }
 
+/// Match the normalized terminal-capture grammar without rewriting the source.
+/// Literal rules return an empty capture; wildcard rules require a nonempty one.
+pub(crate) fn capture<'a>(pattern: &str, head: &'a str) -> Option<&'a str> {
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        head.strip_prefix(prefix)
+            .filter(|suffix| !suffix.is_empty())
+    } else if pattern == head {
+        Some("")
+    } else {
+        None
+    }
+}
+
+fn protected_names(repository: &Value) -> Result<Vec<String>> {
+    let mut protected = vec![
+        "refs/heads/main".to_owned(),
+        "refs/heads/master".to_owned(),
+        "refs/heads/development".to_owned(),
+    ];
+    if let Some(upstream) = repository.get("upstream") {
+        let base = pattern(shape::string(&upstream["baseBranch"], 1, 1024)?)?;
+        shape::require(!base.ends_with('*'), "REF_PATTERN_INVALID")?;
+        protected.push(fold(&base));
+    }
+    Ok(protected)
+}
+
+/// Recheck the concrete destination after substituting an actual capture.
+pub(crate) fn concrete_destination(repository: &Value, destination: &str) -> Result<()> {
+    HeadRef::new(destination).map_err(|_| ConfigError::new("REF_PATTERN_INVALID"))?;
+    let folded = fold(destination);
+    for protected in protected_names(repository)? {
+        shape::require(
+            !namespace_conflict(&folded, &protected),
+            "PROTECTED_DESTINATION",
+        )?;
+    }
+    Ok(())
+}
+
 struct Route {
     source_endpoint: usize,
     destination_endpoint: usize,
@@ -89,16 +129,7 @@ pub(crate) fn validate(repositories: &[Value]) -> Result<()> {
     for repository in repositories {
         let source_endpoint = endpoint_id(&repository["source"], &mut endpoints)?;
         let destination_endpoint = endpoint_id(&repository["destination"], &mut endpoints)?;
-        let mut protected = vec![
-            "refs/heads/main".to_owned(),
-            "refs/heads/master".to_owned(),
-            "refs/heads/development".to_owned(),
-        ];
-        if let Some(upstream) = repository.get("upstream") {
-            let base = pattern(shape::string(&upstream["baseBranch"], 1, 1024)?)?;
-            shape::require(!base.ends_with('*'), "REF_PATTERN_INVALID")?;
-            protected.push(fold(&base));
-        }
+        let protected = protected_names(repository)?;
         let mut sources: Vec<String> = Vec::new();
         for mapping in shape::array(&repository["mappings"], 1, 128)? {
             shape::require(routes.len() < MAX_ROUTES, "BUDGET_EXCEEDED")?;

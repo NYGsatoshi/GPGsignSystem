@@ -1,0 +1,474 @@
+//! Independent resolution vectors and public-API boundary checks. Every input
+//! is synthetic data; no test establishes registration or signing authority.
+
+use gpgsign_config::{
+    ConfigError, MAX_CONFIG_BYTES, ResolvedPolicy, ValidatedConfiguration,
+    ValidatedResolutionContext, resolve_policy,
+};
+use serde_json::{Value, json};
+
+fn configuration() -> Value {
+    serde_json::from_slice(include_bytes!("fixtures/policy-resolution-config-v1.json")).unwrap()
+}
+
+fn context() -> Value {
+    serde_json::from_slice(include_bytes!("fixtures/policy-resolution-context-v1.json")).unwrap()
+}
+
+fn staged(value: &Value) -> ValidatedConfiguration {
+    ValidatedConfiguration::from_json(&serde_json::to_vec(value).unwrap()).unwrap()
+}
+
+fn checked_context(value: &Value) -> Result<ValidatedResolutionContext, ConfigError> {
+    ValidatedResolutionContext::from_json(&serde_json::to_vec(value).unwrap())
+}
+
+fn resolve(configuration: &Value, context: &Value) -> Result<ResolvedPolicy, ConfigError> {
+    resolve_policy(&staged(configuration), &checked_context(context)?)
+}
+
+fn reject(configuration: &Value, context: &Value, expected: &str) {
+    let error = resolve(configuration, context).expect_err("rejected claims");
+    assert_eq!(error.code(), expected);
+}
+
+// Refresh only the known baseline scope/profile snapshots after a test edits
+// configuration. Pattern selection and non-default profiles are set explicitly
+// by each test, not by reimplementing the resolver in a test helper.
+fn refreshed(configuration: &Value) -> Value {
+    let configuration = staged(configuration);
+    let document = configuration.document();
+    let repository = &document["repositories"][0];
+    let mut context = context();
+    context["configuration_digest"] = json!(configuration.digest());
+    context["scopes"]["global"]["value"] = document["global"].clone();
+    context["scopes"]["repository"]["value"] = repository.clone();
+    context["source_endpoint"]["value"] = repository["source"].clone();
+    context["destination_endpoint"]["value"] = repository["destination"].clone();
+    context["signing_profile"]["value"] = document["signingProfiles"][0].clone();
+    context["identity_profile"]["value"] = document["identityProfiles"][0].clone();
+    context
+}
+
+fn object_paths(value: &Value, path: &str, paths: &mut Vec<String>) {
+    match value {
+        Value::Object(members) => {
+            paths.push(path.to_owned());
+            for (name, item) in members {
+                object_paths(item, &format!("{path}/{name}"), paths);
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                object_paths(item, &format!("{path}/{index}"), paths);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn independently_derived_policies_match_exact_bytes_digests_and_provenance() {
+    let corpus: Value =
+        serde_json::from_slice(include_bytes!("fixtures/policy-resolution-v1.json")).unwrap();
+    for case in corpus["accepted"].as_array().unwrap() {
+        let result = resolve(&case["configuration"], &case["context"])
+            .unwrap_or_else(|error| panic!("{}: {error}", case["name"]));
+        assert_eq!(
+            result.policy().canonical_bytes(),
+            case["canonical"].as_str().unwrap().as_bytes(),
+            "{}",
+            case["name"]
+        );
+        assert_eq!(
+            result.policy().digest().as_str(),
+            case["digest"].as_str().unwrap()
+        );
+        assert_eq!(
+            result.configuration_digest(),
+            staged(&case["configuration"]).digest()
+        );
+        assert_eq!(result.context().document(), &case["context"]);
+    }
+}
+
+#[test]
+fn independently_rejected_contexts_fail_with_the_recorded_reason() {
+    let corpus: Value =
+        serde_json::from_slice(include_bytes!("fixtures/policy-resolution-v1.json")).unwrap();
+    for case in corpus["rejected"].as_array().unwrap() {
+        let error = resolve(&case["configuration"], &case["context"])
+            .err()
+            .unwrap_or_else(|| panic!("{} was accepted", case["name"]));
+        assert_eq!(
+            error.code(),
+            case["code"].as_str().unwrap(),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
+fn baseline_resolution_reproduces_the_existing_policy_contract() {
+    let result = resolve(&configuration(), &context()).unwrap();
+    assert_eq!(
+        result.policy().canonical_bytes(),
+        include_bytes!("../../../contracts/fixtures/effective-policy-v1.canonical.json")
+    );
+    assert_eq!(
+        result.policy().digest().as_str(),
+        include_str!("../../../contracts/fixtures/effective-policy-v1.digest.txt").trim()
+    );
+}
+
+#[test]
+fn context_canonicalization_is_idempotent_and_resolution_does_not_mutate_inputs() {
+    let configuration = staged(&configuration());
+    let context = checked_context(&context()).unwrap();
+    let before_config = configuration.canonical_bytes().to_vec();
+    let before_context = context.canonical_bytes().to_vec();
+    let reparsed = ValidatedResolutionContext::from_json(&before_context).unwrap();
+    assert_eq!(reparsed.canonical_bytes(), before_context);
+    let result = resolve_policy(&configuration, &context).unwrap();
+    let repeated = resolve_policy(&configuration, &reparsed).unwrap();
+    assert_eq!(
+        result.policy().canonical_bytes(),
+        repeated.policy().canonical_bytes()
+    );
+    assert_eq!(configuration.canonical_bytes(), before_config);
+    assert_eq!(context.canonical_bytes(), before_context);
+}
+
+#[test]
+fn every_scope_applies_before_the_final_mandatory_manual_gate() {
+    let expected = [
+        (
+            "Automatic",
+            "ManualApproval",
+            "manual",
+            "covered_by_signing_approval",
+        ),
+        ("ManualPublication", "FullyManual", "manual", "manual"),
+        ("SignOnly", "SignOnly", "manual", "disabled"),
+        ("FullyManual", "FullyManual", "manual", "manual"),
+        ("MonitorOnly", "MonitorOnly", "disabled", "disabled"),
+        ("Disabled", "Disabled", "disabled", "disabled"),
+    ];
+    for (requested, mode, signing, publication) in expected {
+        let mut config = configuration();
+        config["global"]["mandatoryManualApproval"] = json!(true);
+        let mut context = refreshed(&config);
+        context["scopes"]["binding"]["value"] =
+            json!({"mode":requested,"policy":{"signOnlyApproval":"Automatic"}});
+        context["automatic_scope_authorized"] = json!(false);
+        let result = resolve(&config, &context).unwrap();
+        let policy = result.policy().document();
+        assert_eq!(policy["mode"], mode);
+        assert_eq!(policy["signing_gate"], signing);
+        assert_eq!(policy["publication_gate"], publication);
+    }
+}
+
+#[test]
+fn disabled_repository_cannot_be_reenabled_by_a_binding_override() {
+    let mut config = configuration();
+    config["repositories"][0]["enabled"] = json!(false);
+    let mut context = refreshed(&config);
+    context["scopes"]["binding"]["value"] = json!({"mode":"Automatic"});
+    context["binding_state"] = json!("pending");
+    let result = resolve(&config, &context).unwrap();
+    assert_eq!(result.policy().document()["mode"], "Disabled");
+    assert_eq!(result.policy().document()["enrolled"], false);
+}
+
+#[test]
+fn global_mode_is_an_inherited_default_and_not_a_pause_capability() {
+    let mut config = configuration();
+    config["global"]["mode"] = json!("Disabled");
+    config["repositories"][0]["policy"]["mode"] = json!("Automatic");
+    let mut context = refreshed(&config);
+    context["automatic_scope_authorized"] = json!(true);
+    assert_eq!(
+        resolve(&config, &context).unwrap().policy().document()["mode"],
+        "Automatic"
+    );
+}
+
+#[test]
+fn pending_and_inactive_bindings_never_gain_signing_from_file_modes() {
+    let config = configuration();
+    for state in ["suspended", "retired"] {
+        let mut context = context();
+        context["binding_state"] = json!(state);
+        context["scopes"]["binding"]["value"] = json!({"mode":"Disabled"});
+        reject(&config, &context, "BINDING_INACTIVE");
+    }
+    let mut context = context();
+    context["binding_state"] = json!("pending");
+    reject(&config, &context, "ENROLLMENT_REQUIRED");
+    context["scopes"]["binding"]["value"] = json!({"mode":"MonitorOnly"});
+    let result = resolve(&config, &context).unwrap();
+    assert_eq!(result.policy().document()["signing_gate"], "disabled");
+    assert_eq!(result.policy().document()["enrolled"], false);
+}
+
+#[test]
+fn automatic_mode_requires_its_claim_and_never_silently_falls_back() {
+    let config = configuration();
+    for value in [
+        json!({"mode":"Automatic"}),
+        json!({"mode":"ManualPublication"}),
+        json!({"mode":"SignOnly","policy":{"signOnlyApproval":"Automatic"}}),
+    ] {
+        let mut context = context();
+        context["scopes"]["binding"]["value"] = value;
+        reject(&config, &context, "AUTOMATIC_SCOPE_REQUIRED");
+    }
+}
+
+#[test]
+fn same_endpoint_accepts_distinct_access_revisions_and_credentials() {
+    let mut config = configuration();
+    config["repositories"][0]["source"]["credentialRef"] = json!("read-access");
+    config["repositories"][0]["destination"] =
+        json!({"url":config["repositories"][0]["source"]["url"],"credentialRef":"write-access"});
+    let mut context = refreshed(&config);
+    context["destination_endpoint"]["repository_id"] =
+        context["source_endpoint"]["repository_id"].clone();
+    context["destination_endpoint"]["endpoint_id"] =
+        context["source_endpoint"]["endpoint_id"].clone();
+    let result = resolve(&config, &context).unwrap();
+    assert_ne!(
+        result.policy().document()["source_endpoint_revision_id"],
+        result.policy().document()["destination_endpoint_revision_id"]
+    );
+    context["destination_endpoint"]["revision_id"] =
+        context["source_endpoint"]["revision_id"].clone();
+    reject(&config, &context, "REGISTRATION_CONFLICT");
+}
+
+#[test]
+fn all_snapshot_revisions_preserve_kind_and_exact_contents_within_the_context() {
+    let config = configuration();
+    for path in [
+        "/signing_profile/revision_id",
+        "/identity_profile/revision_id",
+        "/policy_revision_id",
+        "/scopes/global/revision_id",
+    ] {
+        let mut context = context();
+        *context.pointer_mut(path).unwrap() = context["source_endpoint"]["revision_id"].clone();
+        reject(&config, &context, "REGISTRATION_CONFLICT");
+    }
+}
+
+#[test]
+fn each_full_snapshot_is_checked_even_when_its_alias_and_revision_match() {
+    let config = configuration();
+    for (path, replacement) in [
+        ("/scopes/global/value/idleBackoff", json!(false)),
+        ("/scopes/repository/value/enabled", json!(false)),
+        (
+            "/source_endpoint/value/url",
+            json!("https://example.invalid/changed/project.git"),
+        ),
+        ("/signing_profile/value/fingerprint", json!("A".repeat(40))),
+        (
+            "/identity_profile/value/committer/name",
+            json!("Synthetic Changed"),
+        ),
+    ] {
+        let mut context = context();
+        *context.pointer_mut(path).unwrap() = replacement;
+        reject(&config, &context, "SNAPSHOT_MISMATCH");
+    }
+}
+
+#[test]
+fn concrete_substitution_cannot_create_an_invalid_destination_ref() {
+    let mut config = configuration();
+    config["repositories"][0]["mappings"] = json!([{"source":"Agent*","destination":"fix/*"}]);
+    let mut context = refreshed(&config);
+    context["source_ref"] = json!("refs/heads/Agent.foo");
+    reject(&config, &context, "REF_PATTERN_INVALID");
+    context["source_ref"] = json!("refs/heads/Agent");
+    reject(&config, &context, "BINDING_ROUTE_MISMATCH");
+}
+
+#[test]
+fn binding_selected_key_and_author_profiles_are_checked_after_overrides() {
+    let mut config = configuration();
+    config["signingProfiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"future-key","provider":"openpgp","fingerprint":"A".repeat(64)}));
+    let mut context = refreshed(&config);
+    context["scopes"]["binding"]["value"] = json!({"signingProfile":"future-key"});
+    context["signing_profile"]["value"] = config["signingProfiles"][1].clone();
+    reject(&config, &context, "FINGERPRINT_UNSUPPORTED");
+    let mut identity = config["identityProfiles"][0].clone();
+    identity["id"] = json!("empty-authors");
+    identity["allowedAuthors"] = json!([]);
+    config["identityProfiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(identity);
+    let mut context = refreshed(&config);
+    context["scopes"]["binding"]["value"] = json!({"identityProfile":"empty-authors"});
+    context["identity_profile"]["value"] = config["identityProfiles"][1].clone();
+    reject(&config, &context, "AUTHOR_ALLOWLIST_REQUIRED");
+    context["scopes"]["binding"]["value"]["policy"] = json!({"requireKnownAuthor":false});
+    assert_eq!(
+        resolve(&config, &context).unwrap().policy().document()["require_known_author"],
+        false
+    );
+}
+
+#[test]
+fn every_object_rejects_unknown_members_and_positional_arrays() {
+    let input = context();
+    let mut paths = Vec::new();
+    object_paths(&input, "", &mut paths);
+    for path in paths {
+        let mut extra = input.clone();
+        extra
+            .pointer_mut(&path)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("PRIVATE_VALUE_MARKER".to_owned(), json!(true));
+        assert!(checked_context(&extra).is_err(), "unknown member at {path}");
+        let mut positional = input.clone();
+        *positional.pointer_mut(&path).unwrap() = json!([]);
+        assert!(
+            checked_context(&positional).is_err(),
+            "positional object at {path}"
+        );
+    }
+}
+
+#[test]
+fn required_wire_fields_and_nullable_scope_slots_cannot_be_omitted() {
+    let input = context();
+    for name in input.as_object().unwrap().keys() {
+        let mut changed = input.clone();
+        changed.as_object_mut().unwrap().remove(name);
+        assert!(checked_context(&changed).is_err(), "missing {name}");
+    }
+    for name in ["global", "repository", "pattern", "binding"] {
+        let mut changed = input.clone();
+        changed["scopes"].as_object_mut().unwrap().remove(name);
+        assert!(
+            checked_context(&changed).is_err(),
+            "missing scope slot {name}"
+        );
+    }
+}
+
+#[test]
+fn aliases_and_identifiers_reject_terminal_newlines_and_alternate_forms() {
+    for (path, value) in [
+        ("/repository_alias", json!("example\n")),
+        (
+            "/registration_id",
+            json!("00000000-0000-4000-8000-000000000100\n"),
+        ),
+        (
+            "/registration_id",
+            json!("00000000-0000-0000-0000-000000000000"),
+        ),
+        (
+            "/source_endpoint/revision_id",
+            json!("00000000-0000-4000-8000-0000000000AB"),
+        ),
+        (
+            "/configuration_digest",
+            json!(format!("sha256:{}\n", "a".repeat(64))),
+        ),
+        (
+            "/identity_profile/value/committer/name",
+            json!("Synthetic\n"),
+        ),
+        (
+            "/signing_profile/value/fingerprint",
+            json!(format!("{}\n", "A".repeat(40))),
+        ),
+        ("/automatic_scope_authorized", json!("true")),
+        ("/binding_state", json!({"enrolled":{}})),
+    ] {
+        let mut context = context();
+        *context.pointer_mut(path).unwrap() = value;
+        assert!(
+            checked_context(&context).is_err(),
+            "invalid value at {path}"
+        );
+    }
+    let mut context = context();
+    context["source_endpoint"]["value"]["credentialRef"] = json!("credential\n");
+    assert!(checked_context(&context).is_err());
+}
+
+#[test]
+fn strict_json_failures_and_one_mebibyte_admission_are_enforced() {
+    let mut bytes = serde_json::to_vec(&context()).unwrap();
+    bytes.resize(MAX_CONFIG_BYTES, b' ');
+    let checked = ValidatedResolutionContext::from_json(&bytes).unwrap();
+    assert!(checked.canonical_bytes().len() < MAX_CONFIG_BYTES);
+    bytes.push(b' ');
+    assert_eq!(
+        ValidatedResolutionContext::from_json(&bytes)
+            .unwrap_err()
+            .code(),
+        "DOCUMENT_SIZE"
+    );
+    for bytes in [
+        b"{} {}".as_slice(),
+        b"version: 1",
+        b"\xef\xbb\xbf{}",
+        br#"{"x":1,"x":2}"#,
+        br#"{"x":1.0}"#,
+        br#"{"x":-0}"#,
+        br#"{"x":"\ud800"}"#,
+    ] {
+        assert!(ValidatedResolutionContext::from_json(bytes).is_err());
+    }
+}
+
+#[test]
+fn diagnostics_do_not_echo_snapshot_or_parser_contents() {
+    let mut config = configuration();
+    config["identityProfiles"][0]["committer"]["name"] = json!("PRIVATE_VALUE_MARKER");
+    let context = refreshed(&config);
+    let checked = checked_context(&context).unwrap();
+    let result = resolve(&config, &context).unwrap();
+    assert!(!format!("{checked:?}").contains("PRIVATE_VALUE_MARKER"));
+    assert!(!format!("{result:?}").contains("PRIVATE_VALUE_MARKER"));
+    let error =
+        ValidatedResolutionContext::from_json(br#"{"PRIVATE_VALUE_MARKER":1}"#).unwrap_err();
+    assert!(!format!("{error} {error:?}").contains("PRIVATE_VALUE_MARKER"));
+}
+
+#[test]
+fn historical_revision_authentication_is_not_implied_by_a_stateless_resolution() {
+    let first = configuration();
+    let mut second = first.clone();
+    second["global"]["pollingInterval"] = json!("60s");
+    let first_result = resolve(&first, &refreshed(&first)).unwrap();
+    let second_result = resolve(&second, &refreshed(&second)).unwrap();
+    // Both contexts reuse synthetic revision labels. A future trusted registry
+    // must enforce immutable content across calls; retaining full provenance
+    // here avoids pretending that syntax authenticates that historical fact.
+    assert_ne!(
+        first_result.configuration_digest(),
+        second_result.configuration_digest()
+    );
+    assert_ne!(
+        first_result.context().canonical_bytes(),
+        second_result.context().canonical_bytes()
+    );
+    assert_eq!(
+        first_result.policy().canonical_bytes(),
+        second_result.policy().canonical_bytes()
+    );
+}

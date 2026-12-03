@@ -34,6 +34,12 @@ configuration normalization and effective-policy document validation. These
 checks prepare immutable documents for a future trusted host; they do not
 activate configuration, establish enrollment or authorize signing.
 
+The [second AUTH-01 increment](specs/implementation/policy-resolution.md)
+derives effective policy from configuration and explicit revision snapshots,
+including branch/binding precedence and final manual-approval gates. Snapshot
+consistency is implemented; trusted registration and live activation still need
+the [documented storage/admission work](specs/implementation/activation-prerequisites.md).
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:
@@ -70,8 +76,20 @@ cargo run --locked --bin gpgsign -- validate-policy contracts/fixtures/effective
 These commands accept strict JSON only, with a 1 MiB input limit. Configuration
 normalization returns canonical JSON without a trailing newline; validation
 returns a digest and explicit false authority/verification flags. Restricted
-YAML parsing, policy derivation and live configuration activation remain future
-work. See the [AUTH-01 validation record](specs/implementation/auth-01-validation.md).
+YAML parsing and live configuration activation remain future work. See the
+[first AUTH-01 validation record](specs/implementation/auth-01-validation.md).
+
+To exercise policy derivation with the embedded synthetic configuration and
+registration claims:
+
+```sh
+cargo run --locked -p gpgsign-config --example resolve_policy
+```
+
+The CLI also supports `gpgsign resolve-policy CONFIG.json CONTEXT.json`. It
+returns the derived policy and retained input provenance with false activation,
+authorization and registry-verification flags. See the
+[resolver validation record](specs/implementation/policy-resolution-validation.md).
 
 ## Example
 
@@ -119,6 +137,8 @@ Start at [the specification index](specs/README.md).
 | [SQLite dependency review](specs/implementation/core-03-dependencies.md) | Bundled SQLite build, connection configuration and additional dependency admission |
 | [Configuration and policy validation](specs/implementation/auth-01.md) | Immutable JSON staging, normalization, strict policy claims and offline CLI |
 | [Unicode data review](specs/implementation/auth-01-dependencies.md) | Pinned Unicode 15.0 full folding, provenance and unchanged external Cargo graph |
+| [Policy resolution](specs/implementation/policy-resolution.md) | Concrete routes, revision snapshots, scope precedence and final approval gates |
+| [Activation prerequisites](specs/implementation/activation-prerequisites.md) | Proposed storage-v2 records, trusted admission, atomic activation and remaining gates |
 
 ## Validate the specification contracts
 
