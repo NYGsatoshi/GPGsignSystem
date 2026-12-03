@@ -15,6 +15,12 @@ the domain/document foundation and controlled managed Git inspection. Its
 [validation record](implementation/core-01-validation.md) distinguish supported
 diagnostics from the remaining runtime, endpoint and platform gates.
 
+The [first CORE-03 increment](implementation/core-03.md) extends that foundation
+with private SQLite lifecycle management, durable pause receipts and a verified
+audit chain. [ADR-0004](decisions/0004-durable-control.md) records the deliberately
+limited supported state profile. CORE-03 remains in progress; persistent control
+does not establish configuration, approval, signing or publication authority.
+
 The owner chose Rust (J02) instead of the proposed C# core and approved the
 remaining recommended decisions J01 and J03–J50. The existing approved
 Avalonia desktop choice is retained as a non-secret presentation client; all
