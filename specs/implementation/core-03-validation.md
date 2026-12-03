@@ -169,6 +169,28 @@ increment's PR; that PR records final native results and run links after they
 complete. Linux execution is not treated as Windows runtime evidence, and a
 Windows Rust standard library alone does not qualify the bundled C build.
 
+The [first hosted Rust run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47075583491)
+passed Ubuntu and dependency policy. Windows passed formatting, Clippy and the
+debug build, then both state unit tests failed at initial creation with
+`SchemaMismatch`; the downstream state integration, documentation, vector,
+example and release steps did not run. The
+[reference run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47075583653)
+passed 88 Python tests and 9 Node vectors on each OS. Those reference runtimes
+use their own SQLite builds (Ubuntu 3.46.1, Windows 3.49.1); they do not qualify
+the application's bundled runtime.
+
+The failure matched the exact migration-byte check before filesystem work.
+Actual Git checkout filtering with `core.autocrlf=true` reproduced a 40,743-byte
+LF artifact becoming 41,335 bytes with a different SHA-256. Tracked, targeted
+LF attributes now cover the accepted migration and newline-bearing frozen
+pause vectors. A new pre-build gate compares working bytes, committed blobs
+and Windows-style filtering, then checks the original approved migration hash.
+The runtime pin and accepted migration were kept unchanged. The
+[line-ending follow-up](evidence/core-03/ci-windows-line-endings.txt) records the
+failure, reproduction and targeted local checks. Native Windows rerun results
+belong to the exact updated commit's checks and PR; the original failed job is
+not counted as passing.
+
 ## Remaining qualification and implementation gates
 
 The tested surface is private SQLite lifecycle, the accepted schema, persistent

@@ -50,6 +50,28 @@ jobs:
           if not re.fullmatch(r'[0-9a-f]{64}', expected) or actual != expected or algorithm != 'sha256':
               raise SystemExit('Checkout does not match the immutable event revision and object format')
           print(f'Validated event commit {actual} ({algorithm})')
+      - name: Verify exact contract artifact bytes
+        shell: python
+        run: |
+          import hashlib, subprocess
+          from pathlib import Path
+          paths = [
+              'contracts/sqlite/0001_initial.sql',
+              'crates/gpgsign-state/tests/fixtures/pause-v1.json',
+          ]
+          migration_sha256 = '25e0bfc6b451991ea50c67422817de6a64c55264b8c98eb0898a90b26db5abbb'
+          for name in paths:
+              committed = subprocess.check_output(['git', 'cat-file', 'blob', 'HEAD:' + name])
+              checked_out = Path(name).read_bytes()
+              windows_style = subprocess.check_output([
+                  'git', '-c', 'core.autocrlf=true', 'cat-file', '--filters', 'HEAD:' + name,
+              ])
+              if checked_out != committed or windows_style != committed:
+                  raise SystemExit('Contract artifact checkout changed exact bytes: ' + name)
+              actual_hash = hashlib.sha256(checked_out).hexdigest()
+              if name == paths[0] and actual_hash != migration_sha256:
+                  raise SystemExit('Accepted migration checksum mismatch')
+              print(f'Exact contract bytes: {name}; {len(checked_out)} bytes; sha256:{actual_hash}')
       - name: Probe Windows Git path compatibility
         if: runner.os == 'Windows'
         run: python tools/probe_windows_git_paths.py

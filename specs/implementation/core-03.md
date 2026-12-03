@@ -68,6 +68,10 @@ semantics rather than assuming SQLite's `OPEN_EXCLUSIVE` flag prevents overwrite
 The accepted [migration](../../contracts/sqlite/0001_initial.sql) is embedded
 unchanged and checked against its pinned SHA-256. A fresh in-memory application
 of that trusted migration defines the expected schema and transition seed data.
+Tracked Git attributes require LF checkout bytes for the migration and frozen
+pause vectors on every OS. CI compares those files with their committed blobs
+and checks Windows-style checkout filtering before building; the runtime checksum
+does not normalize or accept alternate line endings.
 On reopen, the store checks the migration record, user version, exact schema,
 full SQLite integrity, foreign keys, seed data and supported record profile.
 

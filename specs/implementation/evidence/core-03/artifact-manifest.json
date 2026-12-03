@@ -2,12 +2,17 @@
   "version": 1,
   "recorded_date": "2026-12-03",
   "base_commit": "4082133ddef60a0dc52cff3ef53f65e791e53205e224ea5040c94988a22cfeaa",
-  "scope": "First CORE-03 durable-control increment; no daemon, signer, publication or full product acceptance",
+  "scope": "First CORE-03 durable-control increment and checkout-byte correction; no daemon, signer, publication or full product acceptance",
   "excluded_paths": [
     "specs/implementation/core-03-validation.md",
     "specs/implementation/evidence/core-03/artifact-manifest.json"
   ],
   "files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 168,
+      "sha256": "2bd1dba5cadbcc37737614993854a032d0361e8415441d4cfc53e57d8744ca2f"
+    },
     {
       "path": ".github/workflows/contracts.yml",
       "bytes": 2270,
@@ -15,8 +20,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 4690,
-      "sha256": "a6c69bd8fa5fd4cfab8fe43a6ff9674abe1058e5a4039f5aa15e7b748a61509a"
+      "bytes": 5921,
+      "sha256": "80a83f12d4a17720ce448d7fe102af750ca0ce90c5d32b9be10677e2c45c3bff"
     },
     {
       "path": ".gitignore",
@@ -555,8 +560,8 @@
     },
     {
       "path": "specs/implementation/core-03.md",
-      "bytes": 9923,
-      "sha256": "c7c8be992dabe9aedcc2726283254f7a2409fb29622959d81365b433ccd0ce80"
+      "bytes": 10214,
+      "sha256": "aeda17eba51f0c97e2aa36e53cf3193ea7d207df1177b0f39c42757557303211"
     },
     {
       "path": "specs/implementation/evidence/core-01/artifact-manifest.json",
@@ -597,6 +602,11 @@
       "path": "specs/implementation/evidence/core-03/admitted-packages.json",
       "bytes": 5141,
       "sha256": "7c6392db8cbf6a6931cca27ee457466bd3d57fca4256b866bacfeb999f3eef21"
+    },
+    {
+      "path": "specs/implementation/evidence/core-03/ci-windows-line-endings.txt",
+      "bytes": 6018,
+      "sha256": "487f461cdbe3eb65a5ca2e0f4867f7d5da776954dbba851d7071c8938a8f2f9e"
     },
     {
       "path": "specs/implementation/evidence/core-03/environment.json",
