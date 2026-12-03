@@ -184,10 +184,10 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
     for resolved in &resolutions {
         for link in expected_links(resolved) {
             let identity = (link.3.clone(), link.4.clone());
-            if let Some(previous) = identities.insert(link.2.clone(), identity.clone()) {
-                if previous != identity {
-                    return Err(ErrorCode::CorruptState.into());
-                }
+            if let Some(previous) = identities.insert(link.2.clone(), identity.clone())
+                && previous != identity
+            {
+                return Err(ErrorCode::CorruptState.into());
             }
             links.insert(link);
         }
