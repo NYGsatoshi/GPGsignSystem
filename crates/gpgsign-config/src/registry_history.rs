@@ -38,8 +38,12 @@ struct Route<'a> {
 
 fn overlaps(left: &str, right: &str) -> bool {
     left == right
-        || left.strip_prefix(right).is_some_and(|rest| rest.starts_with('/'))
-        || right.strip_prefix(left).is_some_and(|rest| rest.starts_with('/'))
+        || left
+            .strip_prefix(right)
+            .is_some_and(|rest| rest.starts_with('/'))
+        || right
+            .strip_prefix(left)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 fn route_conflicts(first: &Route<'_>, second: &Route<'_>) -> bool {
@@ -119,7 +123,8 @@ pub fn validate_staged_registry(history: &[ResolvedPolicy]) -> Result<()> {
             folded_source: fold(source_ref),
             folded_destination: fold(destination_ref),
         };
-        if source_id == destination_id && overlaps(&route.folded_source, &route.folded_destination) {
+        if source_id == destination_id && overlaps(&route.folded_source, &route.folded_destination)
+        {
             return Err(ConfigError::new("REGISTRATION_CONFLICT"));
         }
         remember(&mut routes, field(context, "binding_id"), route)?;

@@ -266,7 +266,8 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
     let mut hash = Sha256::new();
     hash.update(b"GPGsignSystem\0staging-checkpoint\0v1\0");
     hash.update(&manifest);
-    let checkpoint = StagingCheckpoint::from_content(ContentDigest::from_sha256(hash.finalize().into()));
+    let checkpoint =
+        StagingCheckpoint::from_content(ContentDigest::from_sha256(hash.finalize().into()));
     Ok(Catalog {
         configurations,
         resolutions,

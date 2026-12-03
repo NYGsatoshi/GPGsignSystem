@@ -628,7 +628,12 @@ fn staged_registry_accepts_exact_routes_and_distinct_bindings() {
 #[test]
 fn staged_registry_rejects_stable_identity_and_alias_changes() {
     let first = resolve(&configuration(), &context()).unwrap();
-    for field in ["binding", "endpoint_owner", "endpoint_alias", "profile_alias"] {
+    for field in [
+        "binding",
+        "endpoint_owner",
+        "endpoint_alias",
+        "profile_alias",
+    ] {
         let mut next = second_history_context();
         match field {
             "binding" => next["binding_id"] = context()["binding_id"].clone(),
@@ -663,7 +668,10 @@ fn staged_registry_reserves_case_folded_and_directory_conflicting_destinations()
     let first = resolve(&configuration(), &context()).unwrap();
     for (source, destination) in [
         ("refs/heads/AgentFix/TOPIC", "refs/heads/fix/TOPIC"),
-        ("refs/heads/AgentFix/topic/child", "refs/heads/fix/topic/child"),
+        (
+            "refs/heads/AgentFix/topic/child",
+            "refs/heads/fix/topic/child",
+        ),
         ("refs/heads/AgentFix/topic", "refs/heads/fix/topic"),
     ] {
         let mut next = second_history_context();

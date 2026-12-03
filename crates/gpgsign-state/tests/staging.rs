@@ -307,8 +307,10 @@ fn independently_retained_checkpoint_detects_coherent_catalog_removal() {
                     |row| row.get(0),
                 )
                 .unwrap();
-            db.execute_batch(&format!("DROP TRIGGER {name}; DELETE FROM {table}; {original};"))
-                .unwrap();
+            db.execute_batch(&format!(
+                "DROP TRIGGER {name}; DELETE FROM {table}; {original};"
+            ))
+            .unwrap();
         }
     }
     let internally_valid = StateStore::open_staging(&root, None).unwrap();
@@ -333,9 +335,17 @@ fn stable_route_conflict_is_rejected_transactionally() {
     candidate["binding_id"] = first.document()["binding_id"].clone();
     let candidate = checked(&candidate);
     assert_eq!(
-        store.stage_resolution(&candidate, time(3)).unwrap_err().code(),
+        store
+            .stage_resolution(&candidate, time(3))
+            .unwrap_err()
+            .code(),
         ErrorCode::IdempotencyConflict
     );
     assert_eq!(store.staging_checkpoint().unwrap(), before);
-    assert!(store.staged_resolution(&revision(&candidate)).unwrap().is_none());
+    assert!(
+        store
+            .staged_resolution(&revision(&candidate))
+            .unwrap()
+            .is_none()
+    );
 }
