@@ -25,7 +25,7 @@ fn remote_heads_preserve_exact_ref_and_oid_bytes() {
 fn remote_heads_reject_nonhead_symbolic_duplicate_and_truncated_records() {
     for input in [
         format!("{OID}\trefs/tags/v1\n"),
-        format!("ref: refs/heads/main\tHEAD\n"),
+        "ref: refs/heads/main\tHEAD\n".to_owned(),
         format!("{OID}\trefs/heads/main\n{OID}\trefs/heads/main\n"),
         format!("{OID}\trefs/heads/main"),
         format!("{OID}\trefs/heads/main\r\n"),
