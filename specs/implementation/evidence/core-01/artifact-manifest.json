@@ -1,8 +1,8 @@
 {
   "version": 1,
   "recorded_date": "2026-12-03",
-  "base_commit": "9b14a1bcaefa739a4dcdc20cb54dec01242179fbd27afb854f6b6d7af3dea8a6",
-  "scope": "First CORE-01 Rust foundation increment; no complete product acceptance or operational signing",
+  "base_commit": "3758ceb0be32a04aac2b453a40a9201ae79962077f0a07c9fc3487127dcfe6fa",
+  "scope": "First CORE-01 Rust foundation increment and documented CI correction; no complete product acceptance or operational signing",
   "excluded_paths": [
     "specs/implementation/core-01-validation.md",
     "specs/implementation/evidence/core-01/artifact-manifest.json"
@@ -370,8 +370,8 @@
     },
     {
       "path": "crates/gpgsign-git/src/store.rs",
-      "bytes": 16036,
-      "sha256": "91175fddd6dc816f5e0b8f3c37a67feb6e226ff319fe8532ec48b11e0e51c8c3"
+      "bytes": 16116,
+      "sha256": "9a3203273b5d62f0b28cf65f1c5881f10eaef62803a257596b24863719ed94ea"
     },
     {
       "path": "crates/gpgsign-git/tests/read_engine.rs",
@@ -472,6 +472,11 @@
       "path": "specs/implementation/core-01.md",
       "bytes": 9425,
       "sha256": "e03bbf2b390c94369d9edff5f957f3590ac89d68b7d3ab091dd533be457897aa"
+    },
+    {
+      "path": "specs/implementation/evidence/core-01/ci-followup.txt",
+      "bytes": 6286,
+      "sha256": "157d23fcd974f641bb6da97e013f9b298ba170f66d7a6717c632dee4f4c78f93"
     },
     {
       "path": "specs/implementation/evidence/core-01/environment.json",

@@ -22,6 +22,14 @@ All test repositories, identities, endpoints, fingerprints and object graphs are
 synthetic. No signing key, passphrase, production credential or live GPG operation
 was used.
 
+The integrated local run below was executed for the initial implementation
+commit `3758ceb0be32a04aac2b453a40a9201ae79962077f0a07c9fc3487127dcfe6fa`.
+The subsequent runtime correction changes only the conditional mutability of a
+Git store directory builder. The affected Git crate passed targeted formatting,
+Clippy and all 21 active tests again on Linux; see the
+[CI follow-up evidence](evidence/core-01/ci-followup.txt). The other runtime crates
+and dependency graph are unchanged by that correction.
+
 ## Observed local environment
 
 | Component | Observed value |
@@ -99,11 +107,21 @@ build jobs. Its Linux dependency job checks the committed graph. The separate
 [contract workflow](../../.github/workflows/contracts.yml) runs the Python/Node
 reference checks on both operating systems.
 
-At the time this local record was prepared, hosted execution had not started.
-Hosted results must be checked on the exact published commit's Actions/checks
-page; a local PASS does not assert a Windows or hosted CI PASS. Both workflows
-verify that checkout matches the immutable event revision and this repository's
-SHA-256 storage format. The product's v1 execution format remains SHA-1.
+The [first hosted Rust run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47066631536)
+passed Ubuntu runtime validation and dependency policy. Windows failed at Clippy:
+a mutable binding was required only by the Unix permission branch. Its later
+build/test/release steps were skipped and are not counted as passing. The
+correction uses platform-specific bindings without allowing the warning or
+weakening the check. The
+[reference run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47066631464)
+passed on both operating systems, with 88 Python tests and 9 Node vectors each.
+
+A new hosted run is required after the correction. Check the exact current
+commit's Actions/checks and [PR #1](https://github.com/NYGsatoshi/GPGsignSystem/pull/1)
+for its outcome; the initial failed Windows job is retained as failure evidence.
+Both workflows verify that checkout matches the immutable event revision and
+this repository's SHA-256 storage format. The product's v1 execution format
+remains SHA-1.
 
 ## Review corrections before the final gate
 
