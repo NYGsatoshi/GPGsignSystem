@@ -686,3 +686,167 @@ fn staged_registry_reserves_case_folded_and_directory_conflicting_destinations()
         );
     }
 }
+
+const LISTING_PRIMARY: &str = "A0C8329DC4D83A68E27BA7B0849346A580A96AE1";
+const LISTING_SUBKEY: &str = "7A096786A05A92E871F7F8443CF0A077B4271AD3";
+const PUBLIC_LISTING: &str = include_str!("fixtures/gnupg-public-listing-v1.txt");
+
+fn observed_policy(subkey: bool) -> gpgsign_config::ResolvedPolicy {
+    let mut config = configuration();
+    config["signingProfiles"][0]["fingerprint"] = json!(LISTING_PRIMARY);
+    if subkey {
+        config["signingProfiles"][0]["signingSubkeyFingerprint"] = json!(LISTING_SUBKEY);
+    } else {
+        config["signingProfiles"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("signingSubkeyFingerprint");
+    }
+    let context = refreshed(&config);
+    resolve(&config, &context).unwrap()
+}
+
+#[test]
+fn public_listing_matches_exact_primary_and_signing_subkey() {
+    let policy = observed_policy(true);
+    let now = gpgsign_domain::UtcSeconds::new(1_796_338_009).unwrap();
+    let observed =
+        gpgsign_config::check_public_key_listing(&policy, PUBLIC_LISTING.as_bytes(), now).unwrap();
+    assert_eq!(observed.primary().as_str(), LISTING_PRIMARY);
+    assert_eq!(observed.signer().as_str(), LISTING_SUBKEY);
+}
+
+#[test]
+fn public_listing_never_falls_back_to_an_unselected_subkey() {
+    let policy = observed_policy(false);
+    let now = gpgsign_domain::UtcSeconds::new(1_796_338_009).unwrap();
+    assert_eq!(
+        gpgsign_config::check_public_key_listing(&policy, PUBLIC_LISTING.as_bytes(), now)
+            .unwrap_err()
+            .code(),
+        "OPENPGP_KEY_UNUSABLE"
+    );
+    let signing_primary = PUBLIC_LISTING.replace(":::cSC:", ":::scSC:");
+    let matched =
+        gpgsign_config::check_public_key_listing(&policy, signing_primary.as_bytes(), now).unwrap();
+    assert_eq!(matched.primary(), matched.signer());
+}
+
+#[test]
+fn public_listing_checks_signing_capability_and_selected_key_lifetime() {
+    let policy = observed_policy(true);
+    let now = gpgsign_domain::UtcSeconds::new(1_796_338_009).unwrap();
+    for listing in [
+        PUBLIC_LISTING.replace("pub:-:", "pub:r:"),
+        PUBLIC_LISTING.replace("sub:-:", "sub:e:"),
+        PUBLIC_LISTING.replace("::::::s:", "::::::e:"),
+        PUBLIC_LISTING.replace(":::cSC:", ":::cSCD:"),
+        PUBLIC_LISTING.replace(
+            "1796338008::::::s:",
+            "1796338008:1796338009:::::s:",
+        ),
+    ] {
+        assert_eq!(
+            gpgsign_config::check_public_key_listing(&policy, listing.as_bytes(), now)
+                .unwrap_err()
+                .code(),
+            "OPENPGP_KEY_UNUSABLE"
+        );
+    }
+    let earlier = gpgsign_domain::UtcSeconds::new(1_796_338_007).unwrap();
+    assert_eq!(
+        gpgsign_config::check_public_key_listing(&policy, PUBLIC_LISTING.as_bytes(), earlier)
+            .unwrap_err()
+            .code(),
+        "OPENPGP_KEY_UNUSABLE"
+    );
+}
+
+#[test]
+fn public_listing_rejects_wrong_fingerprint_and_malformed_record_sequences() {
+    let policy = observed_policy(true);
+    let now = gpgsign_domain::UtcSeconds::new(1_796_338_009).unwrap();
+    let wrong = PUBLIC_LISTING.replace(LISTING_SUBKEY, "AAAAAAAAAAAAAAAAAAAAAAAA3CF0A077B4271AD3");
+    assert_eq!(
+        gpgsign_config::check_public_key_listing(&policy, wrong.as_bytes(), now)
+            .unwrap_err()
+            .code(),
+        "OPENPGP_KEY_MISMATCH"
+    );
+    for malformed in [
+        PUBLIC_LISTING.trim_end().to_owned(),
+        PUBLIC_LISTING.replace("sub:-:", "ssb:-:"),
+        PUBLIC_LISTING.replace("fpr:::::::::", "uid:::::::::"),
+        format!("{PUBLIC_LISTING}{PUBLIC_LISTING}"),
+        PUBLIC_LISTING.replace("849346A580A96AE1:", "0000000000000000:"),
+        PUBLIC_LISTING.replace("Fixture <", "Fixture\0<"),
+    ] {
+        assert!(
+            gpgsign_config::check_public_key_listing(&policy, malformed.as_bytes(), now).is_err()
+        );
+    }
+}
+
+#[test]
+fn public_listing_is_bounded_and_accepts_windows_line_endings() {
+    let policy = observed_policy(true);
+    let now = gpgsign_domain::UtcSeconds::new(1_796_338_009).unwrap();
+    let crlf = PUBLIC_LISTING.replace('\n', "\r\n");
+    gpgsign_config::check_public_key_listing(&policy, crlf.as_bytes(), now).unwrap();
+    let oversized = vec![b'x'; 1024 * 1024 + 1];
+    assert_eq!(
+        gpgsign_config::check_public_key_listing(&policy, &oversized, now)
+            .unwrap_err()
+            .code(),
+        "OPENPGP_LISTING_BUDGET"
+    );
+}
+
+#[test]
+fn endpoint_observation_binds_exact_role_identity_revision_and_format() {
+    use gpgsign_config::{EndpointObservation, EndpointRole, check_endpoint_observation};
+    use gpgsign_domain::{
+        EndpointId, EndpointLocator, EndpointRevisionId, GitObjectFormat, RepositoryId,
+    };
+    let resolved = resolve(&configuration(), &context()).unwrap();
+    let snapshot = &resolved.context().document()["source_endpoint"];
+    let repository = RepositoryId::parse(snapshot["repository_id"].as_str().unwrap()).unwrap();
+    let endpoint = EndpointId::parse(snapshot["endpoint_id"].as_str().unwrap()).unwrap();
+    let revision = EndpointRevisionId::parse(snapshot["revision_id"].as_str().unwrap()).unwrap();
+    let locator = EndpointLocator::new(snapshot["value"]["url"].as_str().unwrap()).unwrap();
+    let observation = EndpointObservation {
+        repository: &repository,
+        endpoint: &endpoint,
+        revision: &revision,
+        locator: &locator,
+        object_format: GitObjectFormat::Sha1,
+    };
+    check_endpoint_observation(&resolved, EndpointRole::Source, &observation).unwrap();
+    assert_eq!(
+        check_endpoint_observation(&resolved, EndpointRole::Destination, &observation)
+            .unwrap_err()
+            .code(),
+        "ENDPOINT_OBSERVATION_MISMATCH"
+    );
+    let wrong = EndpointLocator::new("https://example.invalid/unregistered.git").unwrap();
+    let observation = EndpointObservation {
+        locator: &wrong,
+        ..observation
+    };
+    assert_eq!(
+        check_endpoint_observation(&resolved, EndpointRole::Source, &observation)
+            .unwrap_err()
+            .code(),
+        "ENDPOINT_OBSERVATION_MISMATCH"
+    );
+    let observation = EndpointObservation {
+        object_format: GitObjectFormat::Sha256,
+        ..observation
+    };
+    assert_eq!(
+        check_endpoint_observation(&resolved, EndpointRole::Source, &observation)
+            .unwrap_err()
+            .code(),
+        "ENDPOINT_FORMAT_UNSUPPORTED"
+    );
+}

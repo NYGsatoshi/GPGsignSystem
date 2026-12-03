@@ -4,3 +4,4 @@
 /crates/gpgsign-config/tests/fixtures/*.json text eol=lf
 /crates/gpgsign-config/src/casefold.rs text eol=lf
 /crates/gpgsign-config/data/** text eol=lf
+/crates/gpgsign-config/tests/fixtures/gnupg-public-listing-v1.txt text eol=lf
