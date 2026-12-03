@@ -617,3 +617,72 @@ fn history_count_budget_is_inclusive_and_order_independent() {
         "REVISION_HISTORY_BUDGET"
     );
 }
+
+#[test]
+fn staged_registry_accepts_exact_routes_and_distinct_bindings() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    let second = resolve(&configuration(), &second_history_context()).unwrap();
+    gpgsign_config::validate_staged_registry(&[first.clone(), second, first]).unwrap();
+}
+
+#[test]
+fn staged_registry_rejects_stable_identity_and_alias_changes() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    for field in [
+        "binding",
+        "endpoint_owner",
+        "endpoint_alias",
+        "profile_alias",
+    ] {
+        let mut next = second_history_context();
+        match field {
+            "binding" => next["binding_id"] = context()["binding_id"].clone(),
+            "endpoint_owner" => {
+                next["source_endpoint"]["repository_id"] = json!(history_id(700));
+                next["source_endpoint"]["revision_id"] = json!(history_id(701));
+            }
+            "endpoint_alias" => {
+                next["destination_endpoint"]["endpoint_id"] = json!(history_id(702));
+                next["destination_endpoint"]["revision_id"] = json!(history_id(703));
+            }
+            "profile_alias" => {
+                next["signing_profile"]["profile_id"] = json!(history_id(704));
+                next["signing_profile"]["revision_id"] = json!(history_id(705));
+            }
+            _ => unreachable!(),
+        }
+        let next = resolve(&configuration(), &next).unwrap();
+        gpgsign_config::validate_revision_history(&[first.clone(), next.clone()]).unwrap();
+        assert_eq!(
+            gpgsign_config::validate_staged_registry(&[first.clone(), next])
+                .unwrap_err()
+                .code(),
+            "REGISTRATION_CONFLICT",
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn staged_registry_reserves_case_folded_and_directory_conflicting_destinations() {
+    let first = resolve(&configuration(), &context()).unwrap();
+    for (source, destination) in [
+        ("refs/heads/AgentFix/TOPIC", "refs/heads/fix/TOPIC"),
+        (
+            "refs/heads/AgentFix/topic/child",
+            "refs/heads/fix/topic/child",
+        ),
+        ("refs/heads/AgentFix/topic", "refs/heads/fix/topic"),
+    ] {
+        let mut next = second_history_context();
+        next["source_ref"] = json!(source);
+        next["destination_ref"] = json!(destination);
+        let next = resolve(&configuration(), &next).unwrap();
+        assert_eq!(
+            gpgsign_config::validate_staged_registry(&[first.clone(), next])
+                .unwrap_err()
+                .code(),
+            "REGISTRATION_CONFLICT"
+        );
+    }
+}

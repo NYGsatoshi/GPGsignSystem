@@ -15,6 +15,7 @@ mod staging;
 pub use error::{ErrorCode, Result, StateError};
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
+    StagingCheckpoint,
 };
 
 pub const DATABASE_FILE_NAME: &str = "state.sqlite3";
@@ -91,7 +92,7 @@ impl StateStore {
     /// `None` verifies internal consistency only. A nonzero checkpoint must be
     /// retained independently to detect loss/replacement of its audited prefix.
     pub fn open(root: impl AsRef<Path>, checkpoint: Option<&AuditCheckpoint>) -> Result<Self> {
-        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1)
+        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1, None)
     }
 
     /// Explicit v2 open, with full staging reconstruction before writer admission.
@@ -100,13 +101,29 @@ impl StateStore {
         root: impl AsRef<Path>,
         checkpoint: Option<&AuditCheckpoint>,
     ) -> Result<Self> {
-        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::StagingV2)
+        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::StagingV2, None)
+    }
+
+    /// Reopen only the exact independently checkpointed staging catalog.
+    /// Append operations change the checkpoint; a stale anchor is rejected.
+    pub fn open_staging_checked(
+        root: impl AsRef<Path>,
+        audit_checkpoint: Option<&AuditCheckpoint>,
+        staging_checkpoint: &StagingCheckpoint,
+    ) -> Result<Self> {
+        Self::open_profile(
+            root.as_ref(),
+            audit_checkpoint,
+            StorageProfile::StagingV2,
+            Some(staging_checkpoint),
+        )
     }
 
     fn open_profile(
         root: &Path,
         checkpoint: Option<&AuditCheckpoint>,
         profile: StorageProfile,
+        staging_checkpoint: Option<&StagingCheckpoint>,
     ) -> Result<Self> {
         database::check_build()?;
         let files = filesystem::Files::open(root)?;
@@ -114,7 +131,10 @@ impl StateStore {
             let reader = database::open_reader(&files.database_path())?;
             database::validate_database(&reader, profile)?;
             if profile == StorageProfile::StagingV2 {
-                staging::load(&reader)?;
+                let catalog = staging::load(&reader)?;
+                if staging_checkpoint.is_some_and(|expected| expected != &catalog.checkpoint) {
+                    return Err(ErrorCode::CheckpointMismatch.into());
+                }
             }
             audit::verify(&reader, checkpoint)?;
         }
@@ -122,7 +142,10 @@ impl StateStore {
         let connection = database::open_writer(&files.database_path())?;
         let runtime = database::validate_database(&connection, profile)?;
         if profile == StorageProfile::StagingV2 {
-            staging::load(&connection)?;
+            let catalog = staging::load(&connection)?;
+            if staging_checkpoint.is_some_and(|expected| expected != &catalog.checkpoint) {
+                return Err(ErrorCode::CheckpointMismatch.into());
+            }
         }
         audit::verify(&connection, checkpoint)?;
         database::bound_writes(&connection)?;
@@ -272,6 +295,12 @@ impl StateStore {
                 resolution.context().document()["policy_revision_id"].as_str()
                     == Some(revision.as_str())
             }))
+    }
+
+    /// Compute the exact validated catalog checkpoint. The caller must retain
+    /// it independently; deriving it again from a restored DB is not proof.
+    pub fn staging_checkpoint(&self) -> Result<StagingCheckpoint> {
+        Ok(self.read_staging()?.checkpoint)
     }
 
     fn require_staging(&self) -> Result<()> {

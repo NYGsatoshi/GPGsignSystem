@@ -4,13 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gpgsign_config::{
     MAX_CONFIG_BYTES, MAX_REVISION_HISTORY_BYTES, MAX_REVISION_HISTORY_POLICIES, ResolvedPolicy,
-    ValidatedConfiguration, ValidatedResolutionContext, resolve_policy, validate_revision_history,
+    ValidatedConfiguration, ValidatedResolutionContext, resolve_policy, validate_staged_registry,
 };
-use gpgsign_domain::{ConfigurationDigest, UtcSeconds};
+use gpgsign_contracts::canonicalize;
+use gpgsign_domain::{ConfigurationDigest, ContentDigest, UtcSeconds};
 use rusqlite::{Connection, params};
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
-use crate::{ErrorCode, Result};
+use crate::{ErrorCode, Result, StagingCheckpoint};
 
 const MAX_CONFIGURATIONS: usize = 256;
 const MAX_CONFIGURATION_BYTES: usize = 32 * 1024 * 1024;
@@ -23,6 +25,7 @@ pub(crate) struct Catalog {
     pub(crate) resolutions: Vec<ResolvedPolicy>,
     identities: BTreeMap<String, Identity>,
     links: BTreeSet<Link>,
+    pub(crate) checkpoint: StagingCheckpoint,
 }
 
 fn add_bytes(total: &mut usize, length: usize, limit: usize) -> Result<()> {
@@ -111,6 +114,8 @@ fn history_error(error: gpgsign_config::ConfigError) -> crate::StateError {
 
 pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
     let mut configurations = BTreeMap::new();
+    let mut configuration_records = Vec::new();
+    let mut resolution_records = Vec::new();
     let mut bytes = 0;
     {
         let mut statement = connection.prepare(
@@ -128,7 +133,9 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
             }
             let data: Vec<u8> = row.get(2)?;
             add_bytes(&mut bytes, data.len(), MAX_CONFIGURATION_BYTES)?;
-            stored_time(row.get(3)?)?;
+            let created_at: i64 = row.get(3)?;
+            stored_time(created_at)?;
+            configuration_records.push(json!([digest.as_str(), created_at]));
             let config = ValidatedConfiguration::from_canonical_record(&data, &digest)
                 .map_err(|_| ErrorCode::CorruptState)?;
             configurations.insert(digest, config);
@@ -154,7 +161,9 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
                 return Err(ErrorCode::BudgetExceeded.into());
             }
             add_bytes(&mut total, data.len(), MAX_REVISION_HISTORY_BYTES)?;
-            stored_time(row.get(4)?)?;
+            let created_at: i64 = row.get(4)?;
+            stored_time(created_at)?;
+            let context_hash = ContentDigest::from_sha256(Sha256::digest(&data).into());
             let context = ValidatedResolutionContext::from_json(&data)
                 .map_err(|_| ErrorCode::CorruptState)?;
             if context.canonical_bytes() != data
@@ -175,10 +184,17 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
                 resolved.policy().canonical_bytes().len(),
                 MAX_REVISION_HISTORY_BYTES,
             )?;
+            resolution_records.push(json!([
+                id,
+                configuration_digest.as_str(),
+                policy_digest,
+                context_hash.as_str(),
+                created_at
+            ]));
             resolutions.push(resolved);
         }
     }
-    validate_revision_history(&resolutions).map_err(history_error)?;
+    validate_staged_registry(&resolutions).map_err(history_error)?;
     let mut identities = BTreeMap::new();
     let mut links = BTreeSet::new();
     for resolved in &resolutions {
@@ -240,11 +256,24 @@ pub(crate) fn load(connection: &Connection) -> Result<Catalog> {
             return Err(ErrorCode::CorruptState.into());
         }
     }
+    // Both lists were read in primary-key order. Every row and projection
+    // was checked above, so the manifest binds the complete staged catalog.
+    let manifest = canonicalize(&json!({
+        "contract_version": 1,
+        "configuration_records": configuration_records,
+        "resolution_records": resolution_records,
+    }))?;
+    let mut hash = Sha256::new();
+    hash.update(b"GPGsignSystem\0staging-checkpoint\0v1\0");
+    hash.update(&manifest);
+    let checkpoint =
+        StagingCheckpoint::from_content(ContentDigest::from_sha256(hash.finalize().into()));
     Ok(Catalog {
         configurations,
         resolutions,
         identities,
         links,
+        checkpoint,
     })
 }
 
@@ -297,7 +326,7 @@ pub(crate) fn insert_resolution(
     let digest = resolved.policy().digest().as_str().to_owned();
     let links = expected_links(&resolved);
     catalog.resolutions.push(resolved);
-    validate_revision_history(&catalog.resolutions).map_err(|error| {
+    validate_staged_registry(&catalog.resolutions).map_err(|error| {
         if error.code() == "REVISION_HISTORY_BUDGET" {
             ErrorCode::BudgetExceeded
         } else {

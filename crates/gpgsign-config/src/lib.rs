@@ -11,11 +11,13 @@ mod error;
 mod limits;
 mod mapping;
 mod policy;
+mod registry_history;
 mod resolution;
 mod revision_history;
 mod shape;
 
 pub use error::{ConfigError, Result};
+pub use registry_history::validate_staged_registry;
 pub use resolution::{ResolvedPolicy, ValidatedResolutionContext, resolve_policy};
 pub use revision_history::{
     MAX_REVISION_HISTORY_BYTES, MAX_REVISION_HISTORY_POLICIES, validate_revision_history,
