@@ -57,6 +57,7 @@ jobs:
           from pathlib import Path
           paths = [
               'contracts/sqlite/0001_initial.sql',
+              'contracts/sqlite/0002_staging.sql',
               'crates/gpgsign-state/tests/fixtures/pause-v1.json',
               'crates/gpgsign-config/tests/fixtures/configuration-policy-v1.json',
               'crates/gpgsign-config/tests/fixtures/policy-resolution-v1.json',
@@ -77,6 +78,8 @@ jobs:
               actual_hash = hashlib.sha256(checked_out).hexdigest()
               if name == paths[0] and actual_hash != migration_sha256:
                   raise SystemExit('Accepted migration checksum mismatch')
+              if name == paths[1] and actual_hash != 'ea093c2eb5436fbdaef8348f9f9670c0bc4b66344f88748971aa4a932e3f9987':
+                  raise SystemExit('Staging migration checksum mismatch')
               print(f'Exact contract bytes: {name}; {len(checked_out)} bytes; sha256:{actual_hash}')
       - name: Probe Windows Git path compatibility
         if: runner.os == 'Windows'

@@ -10,6 +10,7 @@ mod database;
 mod error;
 mod filesystem;
 mod model;
+mod staging;
 
 pub use error::{ErrorCode, Result, StateError};
 pub use model::{
@@ -19,7 +20,9 @@ pub use model::{
 pub const DATABASE_FILE_NAME: &str = "state.sqlite3";
 pub const LOCK_FILE_NAME: &str = "instance.lock";
 
-use gpgsign_domain::{OperationId, UtcSeconds};
+use database::StorageProfile;
+use gpgsign_config::{ResolvedPolicy, ValidatedConfiguration, ValidatedResolutionContext};
+use gpgsign_domain::{ConfigurationDigest, OperationId, PolicyRevisionId, UtcSeconds};
 use rusqlite::{Connection, TransactionBehavior};
 use std::{fmt, path::Path};
 
@@ -30,6 +33,7 @@ pub struct StateStore {
     files: filesystem::Files,
     runtime: RuntimeReport,
     blocked: bool,
+    profile: StorageProfile,
 }
 
 impl fmt::Debug for StateStore {
@@ -46,11 +50,27 @@ impl StateStore {
     /// overwritten or repaired. Creation failure may retain a partial file for
     /// diagnosis; retry must not silently adopt it.
     pub fn create(root: impl AsRef<Path>) -> Result<Self> {
+        Self::create_profile(root.as_ref(), StorageProfile::V1)
+    }
+
+    /// Explicitly create a new v2 staging store. Never upgrade an existing
+    /// file. Stored documents grant no enrollment, approval or dispatch rights.
+    pub fn create_staging(root: impl AsRef<Path>) -> Result<Self> {
+        Self::create_profile(root.as_ref(), StorageProfile::StagingV2)
+    }
+
+    fn create_profile(root: &Path, profile: StorageProfile) -> Result<Self> {
         database::check_build()?;
-        let files = filesystem::Files::create(root.as_ref())?;
+        let files = filesystem::Files::create(root)?;
         let connection = database::open_writer(&files.database_path())?;
         database::initialize(&connection)?;
-        let runtime = database::validate_database(&connection)?;
+        if profile == StorageProfile::StagingV2 {
+            database::initialize_staging(&connection)?;
+        }
+        let runtime = database::validate_database(&connection, profile)?;
+        if profile == StorageProfile::StagingV2 {
+            staging::load(&connection)?;
+        }
         audit::verify(&connection, Some(&AuditCheckpoint::genesis()))?;
         database::bound_writes(&connection)?;
         files.validate()?;
@@ -59,6 +79,7 @@ impl StateStore {
             files,
             runtime,
             blocked: false,
+            profile,
         })
     }
 
@@ -70,16 +91,39 @@ impl StateStore {
     /// `None` verifies internal consistency only. A nonzero checkpoint must be
     /// retained independently to detect loss/replacement of its audited prefix.
     pub fn open(root: impl AsRef<Path>, checkpoint: Option<&AuditCheckpoint>) -> Result<Self> {
+        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1)
+    }
+
+    /// Explicit v2 open, with full staging reconstruction before writer admission.
+    /// A v1 store is refused, never silently migrated.
+    pub fn open_staging(
+        root: impl AsRef<Path>,
+        checkpoint: Option<&AuditCheckpoint>,
+    ) -> Result<Self> {
+        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::StagingV2)
+    }
+
+    fn open_profile(
+        root: &Path,
+        checkpoint: Option<&AuditCheckpoint>,
+        profile: StorageProfile,
+    ) -> Result<Self> {
         database::check_build()?;
-        let files = filesystem::Files::open(root.as_ref())?;
+        let files = filesystem::Files::open(root)?;
         {
             let reader = database::open_reader(&files.database_path())?;
-            database::validate_database(&reader)?;
+            database::validate_database(&reader, profile)?;
+            if profile == StorageProfile::StagingV2 {
+                staging::load(&reader)?;
+            }
             audit::verify(&reader, checkpoint)?;
         }
         files.validate()?;
         let connection = database::open_writer(&files.database_path())?;
-        let runtime = database::validate_database(&connection)?;
+        let runtime = database::validate_database(&connection, profile)?;
+        if profile == StorageProfile::StagingV2 {
+            staging::load(&connection)?;
+        }
         audit::verify(&connection, checkpoint)?;
         database::bound_writes(&connection)?;
         files.validate()?;
@@ -88,6 +132,7 @@ impl StateStore {
             files,
             runtime,
             blocked: false,
+            profile,
         })
     }
 
@@ -134,6 +179,10 @@ impl StateStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let outcome = (|| {
+            if self.profile == StorageProfile::StagingV2 {
+                database::validate_database(&transaction, self.profile)?;
+                staging::load(&transaction)?;
+            }
             let head = audit::verify(&transaction, None)?;
             let request_digest = audit::request_digest(request)?;
             if let Some(receipt) = audit::receipt(&transaction, actor, request.operation_id())? {
@@ -183,6 +232,89 @@ impl StateStore {
                 other.map(|(receipt, _)| receipt)
             }
         }
+    }
+
+    /// Store normalized configuration as inert, content-addressed data.
+    /// Returns true for insertion, false for an exact replay.
+    pub fn stage_configuration(
+        &mut self,
+        configuration: &ValidatedConfiguration,
+        now: UtcSeconds,
+    ) -> Result<bool> {
+        self.stage_mutation(|connection| {
+            staging::insert_configuration(connection, configuration, now)
+        })
+    }
+
+    /// Resolve against the already staged configuration and retain the exact
+    /// context plus derived digest. All supplied claims remain untrusted.
+    pub fn stage_resolution(
+        &mut self,
+        context: &ValidatedResolutionContext,
+        now: UtcSeconds,
+    ) -> Result<bool> {
+        self.stage_mutation(|connection| staging::insert_resolution(connection, context, now))
+    }
+
+    pub fn staged_configuration(
+        &self,
+        digest: &ConfigurationDigest,
+    ) -> Result<Option<ValidatedConfiguration>> {
+        Ok(self.read_staging()?.configurations.remove(digest))
+    }
+
+    pub fn staged_resolution(&self, revision: &PolicyRevisionId) -> Result<Option<ResolvedPolicy>> {
+        Ok(self
+            .read_staging()?
+            .resolutions
+            .into_iter()
+            .find(|resolution| {
+                resolution.context().document()["policy_revision_id"].as_str()
+                    == Some(revision.as_str())
+            }))
+    }
+
+    fn require_staging(&self) -> Result<()> {
+        self.require_usable()?;
+        if self.profile != StorageProfile::StagingV2 {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        self.files.validate()?;
+        Ok(())
+    }
+
+    fn read_staging(&self) -> Result<staging::Catalog> {
+        self.require_staging()?;
+        database::validate_database(&self.connection, self.profile)?;
+        audit::verify(&self.connection, None)?;
+        staging::load(&self.connection)
+    }
+
+    fn stage_mutation(
+        &mut self,
+        operation: impl FnOnce(&Connection) -> Result<bool>,
+    ) -> Result<bool> {
+        self.require_staging()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let outcome = (|| {
+            database::validate_database(&transaction, self.profile)?;
+            audit::verify(&transaction, None)?;
+            let changed = operation(&transaction)?;
+            staging::load(&transaction)?;
+            Ok(changed)
+        })();
+        if matches!(outcome, Ok(true)) {
+            if transaction.commit().is_err() || !self.connection.is_autocommit() {
+                self.blocked = true;
+                return Err(ErrorCode::RecoveryRequired.into());
+            }
+        } else if transaction.rollback().is_err() || !self.connection.is_autocommit() {
+            self.blocked = true;
+            return Err(ErrorCode::RecoveryRequired.into());
+        }
+        outcome
     }
 
     fn require_usable(&self) -> Result<()> {

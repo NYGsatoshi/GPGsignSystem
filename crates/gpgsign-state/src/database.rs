@@ -11,6 +11,9 @@ use crate::{ErrorCode, Result, RuntimeReport, StateError};
 const MIGRATION: &str = include_str!("../../../contracts/sqlite/0001_initial.sql");
 const MIGRATION_HASH: &str =
     "sha256:25e0bfc6b451991ea50c67422817de6a64c55264b8c98eb0898a90b26db5abbb";
+const MIGRATION_V2: &str = include_str!("../../../contracts/sqlite/0002_staging.sql");
+const MIGRATION_V2_HASH: &str =
+    "sha256:ea093c2eb5436fbdaef8348f9f9670c0bc4b66344f88748971aa4a932e3f9987";
 const SQLITE_VERSION: i32 = 3_054_001;
 const SQLITE_SOURCE_ID: &str =
     "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76";
@@ -24,6 +27,30 @@ struct TrustedSchema {
 }
 
 static TRUSTED_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
+static TRUSTED_STAGING_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StorageProfile {
+    V1,
+    StagingV2,
+}
+
+impl StorageProfile {
+    fn version(self) -> i64 {
+        match self {
+            Self::V1 => 1,
+            Self::StagingV2 => 2,
+        }
+    }
+}
+
+pub(crate) fn initialize_staging(connection: &Connection) -> Result<()> {
+    if hash(MIGRATION_V2.as_bytes()).as_str() != MIGRATION_V2_HASH {
+        return Err(ErrorCode::SchemaMismatch.into());
+    }
+    connection.execute_batch(MIGRATION_V2)?;
+    Ok(())
+}
 
 fn hash(bytes: &[u8]) -> ContentDigest {
     ContentDigest::from_sha256(Sha256::digest(bytes).into())
@@ -248,13 +275,20 @@ fn transitions(connection: &Connection) -> Result<Vec<Value>> {
     Ok(result)
 }
 
-fn trusted_schema() -> Result<&'static TrustedSchema> {
-    TRUSTED_SCHEMA
+fn trusted_schema(profile: StorageProfile) -> Result<&'static TrustedSchema> {
+    let cache = match profile {
+        StorageProfile::V1 => &TRUSTED_SCHEMA,
+        StorageProfile::StagingV2 => &TRUSTED_STAGING_SCHEMA,
+    };
+    cache
         .get_or_init(|| {
             check_build()?;
             let memory = Connection::open_in_memory()?;
             configure(&memory)?;
             memory.execute_batch(MIGRATION)?;
+            if profile == StorageProfile::StagingV2 {
+                initialize_staging(&memory)?;
+            }
             let schema = schema(&memory)?;
             let digest = hash(
                 &canonicalize(&Value::Array(schema.clone()))
@@ -270,29 +304,41 @@ fn trusted_schema() -> Result<&'static TrustedSchema> {
         .map_err(|error| *error)
 }
 
-pub(crate) fn validate_database(connection: &Connection) -> Result<RuntimeReport> {
+pub(crate) fn validate_database(
+    connection: &Connection,
+    profile: StorageProfile,
+) -> Result<RuntimeReport> {
     check_build()?;
     check_settings(connection)?;
-    if pragma_integer(connection, "user_version")? != 1 {
+    if pragma_integer(connection, "user_version")? != profile.version() {
         return Err(ErrorCode::UnsupportedSchema.into());
     }
-    let expected = trusted_schema()?;
+    let expected = trusted_schema(profile)?;
     if schema(connection)? != expected.schema {
         return Err(ErrorCode::SchemaMismatch.into());
     }
     let mut statement = connection.prepare(
-        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 2",
+        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 3",
     )?;
     let mut rows = statement.query([])?;
-    let row = rows.next()?.ok_or(ErrorCode::SchemaMismatch)?;
-    let version: i64 = row.get(0)?;
-    let contract: String = row.get(1)?;
-    let applied = u64::try_from(row.get::<_, i64>(2)?).map_err(|_| ErrorCode::SchemaMismatch)?;
-    if version != 1
-        || contract != "gpgsignsystem.storage.v1"
-        || UtcSeconds::new(applied).is_err()
-        || rows.next()?.is_some()
-    {
+    for version in 1..=profile.version() {
+        let row = rows.next()?.ok_or(ErrorCode::SchemaMismatch)?;
+        let contract: String = row.get(1)?;
+        let expected_contract = if version == 1 {
+            "gpgsignsystem.storage.v1"
+        } else {
+            "gpgsignsystem.storage.v2-staging"
+        };
+        let applied =
+            u64::try_from(row.get::<_, i64>(2)?).map_err(|_| ErrorCode::SchemaMismatch)?;
+        if row.get::<_, i64>(0)? != version
+            || contract != expected_contract
+            || UtcSeconds::new(applied).is_err()
+        {
+            return Err(ErrorCode::SchemaMismatch.into());
+        }
+    }
+    if rows.next()?.is_some() {
         return Err(ErrorCode::SchemaMismatch.into());
     }
     let mut integrity = connection.prepare("PRAGMA integrity_check(1)")?;
@@ -329,6 +375,9 @@ pub(crate) fn validate_database(connection: &Connection) -> Result<RuntimeReport
         return Err(ErrorCode::UnsupportedSqlite.into());
     }
     Ok(RuntimeReport {
+        storage_version: profile.version() as u32,
+        staging_migration_digest: (profile == StorageProfile::StagingV2)
+            .then(|| hash(MIGRATION_V2.as_bytes())),
         sqlite_version: rusqlite::version().to_owned(),
         sqlite_source_id,
         migration_digest: hash(MIGRATION.as_bytes()),
