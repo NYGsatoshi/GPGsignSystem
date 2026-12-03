@@ -54,7 +54,7 @@ impl ManagedStore {
         create_private_file(&root.join("empty-config"), b"")?;
         create_private_file(&root.join("store-version"), MARKER)?;
         let lock = create_private_file(&root.join("store.lock"), b"")?;
-        lock.try_lock().map_err(|_| GitError::StoreBusy)?;
+        acquire_store_lock(&lock)?;
         Ok(Self {
             git_dir: root.join("objects.git"),
             root,
@@ -71,12 +71,12 @@ impl ManagedStore {
         let root = fs::canonicalize(path)?;
         check_private_directory(&root)?;
         require_bytes(&root.join("store-version"), MARKER)?;
-        require_bytes(&root.join("store.lock"), b"")?;
+        check_lock_metadata(&fs::symlink_metadata(root.join("store.lock"))?)?;
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
             .open(root.join("store.lock"))?;
-        lock.try_lock().map_err(|_| GitError::StoreBusy)?;
+        acquire_store_lock(&lock)?;
         let store = Self {
             git_dir: root.join("objects.git"),
             root,
@@ -465,6 +465,25 @@ fn create_private_file(path: &Path, bytes: &[u8]) -> Result<File> {
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(file)
+}
+
+fn check_lock_metadata(metadata: &fs::Metadata) -> Result<()> {
+    reject_link(metadata)?;
+    check_owner(metadata)?;
+    if !metadata.is_file() || metadata.len() != 0 {
+        return Err(GitError::InvalidStore);
+    }
+    Ok(())
+}
+
+fn acquire_store_lock(lock: &File) -> Result<()> {
+    lock.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => GitError::StoreBusy,
+        fs::TryLockError::Error(_) => GitError::Io,
+    })?;
+    // Windows locks also prevent reads through another handle in this process.
+    // A zero-length lock has no payload; inspect the acquired handle's metadata.
+    check_lock_metadata(&lock.metadata()?)
 }
 
 fn require_bytes(path: &Path, expected: &[u8]) -> Result<()> {

@@ -1,0 +1,63 @@
+Windows lock follow-up, 2026-12-03
+Commit: 879f43899df96bd610c7961f0e8aa215ae16ccabeb31c13c6a9c0febd8634432
+Rust run: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47069462292
+Windows job: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47069462292/job/144124838556
+
+The synthetic path diagnostic confirmed ordinary-path init success and a
+verbatim-path configuration-read failure. The corrected path adapter allowed
+all previous store-initialization failures to proceed. One exclusive-open test
+then returned Io instead of StoreBusy; 89 active Rust cases passed and 1 failed.
+Documentation, interoperability and release steps were skipped in that job.
+
+Observed probe output:
+2026-12-03T08:45:54.4616049Z {"diagnostic": "Synthetic Git path spelling; not product acceptance", "git_executable": "C:\\Program Files\\Git\\bin\\git.exe"}
+2026-12-03T08:45:54.4990876Z {"spelling": "ordinary", "returncode": 0, "failure": null, "stdout": "Initialized empty Git repository in C:/Users/runneradmin/AppData/Local/Temp/gpgsign-git-path-probe-ea81j8s4/objects.git/\n", "stdout_truncated": false, "stderr": "", "stderr_truncated": false}
+2026-12-03T08:45:54.5184663Z {"spelling": "verbatim", "returncode": 128, "failure": null, "stdout": "", "stdout_truncated": false, "stderr": "fatal: unknown error occurred while reading the configuration files\n", "stderr_truncated": false}
+
+Remaining failure excerpt (ANSI formatting removed):
+2026-12-03T08:47:04.9294969Z ---- isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock stdout ----
+2026-12-03T08:47:04.9295289Z
+2026-12-03T08:47:04.9295637Z thread 'isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock' (5656) panicked at crates\gpgsign-git\tests\read_engine.rs:183:5:
+2026-12-03T08:47:04.9296139Z assertion `left == right` failed
+2026-12-03T08:47:04.9296344Z   left: Io
+2026-12-03T08:47:04.9296499Z  right: StoreBusy
+2026-12-03T08:47:04.9297044Z note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-03T08:47:04.9297316Z
+2026-12-03T08:47:04.9297320Z
+2026-12-03T08:47:04.9297394Z failures:
+2026-12-03T08:47:04.9297638Z     isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock
+2026-12-03T08:47:04.9297857Z
+2026-12-03T08:47:04.9298082Z test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.67s
+2026-12-03T08:47:04.9298370Z
+2026-12-03T08:47:04.9314443Z error: test failed, to rerun pass `-p gpgsign-git --test read_engine`
+
+Targeted local verification after the lock-order correction:
+
+Windows lock admission follow-up: targeted Linux runtime test and both target lint checks.
+Actual subprocess output. Windows-target Clippy is not Windows execution evidence.
+Working directory: /workspace/scratch/993819eda35c/GPGsignSystem
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo fmt -p gpgsign-git
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo clippy -p gpgsign-git --all-targets --locked -- -D warnings
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.85s
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo test -p gpgsign-git --test read_engine --locked isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock -- --exact
+   Compiling gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.32s
+     Running tests/read_engine.rs (target/debug/build/gpgsign-git/b3ffe5cb7fc06a69/out/read_engine-b3ffe5cb7fc06a69)
+
+running 1 test
+test isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.59s
+
+Exit code: 0
+
+Command: /workspace/scratch/993819eda35c/toolchains/run-cargo clippy -p gpgsign-git --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings
+    Checking gpgsign-git v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-git)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.61s
+Exit code: 0

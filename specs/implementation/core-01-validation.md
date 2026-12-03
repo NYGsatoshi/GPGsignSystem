@@ -148,7 +148,23 @@ ordinary drive paths at the Git boundary. It rejects ambiguous or unsupported
 names instead of broadening the environment or disabling isolation. A separate
 synthetic Windows probe compares the two spellings on the actual runner.
 
-A new hosted run is required after the path correction. Check the exact current
+The [fourth hosted Rust run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47069462292)
+confirmed the diagnosis: ordinary-path initialization returned 0, while verbatim
+paths returned 128 with a configuration-read error. The corrected adapter let
+all prior initialization failures proceed. One remaining exclusive-open assertion
+received `Io` instead of `StoreBusy`, because the lock-file content read preceded
+nonblocking lock acquisition under Windows mandatory locking. The correction
+validates the empty regular file through metadata, acquires the lock, and checks
+the held handle without a separate content read. Only a genuine would-block
+result maps to `StoreBusy`; other locking I/O errors remain `Io`. The
+[lock follow-up](evidence/core-01/ci-windows-lock.txt) retains the observation and
+targeted validation. The existing contention test still requires `StoreBusy`
+and now also verifies reopening after release and rejection of a nonempty lock.
+It passed on Linux; formatting, Linux all-target Clippy and Windows-target
+all-target Clippy passed as well. These are targeted follow-up results, with
+native Windows runtime confirmation still required.
+
+A new hosted run is required after the lock correction. Check the exact current
 commit's Actions/checks and [PR #1](https://github.com/NYGsatoshi/GPGsignSystem/pull/1)
 for its outcome; the earlier failed Windows jobs remain failure evidence.
 Both workflows verify that checkout matches the immutable event revision and

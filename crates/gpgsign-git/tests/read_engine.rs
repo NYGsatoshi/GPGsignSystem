@@ -196,6 +196,15 @@ async fn isolated_sha1_store_has_exact_config_empty_hooks_and_exclusive_lock() {
             .unwrap_err(),
         GitError::StoreExists
     );
+    let path = fixture.store.path().to_owned();
+    drop(fixture.store);
+    let reopened = fixture.engine.open_store(&path).await.unwrap();
+    drop(reopened);
+    fs::write(path.join("store.lock"), b"unexpected payload").unwrap();
+    assert_eq!(
+        fixture.engine.open_store(&path).await.unwrap_err(),
+        GitError::InvalidStore
+    );
 }
 
 #[tokio::test]
