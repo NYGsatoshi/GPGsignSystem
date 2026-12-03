@@ -9,7 +9,7 @@ without receiving the private signing key. Automatic operation and explicit
 human approval are independently configurable.
 
 > Status: Rust foundation v0.3.0 in development, 2026-12-03.
-> A local contract CLI, managed Git inspection and durable pause-control libraries are implemented.
+> An offline contract/configuration CLI, managed Git inspection and durable pause-control libraries are implemented.
 > Signing, live approval, publication, the daemon and desktop UI remain future work.
 > The working name AgentSigner used during design refers to GPGsignSystem.
 
@@ -28,6 +28,11 @@ The [first CORE-03 increment](specs/implementation/core-03.md) adds daemon-owned
 SQLite storage, durable pause receipts and audit verification. It remains a
 library with a disposable demonstration; operational monitoring, approval,
 signing and service installation are not yet implemented.
+
+The [first AUTH-01 increment](specs/implementation/auth-01.md) adds strict JSON
+configuration normalization and effective-policy document validation. These
+checks prepare immutable documents for a future trusted host; they do not
+activate configuration, establish enrollment or authorize signing.
 
 ## Build the Rust foundation
 
@@ -53,6 +58,20 @@ The workspace now builds its pinned SQLite C source, so a supported native C
 compiler is required in addition to Rust. The example creates its own disposable
 directory; it does not connect to a running daemon or open a user's state database.
 See the [CORE-03 validation record](specs/implementation/core-03-validation.md).
+
+To check the synthetic configuration or policy without activating either:
+
+```sh
+cargo run --locked --bin gpgsign -- validate-config examples/config.valid.json
+cargo run --locked --bin gpgsign -- normalize-config examples/config.valid.json
+cargo run --locked --bin gpgsign -- validate-policy contracts/fixtures/effective-policy-v1.json
+```
+
+These commands accept strict JSON only, with a 1 MiB input limit. Configuration
+normalization returns canonical JSON without a trailing newline; validation
+returns a digest and explicit false authority/verification flags. Restricted
+YAML parsing, policy derivation and live configuration activation remain future
+work. See the [AUTH-01 validation record](specs/implementation/auth-01-validation.md).
 
 ## Example
 
@@ -98,6 +117,8 @@ Start at [the specification index](specs/README.md).
 | [Dependency review](specs/implementation/core-01-dependencies.md) | Exact versions, lockfile, source/license/advisory policy |
 | [Durable control](specs/implementation/core-03.md) | SQLite lifecycle, pause idempotency, verified audit and unsupported-state boundaries |
 | [SQLite dependency review](specs/implementation/core-03-dependencies.md) | Bundled SQLite build, connection configuration and additional dependency admission |
+| [Configuration and policy validation](specs/implementation/auth-01.md) | Immutable JSON staging, normalization, strict policy claims and offline CLI |
+| [Unicode data review](specs/implementation/auth-01-dependencies.md) | Pinned Unicode 15.0 full folding, provenance and unchanged external Cargo graph |
 
 ## Validate the specification contracts
 

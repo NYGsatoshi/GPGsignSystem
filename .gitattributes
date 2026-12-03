@@ -1,3 +1,6 @@
 # These inputs are compared or hashed as exact bytes, including on Windows.
 /contracts/sqlite/*.sql text eol=lf
 /crates/gpgsign-state/tests/fixtures/*.json text eol=lf
+/crates/gpgsign-config/tests/fixtures/*.json text eol=lf
+/crates/gpgsign-config/src/casefold.rs text eol=lf
+/crates/gpgsign-config/data/** text eol=lf

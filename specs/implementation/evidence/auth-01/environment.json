@@ -1,0 +1,32 @@
+{
+  "recorded_date": "2026-12-03",
+  "host_system": "Linux",
+  "host_release": "6.18.64",
+  "machine": "x86_64",
+  "libc": [
+    "glibc",
+    "2.41"
+  ],
+  "python": "3.12.16",
+  "python_unicode": "15.0.0",
+  "python_sqlite": "3.53.1",
+  "node": "v24.22.3",
+  "git": "git version 2.56.1",
+  "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "cargo_deny": "cargo-deny 0.22.2",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "base_commit": "f53023111329412004c4ba360eafddd23fc84824c239dc56a238233ca4ec60a0",
+  "base_tree": "f43aa498cd7063fe7d6aa4a83b0c12c906e5734456abe60a3c685e46ce9f8dfd",
+  "git_object_format": "sha256",
+  "rustsec_database_commit": "181bf75f2fc981102dbe7e47bd398bf2048cb57d",
+  "rustc_verbose": [
+    "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "binary: rustc",
+    "commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+    "commit-date: 2026-11-25",
+    "host: x86_64-unknown-linux-gnu",
+    "release: 1.100.1",
+    "LLVM version: 23.1.5"
+  ],
+  "application_sqlite": "3.54.1"
+}

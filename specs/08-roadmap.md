@@ -8,9 +8,12 @@ document contracts, a diagnostic CLI and managed-store Git reads. CORE-01 remain
 in progress because generic source ingestion and production storage/platform
 admission are not complete. The [first CORE-03 increment](implementation/core-03.md)
 implements SQLite lifecycle, durable pause/idempotency and audit verification;
-monitoring, intents and cross-store recovery remain unimplemented. Other product
-work packages remain unimplemented; no complete AT/ST product acceptance case is
-claimed.
+monitoring, intents and cross-store recovery remain unimplemented. The
+[first AUTH-01 increment](implementation/auth-01.md) adds offline JSON
+configuration normalization and effective-policy validation, including mode,
+identity, mapping and budget checks. Policy derivation, trusted activation,
+authenticated approval and all other product work packages remain unimplemented;
+no complete AT/ST product acceptance case is claimed.
 
 | Phase | Work package | Dependencies | Exit |
 |---|---|---|---|
