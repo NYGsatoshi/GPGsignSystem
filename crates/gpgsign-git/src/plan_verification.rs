@@ -1,0 +1,282 @@
+//! Plan-bound diagnostic verification. No operation authorization is issued.
+
+use gpgsign_config::ResolvedPolicy;
+use gpgsign_contracts::{
+    CommitAction, DcoMode, MessagePolicy, PlannedCommit, ValidatedSigningPlan,
+    ValidatedTransformDocument,
+};
+use gpgsign_domain::{ContentDigest, EndpointLocator, GitOid, PlanDigest, UtcSeconds};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::{Commit, GitError, GitLimits, PublicKeyring, Result, VerifiedCommit};
+
+/// One candidate pair, ordered exactly as the selected plan entries.
+#[derive(Clone, Debug)]
+pub struct CommitCandidate {
+    pub unsigned_oid: GitOid,
+    pub signed_oid: GitOid,
+}
+
+/// All facts are selected by the host. The plan and policy are still
+/// non-authorizing documents; this is not an approval or trusted registration.
+pub struct PlanVerificationRequest<'a> {
+    pub plan: &'a ValidatedSigningPlan,
+    pub policy: &'a ResolvedPolicy,
+    pub keyring: &'a PublicKeyring,
+    pub candidates: &'a [CommitCandidate],
+    pub now: UtcSeconds,
+}
+
+/// A diagnostic result from actual source/output objects and cryptography.
+/// It has no public constructor or deserializer and is not a dispatch permit.
+#[derive(Debug, Clone)]
+pub struct VerifiedPlanBatch {
+    plan_digest: PlanDigest,
+    context_digest: ContentDigest,
+    verified_at: UtcSeconds,
+    results: Vec<VerifiedPlanEntry>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VerifiedPlanEntry {
+    transform: ValidatedTransformDocument,
+    commit: VerifiedCommit,
+}
+
+impl VerifiedPlanBatch {
+    pub(crate) fn new(
+        request: &PlanVerificationRequest<'_>,
+        results: Vec<VerifiedPlanEntry>,
+    ) -> Self {
+        Self {
+            plan_digest: request.plan.digest().clone(),
+            context_digest: ContentDigest::from_sha256(
+                Sha256::digest(request.policy.context().canonical_bytes()).into(),
+            ),
+            verified_at: request.now,
+            results,
+        }
+    }
+
+    pub fn plan_digest(&self) -> &PlanDigest {
+        &self.plan_digest
+    }
+
+    pub fn context_digest(&self) -> &ContentDigest {
+        &self.context_digest
+    }
+
+    pub fn verified_at(&self) -> UtcSeconds {
+        self.verified_at
+    }
+
+    pub fn results(&self) -> &[VerifiedPlanEntry] {
+        &self.results
+    }
+}
+
+impl VerifiedPlanEntry {
+    pub(crate) fn new(transform: ValidatedTransformDocument, commit: VerifiedCommit) -> Self {
+        Self { transform, commit }
+    }
+
+    pub fn transform(&self) -> &ValidatedTransformDocument {
+        &self.transform
+    }
+
+    pub fn commit(&self) -> &VerifiedCommit {
+        &self.commit
+    }
+}
+
+pub(crate) fn check_plan(
+    request: &PlanVerificationRequest<'_>,
+    limits: &GitLimits,
+) -> Result<()> {
+    let plan = request.plan.document();
+    let context = request.policy.context().document();
+    let effective = request.policy.policy().document();
+    let configured = &effective["limits"];
+    let mismatch = GitError::PlanPolicyMismatch;
+    if plan.policy.digest != *request.policy.policy().digest()
+        || context["policy_revision_id"].as_str() != Some(plan.policy.revision_id.as_str())
+        || context["binding_id"].as_str() != Some(plan.binding_id.as_str())
+        || effective["mode"].as_str() != Some(plan.policy.mode.as_str())
+        || effective["dco_mode"].as_str() != Some(plan.dco.mode.as_str())
+        || effective["enrolled"].as_bool() != Some(true)
+    {
+        return Err(mismatch);
+    }
+    // This profile deliberately excludes effects needing a persisted prior
+    // mapping, credential registry, reuse disposition or independent consent.
+    if plan.base_oid != plan.source_anchor_oid
+        || plan.base_oid != plan.destination_anchor_oid
+        || !plan.destination.expected.is_absent()
+        || !matches!(plan.dco.mode, DcoMode::Disabled | DcoMode::Preserve)
+        || plan.message_policy != MessagePolicy::Preserve
+        || plan.commits.iter().any(|entry| entry.action != CommitAction::Rebuild)
+        || plan.source.credential_profile_id.is_some()
+        || plan.destination.credential_profile_id.is_some()
+    {
+        return Err(GitError::UnsupportedAdapter);
+    }
+    let source = &context["source_endpoint"];
+    let destination = &context["destination_endpoint"];
+    for (snapshot, repository, endpoint, revision, identity, transport, head, role) in [
+        (
+            source,
+            plan.source.repository_id.as_str(),
+            plan.source.endpoint_id.as_str(),
+            plan.source.endpoint_revision_id.as_str(),
+            plan.source.endpoint_identity.as_str(),
+            plan.source.transport,
+            plan.source.head_ref.as_str(),
+            "source_ref",
+        ),
+        (
+            destination,
+            plan.destination.repository_id.as_str(),
+            plan.destination.endpoint_id.as_str(),
+            plan.destination.endpoint_revision_id.as_str(),
+            plan.destination.endpoint_identity.as_str(),
+            plan.destination.transport,
+            plan.destination.head_ref.as_str(),
+            "destination_ref",
+        ),
+    ] {
+        if snapshot["value"].get("credentialRef").is_some() {
+            return Err(GitError::UnsupportedAdapter);
+        }
+        let locator = EndpointLocator::new(snapshot["value"]["url"].as_str().ok_or(mismatch)?)
+            .map_err(|_| mismatch)?;
+        if snapshot["repository_id"].as_str() != Some(repository)
+            || snapshot["endpoint_id"].as_str() != Some(endpoint)
+            || snapshot["revision_id"].as_str() != Some(revision)
+            || context[role].as_str() != Some(head)
+            || locator.canonical_identity() != identity
+            || locator.transport() != transport
+        {
+            return Err(mismatch);
+        }
+    }
+    let signer = &context["signing_profile"];
+    let primary = signer["value"]["fingerprint"].as_str().ok_or(mismatch)?;
+    let subkey = signer["value"]["signingSubkeyFingerprint"].as_str().unwrap_or(primary);
+    let identity = &context["identity_profile"];
+    if signer["profile_id"].as_str() != Some(plan.signing.profile_id.as_str())
+        || signer["revision_id"].as_str() != Some(plan.signing.profile_revision_id.as_str())
+        || primary != plan.signing.primary_fingerprint.as_str()
+        || subkey != plan.signing.signing_fingerprint.as_str()
+        || identity["profile_id"].as_str() != Some(plan.identity.profile_id.as_str())
+        || identity["revision_id"].as_str() != Some(plan.identity.profile_revision_id.as_str())
+        || identity["value"]["committer"]["name"].as_str() != Some(plan.identity.name.as_str())
+        || identity["value"]["committer"]["email"].as_str() != Some(plan.identity.email.as_str())
+    {
+        return Err(mismatch);
+    }
+    if request.now < plan.authorization.created_at
+        || request.now >= plan.authorization.expires_at
+        || plan.authorization.expires_at.as_u64() - plan.authorization.created_at.as_u64()
+            > effective["approval_expiration_seconds"].as_u64().ok_or(mismatch)?
+    {
+        return Err(GitError::PlanWindowInvalid);
+    }
+    let max_commits = configured["commitsPerPlan"].as_u64().ok_or(mismatch)?;
+    let max_plan = configured["planBytes"].as_u64().ok_or(mismatch)?;
+    let max_message = configured["commitMessageBytes"].as_u64().ok_or(mismatch)?;
+    if plan.eligible_source_oids.len() > limits.max_commits
+        || plan.eligible_source_oids.len() as u64 > max_commits
+        || request.plan.canonical_bytes().len() as u64 > max_plan
+        || plan.commits.iter().any(|entry| {
+            entry.source_message_b64.len() as u64 > max_message
+                || entry.output_message_b64.len() as u64 > max_message
+        })
+    {
+        return Err(GitError::BudgetExceeded);
+    }
+    if request.candidates.len() != plan.commits.len() {
+        return Err(GitError::InvalidSelection);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for candidate in request.candidates {
+        for oid in [&candidate.unsigned_oid, &candidate.signed_oid] {
+            oid.require_v1().map_err(|_| GitError::UnsupportedObjectFormat)?;
+        }
+        if !seen.insert(&candidate.signed_oid)
+            || candidate.signed_oid == plan.base_oid
+            || plan.eligible_source_oids.contains(&candidate.signed_oid)
+        {
+            return Err(GitError::CommitMetadataMismatch);
+        }
+    }
+    Ok(())
+}
+
+fn author_known(author: &[u8], allowed: &Value) -> bool {
+    // The commit parser already validated the name/email/date header. Match
+    // the exact name and email bytes, not just the email or a normalized name.
+    let mut parts = author.rsplitn(3, |byte| *byte == b' ');
+    let _ = parts.next();
+    let _ = parts.next();
+    let Some(person) = parts.next() else {
+        return false;
+    };
+    allowed.as_array().is_some_and(|entries| {
+        entries.iter().any(|entry| {
+            match (entry["name"].as_str(), entry["email"].as_str()) {
+                (Some(name), Some(email)) => {
+                    person == format!("{name} <{email}>").as_bytes()
+                }
+                _ => false,
+            }
+        })
+    })
+}
+
+pub(crate) fn check_source(
+    source: &Commit,
+    entry: &PlannedCommit,
+    policy: &ResolvedPolicy,
+) -> Result<()> {
+    if source.oid() != &entry.source_oid
+        || source.parents() != std::slice::from_ref(&entry.source_parent_oid)
+        || source.tree() != &entry.tree_oid
+        || source.author_bytes() != entry.source_author_b64.as_bytes()
+        || source.message_bytes() != entry.source_message_b64.as_bytes()
+    {
+        return Err(GitError::CommitMetadataMismatch);
+    }
+    if policy.policy().document()["require_known_author"].as_bool() == Some(true)
+        && !author_known(
+            source.author_bytes(),
+            &policy.context().document()["identity_profile"]["value"]["allowedAuthors"],
+        )
+    {
+        return Err(GitError::PlanPolicyMismatch);
+    }
+    Ok(())
+}
+
+pub(crate) fn check_output(
+    commit: &Commit,
+    transform: &ValidatedTransformDocument,
+) -> Result<()> {
+    let expected = transform.document();
+    let committer = format!(
+        "{} <{}> {} {}",
+        expected.identity.name,
+        expected.identity.email,
+        expected.committer_time.as_u64(),
+        expected.committer_timezone,
+    );
+    if commit.tree() != &expected.tree_oid
+        || commit.parents() != expected.parent_oids.as_slice()
+        || commit.author_bytes() != expected.output_author_b64.as_bytes()
+        || commit.committer_bytes() != committer.as_bytes()
+        || commit.message_bytes() != expected.output_message_b64.as_bytes()
+    {
+        return Err(GitError::CommitMetadataMismatch);
+    }
+    Ok(())
+}

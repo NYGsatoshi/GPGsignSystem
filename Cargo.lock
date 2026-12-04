@@ -270,6 +270,7 @@ version = "0.3.0"
 dependencies = [
  "base64",
  "gpgsign-config",
+ "gpgsign-contracts",
  "gpgsign-domain",
  "process-wrap",
  "rustix",

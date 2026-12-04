@@ -87,13 +87,26 @@ def main():
     env = os.environ.copy()
     env["GPGSIGN_TEST_GPG"] = str(executable)
     env["GPGSIGN_TEST_GPG_SHA256"] = "sha256:" + digest
-    for case in ("native_public_only_verification", "native_signed_commit_verification"):
-        subprocess.run(
+    for case in (
+        "native_public_only_verification",
+        "native_signed_commit_verification",
+        "native_plan_batch_verification",
+    ):
+        # Cargo can exit zero when an exact filter matches zero tests.
+        # Require evidence of the named test and exactly one active success.
+        result = subprocess.run(
             ["cargo", "test", "--locked", "-p", "gpgsign-git", "--test",
              "openpgp_native", "--", "--ignored", "--exact",
              case, "--nocapture"],
-            cwd=ROOT, env=env, check=True, timeout=180,
+            cwd=ROOT, env=env, check=False, timeout=180,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace",
         )
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        if (f"test {case} ... ok" not in result.stdout
+                or "test result: ok. 1 passed; 0 failed; 0 ignored;" not in result.stdout):
+            raise SystemExit(f"Mandatory native test was not executed successfully: {case}")
 
 
 if __name__ == "__main__":

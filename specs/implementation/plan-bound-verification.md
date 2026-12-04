@@ -1,0 +1,69 @@
+# CORE-02 — plan-bound initial-batch diagnostic verification
+
+Status: implementation increment, not activation, authorization or release
+qualification. See the [signed-object verifier](git-signed-commit-verification.md)
+and [normative plan contract](../phase-0/02-approval-digest.md).
+
+The new `GitEngine::verify_plan_batch` API takes a validated plan, resolved
+policy, exact public export, ordered unsigned/signed candidate OID pairs
+and a caller-supplied current time. It does not accept caller-created
+success records or an asserted prior signed parent.
+
+The initial supported profile is deliberately restricted to an absent
+destination and both anchors equal to the fixed base, rebuild actions,
+message preservation, DCO Disabled/Preserve, and no credential profile
+references. The credential alias-to-ID mapping needs the future trusted
+registry; an existing destination needs a verified prior durable mapping;
+reuse and DCO RequireExisting/AttestOnApproval need additional checks. These
+cases are explicitly refused instead of treated as supported. A claim of
+destination absence or enrollment is not a fresh remote observation.
+
+The plan/policy check matches the binding, exact effective digest and
+revision, mode and DCO mode, both endpoint identities/IDs/revisions and
+refs, signing profile/revision/fingerprints, and identity profile/revision
+and committer. It checks the supplied time against the exclusive expiry
+and policy duration. The canonical plan byte limit, selected and complete
+eligible range count, and selected message byte limits are checked. The
+engine's admitted Git limits and a whole-batch deadline remain in force.
+Other operational policy limits (including disk reservations, external
+transport, provider-specific isolation, IPC and authenticated control)
+remain admission/dispatch requirements, not claims of this diagnostic.
+
+Under one managed-store operation lock and shared object budget, the engine
+reads and rehashes the base and the complete eligible chain, including the
+unselected suffix. Each selected source must match its planned tree, sole
+parent, author and message. When required by policy, the exact name/email
+bytes must be in the selected identity's author allowlist. Tree/blob closure
+is verified through the existing bounded Git adapter. For each candidate,
+the actual destination parent is the base or the immediately preceding
+successful signed result. The existing transform resolver binds that parent
+to the exact planned fields. Both output objects are rehashed; their
+byte-exact unsigned preflight and signature header are checked by the
+existing verifier. Tree, single parent, author, committer (name, email,
+time and timezone) and message must match the resolved transform before
+native GnuPG verifies the actual signature. No partial batch evidence is
+returned on failure.
+
+The opaque diagnostic result retains the plan digest, context hash,
+supplied verification time, and ordered pairs of validated transform
+documents and actual signature/object evidence. It is not a successful
+canonical verification record; qualification of executable versions and
+configuration artifact hashes, authenticated admission of the verifier
+profile, trusted time, durable approval, manual holds, revocation,
+snapshot freshness and operation fencing remain required. The source ref
+is not reobserved remotely, and earlier base ancestry is not inspected.
+No write, ref change, key access, signing operation or publication occurs
+in the production API.
+
+## Verification
+
+The mandatory native integration test uses the existing real, disposable
+signed-commit vector. Its actual source differs from the output committer;
+an additional unselected child tests inspection of the complete source
+chain. The test verifies a one-entry selected prefix and rejects a matching
+wire document with false source bytes, wrong output date, wrong policy
+revision, destination ref, committer, expired window, credential reference,
+unrelated suffix, unknown author or absent candidate. This establishes
+the initial diagnostic path, not multi-commit positive batch qualification,
+large-repository performance or product acceptance. The CI driver explicitly
+requires a passing named native test, not a successful zero-test filter.

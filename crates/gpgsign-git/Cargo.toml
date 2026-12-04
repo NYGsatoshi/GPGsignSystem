@@ -11,8 +11,10 @@ description = "Bounded read-only Git inspection in isolated managed stores"
 [dependencies]
 base64.workspace = true
 gpgsign-config.workspace = true
+gpgsign-contracts.workspace = true
 gpgsign-domain.workspace = true
 process-wrap.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tempfile.workspace = true
@@ -21,7 +23,6 @@ tempfile.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

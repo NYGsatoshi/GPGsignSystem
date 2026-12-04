@@ -17,12 +17,17 @@ fn fixture() -> Value {
 }
 
 fn policy(fixture: &Value) -> ResolvedPolicy {
+    policy_with(fixture, |_| {})
+}
+
+fn policy_with(fixture: &Value, edit: impl FnOnce(&mut Value)) -> ResolvedPolicy {
     let mut value: Value = serde_json::from_slice(include_bytes!(
         "../../gpgsign-config/tests/fixtures/policy-resolution-config-v1.json"
     ))
     .unwrap();
     value["signingProfiles"][0]["fingerprint"] = fixture["primary"].clone();
     value["signingProfiles"][0]["signingSubkeyFingerprint"] = fixture["signer"].clone();
+    edit(&mut value);
     let config = ValidatedConfiguration::from_json(&serde_json::to_vec(&value).unwrap()).unwrap();
     let document = config.document();
     let repository = &document["repositories"][0];
@@ -350,5 +355,232 @@ async fn native_signed_commit_verification() {
             GitError::OpenPgpSignatureRejected
         );
     }
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
+
+fn batch_policy(fixture: &Value, allowed: bool) -> ResolvedPolicy {
+    policy_with(fixture, |value| {
+        let identity = &mut value["identityProfiles"][0];
+        identity["committer"] = json!({
+            "name": "Synthetic Committer",
+            "email": "committer@example.invalid"
+        });
+        identity["allowedAuthors"] = json!([{
+            "name": if allowed { "Synthetic Author" } else { "Other Author" },
+            "email": "author@example.invalid"
+        }]);
+    })
+}
+
+fn batch_plan(
+    policy: &ResolvedPolicy,
+    base: &gpgsign_domain::GitOid,
+    source: &gpgsign_domain::GitOid,
+    suffix: &gpgsign_domain::GitOid,
+    tree: &gpgsign_domain::GitOid,
+    message: &[u8],
+    now: UtcSeconds,
+) -> Value {
+    let mut plan: Value =
+        serde_json::from_slice(include_bytes!("../../../contracts/fixtures/plan-v1.json")).unwrap();
+    let context = policy.context().document();
+    for (role, name) in [("source", "source_endpoint"), ("destination", "destination_endpoint")] {
+        let snapshot = &context[name];
+        plan[role] = json!({
+            "repository_id": snapshot["repository_id"],
+            "endpoint_id": snapshot["endpoint_id"],
+            "endpoint_revision_id": snapshot["revision_id"],
+            "endpoint_identity": snapshot["value"]["url"],
+            "transport": "https",
+            "credential_profile_id": null,
+            "ref": context[format!("{role}_ref")],
+        });
+    }
+    plan["destination"]["expected"] = json!({"kind": "absent"});
+    plan["binding_id"] = context["binding_id"].clone();
+    for field in ["base_oid", "source_anchor_oid", "destination_anchor_oid"] {
+        plan[field] = json!(base);
+    }
+    plan["observed_source_head_oid"] = json!(suffix);
+    plan["selected_source_head_oid"] = json!(source);
+    plan["eligible_source_oids"] = json!([source, suffix]);
+    let author = STANDARD.encode(b"Synthetic Author <author@example.invalid> 1700000000 +0000");
+    let message = STANDARD.encode(message);
+    plan["commits"] = json!([{
+        "source_oid": source,
+        "source_parent_oid": base,
+        "tree_oid": tree,
+        "destination_parent": {"kind": "anchor"},
+        "source_author_b64": author,
+        "output_author_b64": author,
+        "source_message_b64": message,
+        "output_message_b64": message,
+        "committer_time": 1700000000,
+        "committer_timezone": "+0000",
+        "action": "rebuild",
+        "reuse_oid": null,
+    }]);
+    let signing = &context["signing_profile"];
+    plan["signing"] = json!({
+        "profile_id": signing["profile_id"],
+        "profile_revision_id": signing["revision_id"],
+        "format": "openpgp",
+        "primary_fingerprint": signing["value"]["fingerprint"],
+        "signing_fingerprint": signing["value"]["signingSubkeyFingerprint"],
+    });
+    let identity = &context["identity_profile"];
+    plan["identity"] = json!({
+        "profile_id": identity["profile_id"],
+        "profile_revision_id": identity["revision_id"],
+        "name": identity["value"]["committer"]["name"],
+        "email": identity["value"]["committer"]["email"],
+    });
+    plan["policy"] = json!({
+        "revision_id": context["policy_revision_id"],
+        "digest": policy.policy().digest(),
+        "mode": "ManualApproval",
+    });
+    plan["authorization"]["created_at"] = json!(now.as_u64() - 60);
+    plan["authorization"]["expires_at"] = json!(now.as_u64() + 600);
+    plan
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_plan_batch_verification() {
+    use gpgsign_contracts::ValidatedSigningPlan;
+    use gpgsign_git::{CommitCandidate, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit};
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/openpgp-git-commit-v1.json")).unwrap();
+    let resolved = batch_policy(&fixture, true);
+    let ring = PublicKeyring::from_export(
+        &decode_field(&fixture, "public_export_b64"),
+        &digest(&fixture, "public_export_sha256"),
+    )
+    .unwrap();
+    let executable = std::env::var_os("GPGSIGN_TEST_GPG").expect("explicit diagnostic GnuPG");
+    let pin = ContentDigest::parse(&std::env::var("GPGSIGN_TEST_GPG_SHA256").unwrap()).unwrap();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("gpgsign plan verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().unwrap();
+    let verifier = OpenPgpVerifier::new(executable, &pin, scratch.path()).unwrap();
+    let git = fixture_git();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = engine.create_store(&control).await.unwrap();
+    let tree = write_object(&git, &control, "tree", b"");
+    let base = write_object(&git, &control, "commit", &decode_field(&fixture, "parent_b64"));
+    let first = &fixture["cases"][0];
+    let unsigned = decode_field(first, "unsigned_b64");
+    let signed = decode_field(first, "signed_b64");
+    let unsigned_oid = write_object(&git, &control, "commit", &unsigned);
+    let signed_oid = write_object(&git, &control, "commit", &signed);
+    // The source differs in its committer. Only the planned output matches
+    // the public fixture's real signature, so this is a genuine transformation.
+    let source_bytes = String::from_utf8(unsigned.clone()).unwrap()
+        .replace("committer Synthetic Committer", "committer Source Committer");
+    let source = write_object(&git, &control, "commit", source_bytes.as_bytes());
+    assert_ne!(source, unsigned_oid);
+    let suffix_bytes = source_bytes
+        .replace(&format!("parent {}", base.hex()), &format!("parent {}", source.hex()))
+        .replace("no final newline", "unselected suffix");
+    let suffix = write_object(&git, &control, "commit", suffix_bytes.as_bytes());
+    let now = UtcSeconds::new(
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
+    ).unwrap();
+    let data = batch_plan(&resolved, &base, &source, &suffix, &tree, b"no final newline", now);
+    let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
+    let candidates = [CommitCandidate { unsigned_oid, signed_oid }];
+    let request = PlanVerificationRequest {
+        plan: &plan,
+        policy: &resolved,
+        keyring: &ring,
+        candidates: &candidates,
+        now,
+    };
+    let result = engine.verify_plan_batch(&store, &verifier, request).await.unwrap();
+    assert_eq!(result.plan_digest(), plan.digest());
+    assert_eq!(result.verified_at(), now);
+    assert_eq!(result.results().len(), 1);
+    let entry = &result.results()[0];
+    assert_eq!(entry.transform().document().source_oid, source);
+    assert_eq!(entry.transform().document().parent_oids, [base.clone()]);
+    assert_eq!(entry.commit().signed_oid(), &candidates[0].signed_oid);
+    assert_eq!(entry.commit().signature().payload_digest(), &digest(first, "payload_sha256"));
+
+    // Valid document shape is insufficient for any of these substitutions.
+    let mut wrong_policy = data.clone();
+    wrong_policy["policy"]["revision_id"] = json!("00000000-0000-4000-8000-000000000099");
+    let mut wrong_source = data.clone();
+    wrong_source["commits"][0]["source_message_b64"] = json!(STANDARD.encode(b"changed"));
+    wrong_source["commits"][0]["output_message_b64"] = wrong_source["commits"][0]["source_message_b64"].clone();
+    let mut wrong_output = data.clone();
+    wrong_output["commits"][0]["committer_time"] = json!(1700000001);
+    let mut wrong_suffix = data.clone();
+    let unrelated = write_object(&git, &control, "commit", &decode_field(&fixture["cases"][1], "unsigned_b64"));
+    wrong_suffix["observed_source_head_oid"] = json!(unrelated);
+    wrong_suffix["eligible_source_oids"][1] = json!(unrelated);
+    let mut wrong_route = data.clone();
+    wrong_route["destination"]["ref"] = json!("refs/heads/fix/other");
+    let mut wrong_identity = data.clone();
+    wrong_identity["identity"]["name"] = json!("Other Committer");
+    let mut expired = data.clone();
+    expired["authorization"]["expires_at"] = json!(now);
+    let mut credential = data.clone();
+    credential["destination"]["credential_profile_id"] = json!("00000000-0000-4000-8000-000000000099");
+    for (bad, expected) in [
+        (wrong_policy, GitError::PlanPolicyMismatch),
+        (wrong_source, GitError::CommitMetadataMismatch),
+        (wrong_output, GitError::CommitMetadataMismatch),
+        (wrong_suffix, GitError::HistoryNotLinear),
+        (wrong_route, GitError::PlanPolicyMismatch),
+        (wrong_identity, GitError::PlanPolicyMismatch),
+        (expired, GitError::PlanWindowInvalid),
+        (credential, GitError::UnsupportedAdapter),
+    ] {
+        let bad = ValidatedSigningPlan::from_value(bad).unwrap();
+        assert_eq!(
+            engine.verify_plan_batch(&store, &verifier, PlanVerificationRequest {
+                plan: &bad,
+                policy: &resolved,
+                keyring: &ring,
+                candidates: &candidates,
+                now,
+            }).await.unwrap_err(),
+            expected
+        );
+    }
+    let denied = batch_policy(&fixture, false);
+    // Use a matching policy digest, not a deliberately stale policy document.
+    let denied_plan = ValidatedSigningPlan::from_value(batch_plan(
+        &denied, &base, &source, &suffix, &tree, b"no final newline", now,
+    )).unwrap();
+    assert_eq!(
+        engine.verify_plan_batch(&store, &verifier, PlanVerificationRequest {
+            plan: &denied_plan,
+            policy: &denied,
+            keyring: &ring,
+            candidates: &candidates,
+            now,
+        }).await.unwrap_err(),
+        GitError::PlanPolicyMismatch
+    );
+    assert_eq!(
+        engine.verify_plan_batch(&store, &verifier, PlanVerificationRequest {
+            plan: &plan,
+            policy: &resolved,
+            keyring: &ring,
+            candidates: &[],
+            now,
+        }).await.unwrap_err(),
+        GitError::InvalidSelection
+    );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
