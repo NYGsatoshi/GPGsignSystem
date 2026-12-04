@@ -219,7 +219,13 @@ impl OpenPgpVerifier {
         let mut verify = self.command(&home)?;
         // These filenames are fixed by the adapter and resolved in its
         // fresh, explicitly selected working directory.
-        verify.args(["--status-fd", "1", "--verify", "signature.bin", "payload.bin"]);
+        verify.args([
+            "--status-fd",
+            "1",
+            "--verify",
+            "signature.bin",
+            "payload.bin",
+        ]);
         let output = run_bounded(verify, None, MAX_SIGNATURE_BYTES, 256 * 1024).await?;
         if !output.status.success() {
             return Err(GitError::OpenPgpSignatureRejected);
