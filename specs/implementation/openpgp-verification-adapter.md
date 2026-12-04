@@ -70,3 +70,23 @@ keyrings, inherited configuration or process flags are accepted. The
 fixture-only Windows probe requires a successful home-relative lookup
 with the expected full fingerprints; the native Rust cryptographic test
 remains mandatory.
+
+The first basename-only correction still failed on the MSYS build: its
+diagnostic resolved the Win32 home argument as a path beneath `/tmp`.
+See [second diagnostic run](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47343360454).
+The next correction sets the child's OS working directory to the validated
+private home and explicitly passes the fixed `--homedir .` and
+`--keyring public.gpg`. No user-supplied path is interpolated into these
+arguments. The mandatory probe now exercises this exact combination; earlier
+variants remain diagnostic comparisons. A local GnuPG 2.4.7 invocation in a
+disposable directory containing spaces successfully listed both fingerprints
+and verified the existing public-only signature with this form.
+
+A separate Ubuntu read-engine run on the basename-only revision failed once
+when reopening the managed store immediately after dropping its owner. The
+same PR-preview test passed. On Unix an inherited duplicate of a locked file
+description can defer close-based lock release. The store now explicitly
+unlocks on normal owner drop (the OS close remains the fallback); a deterministic
+Unix test retains a duplicate file handle to exercise this behavior. This is
+a targeted mitigation of that failure mode, not proof of the intermittent
+runner failure's cause. Exclusive acquisition is unchanged.

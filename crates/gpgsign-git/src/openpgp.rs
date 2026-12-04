@@ -286,8 +286,9 @@ impl OpenPgpVerifier {
         }
         command.env("LC_ALL", "C").env("LANG", "C").env("TZ", "UTC");
         command
-            .args(["--no-options", "--homedir"])
-            .arg(&home_arg)
+            // The OS selects the already validated private directory.
+            // A fixed dot avoids passing a Win32 path to an MSYS GnuPG.
+            .args(["--no-options", "--homedir", "."])
             .args([
                 "--batch",
                 "--no-tty",

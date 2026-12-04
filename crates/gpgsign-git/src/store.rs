@@ -29,6 +29,16 @@ pub struct ManagedStore {
     pub(crate) operation: tokio::sync::Mutex<()>,
 }
 
+#[cfg(unix)]
+impl Drop for ManagedStore {
+    fn drop(&mut self) {
+        // flock is tied to an open file description. A concurrent fork can
+        // briefly retain a duplicate until exec; release explicitly once
+        // the owning store (and all borrows) have ended.
+        let _ = self._lock.unlock();
+    }
+}
+
 impl ManagedStore {
     pub fn path(&self) -> &Path {
         &self.root
@@ -501,4 +511,30 @@ fn require_bytes(path: &Path, expected: &[u8]) -> Result<()> {
         return Err(GitError::InvalidStore);
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod lock_release_tests {
+    use super::*;
+
+    #[test]
+    fn normal_drop_unlocks_even_if_a_duplicate_description_survives() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache");
+        let store = ManagedStore::prepare(&path).unwrap();
+        let duplicate = store._lock.try_clone().unwrap();
+        let contender = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path.join("store.lock"))
+            .unwrap();
+        assert!(matches!(
+            contender.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(store);
+        contender.try_lock().unwrap();
+        contender.unlock().unwrap();
+        drop(duplicate);
+    }
 }

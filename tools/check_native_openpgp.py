@@ -22,7 +22,7 @@ def probe_windows(executable):
         (ROOT / "crates/gpgsign-git/tests/fixtures/openpgp-detached-v1.json")
         .read_text(encoding="utf-8")
     )
-    for mode in ("native", "slash", "home-relative"):
+    for mode in ("native", "slash", "home-relative", "cwd-relative"):
         with tempfile.TemporaryDirectory(prefix="gpgsign-probe-") as directory:
             home = Path(directory).resolve(strict=True)
             ring = home / "public.gpg"
@@ -37,11 +37,12 @@ def probe_windows(executable):
             if "SystemRoot" in os.environ:
                 env["SystemRoot"] = os.environ["SystemRoot"]
             args = [
-                str(executable), "--no-options", "--homedir", render(home),
+                str(executable), "--no-options", "--homedir",
+                "." if mode == "cwd-relative" else render(home),
                 "--batch", "--no-tty", "--no-autostart", "--disable-dirmngr",
                 "--no-auto-key-retrieve", "--no-auto-key-import", "--no-auto-key-locate",
                 "--no-default-keyring", "--keyring",
-                "public.gpg" if mode == "home-relative" else render(ring),
+                "public.gpg" if mode in ("home-relative", "cwd-relative") else render(ring),
                 "--trust-model", "always", "--no-auto-check-trustdb",
                 "--weak-digest", "SHA1", "--with-colons", "--with-fingerprint",
                 "--with-subkey-fingerprint", "--list-keys", fixture["primary"],
@@ -53,14 +54,14 @@ def probe_windows(executable):
             print(f"Synthetic Windows provider path probe ({mode}): exit={result.returncode}", flush=True)
             print(repr(result.stdout[:8192]), flush=True)
             print(repr(result.stderr[:8192]), flush=True)
-            if mode == "home-relative":
+            if mode == "cwd-relative":
                 # The compatibility regression gate is mandatory. Absolute-path
                 # cases are diagnostics; they may succeed with another build.
                 if result.returncode != 0 or any(
                     fixture[name].encode("ascii") not in result.stdout
                     for name in ("primary", "signer")
                 ):
-                    raise SystemExit("Home-relative public keyring probe failed")
+                    raise SystemExit("Private-CWD public keyring probe failed")
 
 
 def main():
