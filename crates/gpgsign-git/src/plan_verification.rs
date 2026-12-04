@@ -90,10 +90,7 @@ impl VerifiedPlanEntry {
     }
 }
 
-pub(crate) fn check_plan(
-    request: &PlanVerificationRequest<'_>,
-    limits: &GitLimits,
-) -> Result<()> {
+pub(crate) fn check_plan(request: &PlanVerificationRequest<'_>, limits: &GitLimits) -> Result<()> {
     let plan = request.plan.document();
     let context = request.policy.context().document();
     let effective = request.policy.policy().document();
@@ -115,7 +112,10 @@ pub(crate) fn check_plan(
         || !plan.destination.expected.is_absent()
         || !matches!(plan.dco.mode, DcoMode::Disabled | DcoMode::Preserve)
         || plan.message_policy != MessagePolicy::Preserve
-        || plan.commits.iter().any(|entry| entry.action != CommitAction::Rebuild)
+        || plan
+            .commits
+            .iter()
+            .any(|entry| entry.action != CommitAction::Rebuild)
         || plan.source.credential_profile_id.is_some()
         || plan.destination.credential_profile_id.is_some()
     {
@@ -162,7 +162,9 @@ pub(crate) fn check_plan(
     }
     let signer = &context["signing_profile"];
     let primary = signer["value"]["fingerprint"].as_str().ok_or(mismatch)?;
-    let subkey = signer["value"]["signingSubkeyFingerprint"].as_str().unwrap_or(primary);
+    let subkey = signer["value"]["signingSubkeyFingerprint"]
+        .as_str()
+        .unwrap_or(primary);
     let identity = &context["identity_profile"];
     if signer["profile_id"].as_str() != Some(plan.signing.profile_id.as_str())
         || signer["revision_id"].as_str() != Some(plan.signing.profile_revision_id.as_str())
@@ -178,7 +180,9 @@ pub(crate) fn check_plan(
     if request.now < plan.authorization.created_at
         || request.now >= plan.authorization.expires_at
         || plan.authorization.expires_at.as_u64() - plan.authorization.created_at.as_u64()
-            > effective["approval_expiration_seconds"].as_u64().ok_or(mismatch)?
+            > effective["approval_expiration_seconds"]
+                .as_u64()
+                .ok_or(mismatch)?
     {
         return Err(GitError::PlanWindowInvalid);
     }
@@ -201,7 +205,8 @@ pub(crate) fn check_plan(
     let mut seen = std::collections::BTreeSet::new();
     for candidate in request.candidates {
         for oid in [&candidate.unsigned_oid, &candidate.signed_oid] {
-            oid.require_v1().map_err(|_| GitError::UnsupportedObjectFormat)?;
+            oid.require_v1()
+                .map_err(|_| GitError::UnsupportedObjectFormat)?;
         }
         if !seen.insert(&candidate.signed_oid)
             || candidate.signed_oid == plan.base_oid
@@ -223,14 +228,12 @@ fn author_known(author: &[u8], allowed: &Value) -> bool {
         return false;
     };
     allowed.as_array().is_some_and(|entries| {
-        entries.iter().any(|entry| {
-            match (entry["name"].as_str(), entry["email"].as_str()) {
-                (Some(name), Some(email)) => {
-                    person == format!("{name} <{email}>").as_bytes()
-                }
+        entries.iter().any(
+            |entry| match (entry["name"].as_str(), entry["email"].as_str()) {
+                (Some(name), Some(email)) => person == format!("{name} <{email}>").as_bytes(),
                 _ => false,
-            }
-        })
+            },
+        )
     })
 }
 
@@ -258,10 +261,7 @@ pub(crate) fn check_source(
     Ok(())
 }
 
-pub(crate) fn check_output(
-    commit: &Commit,
-    transform: &ValidatedTransformDocument,
-) -> Result<()> {
+pub(crate) fn check_output(commit: &Commit, transform: &ValidatedTransformDocument) -> Result<()> {
     let expected = transform.document();
     let committer = format!(
         "{} <{}> {} {}",

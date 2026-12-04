@@ -9,7 +9,8 @@ use tokio::time::timeout;
 
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, LinearRange, ManagedStore,
-    OpenPgpVerifier, PlanVerificationRequest, Result, TrustedGit, VerifiedCommit, VerifiedPlanBatch,
+    OpenPgpVerifier, PlanVerificationRequest, Result, TrustedGit, VerifiedCommit,
+    VerifiedPlanBatch,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{VerifiedPlanEntry, check_output, check_plan, check_source},
@@ -266,21 +267,24 @@ impl GitEngine {
         let seconds = request.policy.policy().document()["limits"]["operationTimeoutSeconds"]
             .as_u64()
             .ok_or(GitError::PlanPolicyMismatch)?;
-        let deadline = self.limits.operation_timeout.min(std::time::Duration::from_secs(seconds));
+        let deadline = self
+            .limits
+            .operation_timeout
+            .min(std::time::Duration::from_secs(seconds));
         timeout(deadline, async {
             store.validate(&self.limits)?;
             let plan = request.plan.document();
             let mut budget = ObjectBudget::default();
-            let base = self.commit_internal(store, &plan.base_oid, &mut budget).await?;
+            let base = self
+                .commit_internal(store, &plan.base_oid, &mut budget)
+                .await?;
             let mut trees = vec![base.tree().clone()];
             let mut parent = plan.base_oid.clone();
             // Inspect the entire observed source range, including the suffix
             // beyond the selected prefix, rather than trusting claimed OIDs.
             for (index, oid) in plan.eligible_source_oids.iter().enumerate() {
                 let source = self.commit_internal(store, oid, &mut budget).await?;
-                if source.parents() != std::slice::from_ref(&parent)
-                    || oid == &plan.base_oid
-                {
+                if source.parents() != std::slice::from_ref(&parent) || oid == &plan.base_oid {
                     return Err(GitError::HistoryNotLinear);
                 }
                 if let Some(entry) = plan.commits.get(index) {
@@ -293,22 +297,28 @@ impl GitEngine {
             let mut parent = plan.destination_anchor_oid.clone();
             let mut results = Vec::with_capacity(request.candidates.len());
             for (index, candidate) in request.candidates.iter().enumerate() {
-                let transform = request.plan.resolve_transform(index, &parent)
+                let transform = request
+                    .plan
+                    .resolve_transform(index, &parent)
                     .map_err(|_| GitError::CommitMetadataMismatch)?;
-                let unsigned = self.raw_object(
-                    store,
-                    &candidate.unsigned_oid,
-                    "commit",
-                    self.limits.max_commit_bytes,
-                    &mut budget,
-                ).await?;
-                let signed = self.raw_object(
-                    store,
-                    &candidate.signed_oid,
-                    "commit",
-                    self.limits.max_commit_bytes,
-                    &mut budget,
-                ).await?;
+                let unsigned = self
+                    .raw_object(
+                        store,
+                        &candidate.unsigned_oid,
+                        "commit",
+                        self.limits.max_commit_bytes,
+                        &mut budget,
+                    )
+                    .await?;
+                let signed = self
+                    .raw_object(
+                        store,
+                        &candidate.signed_oid,
+                        "commit",
+                        self.limits.max_commit_bytes,
+                        &mut budget,
+                    )
+                    .await?;
                 let checked = check_preflight(
                     &candidate.unsigned_oid,
                     &unsigned,
@@ -319,13 +329,15 @@ impl GitEngine {
                 check_output(&checked.commit, &transform)?;
                 // The exact output tree was already verified in the source
                 // walk. The parent is the checked base or prior verified output.
-                let signature = verifier.verify(
-                    request.policy,
-                    request.keyring,
-                    &unsigned,
-                    &checked.signature,
-                    request.now,
-                ).await?;
+                let signature = verifier
+                    .verify(
+                        request.policy,
+                        request.keyring,
+                        &unsigned,
+                        &checked.signature,
+                        request.now,
+                    )
+                    .await?;
                 let single = CommitVerificationRequest {
                     unsigned_oid: &candidate.unsigned_oid,
                     signed_oid: &candidate.signed_oid,

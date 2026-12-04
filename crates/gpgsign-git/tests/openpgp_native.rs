@@ -384,7 +384,10 @@ fn batch_plan(
     let mut plan: Value =
         serde_json::from_slice(include_bytes!("../../../contracts/fixtures/plan-v1.json")).unwrap();
     let context = policy.context().document();
-    for (role, name) in [("source", "source_endpoint"), ("destination", "destination_endpoint")] {
+    for (role, name) in [
+        ("source", "source_endpoint"),
+        ("destination", "destination_endpoint"),
+    ] {
         let snapshot = &context[name];
         plan[role] = json!({
             "repository_id": snapshot["repository_id"],
@@ -476,7 +479,12 @@ async fn native_plan_batch_verification() {
     let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
     let store = engine.create_store(&control).await.unwrap();
     let tree = write_object(&git, &control, "tree", b"");
-    let base = write_object(&git, &control, "commit", &decode_field(&fixture, "parent_b64"));
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
     let first = &fixture["cases"][0];
     let unsigned = decode_field(first, "unsigned_b64");
     let signed = decode_field(first, "signed_b64");
@@ -484,20 +492,40 @@ async fn native_plan_batch_verification() {
     let signed_oid = write_object(&git, &control, "commit", &signed);
     // The source differs in its committer. Only the planned output matches
     // the public fixture's real signature, so this is a genuine transformation.
-    let source_bytes = String::from_utf8(unsigned.clone()).unwrap()
-        .replace("committer Synthetic Committer", "committer Source Committer");
+    let source_bytes = String::from_utf8(unsigned.clone()).unwrap().replace(
+        "committer Synthetic Committer",
+        "committer Source Committer",
+    );
     let source = write_object(&git, &control, "commit", source_bytes.as_bytes());
     assert_ne!(source, unsigned_oid);
     let suffix_bytes = source_bytes
-        .replace(&format!("parent {}", base.hex()), &format!("parent {}", source.hex()))
+        .replace(
+            &format!("parent {}", base.hex()),
+            &format!("parent {}", source.hex()),
+        )
         .replace("no final newline", "unselected suffix");
     let suffix = write_object(&git, &control, "commit", suffix_bytes.as_bytes());
     let now = UtcSeconds::new(
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
-    ).unwrap();
-    let data = batch_plan(&resolved, &base, &source, &suffix, &tree, b"no final newline", now);
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let data = batch_plan(
+        &resolved,
+        &base,
+        &source,
+        &suffix,
+        &tree,
+        b"no final newline",
+        now,
+    );
     let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
-    let candidates = [CommitCandidate { unsigned_oid, signed_oid }];
+    let candidates = [CommitCandidate {
+        unsigned_oid,
+        signed_oid,
+    }];
     let request = PlanVerificationRequest {
         plan: &plan,
         policy: &resolved,
@@ -505,7 +533,10 @@ async fn native_plan_batch_verification() {
         candidates: &candidates,
         now,
     };
-    let result = engine.verify_plan_batch(&store, &verifier, request).await.unwrap();
+    let result = engine
+        .verify_plan_batch(&store, &verifier, request)
+        .await
+        .unwrap();
     assert_eq!(result.plan_digest(), plan.digest());
     assert_eq!(result.verified_at(), now);
     assert_eq!(result.results().len(), 1);
@@ -513,18 +544,27 @@ async fn native_plan_batch_verification() {
     assert_eq!(entry.transform().document().source_oid, source);
     assert_eq!(entry.transform().document().parent_oids, [base.clone()]);
     assert_eq!(entry.commit().signed_oid(), &candidates[0].signed_oid);
-    assert_eq!(entry.commit().signature().payload_digest(), &digest(first, "payload_sha256"));
+    assert_eq!(
+        entry.commit().signature().payload_digest(),
+        &digest(first, "payload_sha256")
+    );
 
     // Valid document shape is insufficient for any of these substitutions.
     let mut wrong_policy = data.clone();
     wrong_policy["policy"]["revision_id"] = json!("00000000-0000-4000-8000-000000000099");
     let mut wrong_source = data.clone();
     wrong_source["commits"][0]["source_message_b64"] = json!(STANDARD.encode(b"changed"));
-    wrong_source["commits"][0]["output_message_b64"] = wrong_source["commits"][0]["source_message_b64"].clone();
+    wrong_source["commits"][0]["output_message_b64"] =
+        wrong_source["commits"][0]["source_message_b64"].clone();
     let mut wrong_output = data.clone();
     wrong_output["commits"][0]["committer_time"] = json!(1700000001);
     let mut wrong_suffix = data.clone();
-    let unrelated = write_object(&git, &control, "commit", &decode_field(&fixture["cases"][1], "unsigned_b64"));
+    let unrelated = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture["cases"][1], "unsigned_b64"),
+    );
     wrong_suffix["observed_source_head_oid"] = json!(unrelated);
     wrong_suffix["eligible_source_oids"][1] = json!(unrelated);
     let mut wrong_route = data.clone();
@@ -534,7 +574,8 @@ async fn native_plan_batch_verification() {
     let mut expired = data.clone();
     expired["authorization"]["expires_at"] = json!(now);
     let mut credential = data.clone();
-    credential["destination"]["credential_profile_id"] = json!("00000000-0000-4000-8000-000000000099");
+    credential["destination"]["credential_profile_id"] =
+        json!("00000000-0000-4000-8000-000000000099");
     for (bad, expected) in [
         (wrong_policy, GitError::PlanPolicyMismatch),
         (wrong_source, GitError::CommitMetadataMismatch),
@@ -547,39 +588,67 @@ async fn native_plan_batch_verification() {
     ] {
         let bad = ValidatedSigningPlan::from_value(bad).unwrap();
         assert_eq!(
-            engine.verify_plan_batch(&store, &verifier, PlanVerificationRequest {
-                plan: &bad,
-                policy: &resolved,
-                keyring: &ring,
-                candidates: &candidates,
-                now,
-            }).await.unwrap_err(),
+            engine
+                .verify_plan_batch(
+                    &store,
+                    &verifier,
+                    PlanVerificationRequest {
+                        plan: &bad,
+                        policy: &resolved,
+                        keyring: &ring,
+                        candidates: &candidates,
+                        now,
+                    }
+                )
+                .await
+                .unwrap_err(),
             expected
         );
     }
     let denied = batch_policy(&fixture, false);
     // Use a matching policy digest, not a deliberately stale policy document.
     let denied_plan = ValidatedSigningPlan::from_value(batch_plan(
-        &denied, &base, &source, &suffix, &tree, b"no final newline", now,
-    )).unwrap();
+        &denied,
+        &base,
+        &source,
+        &suffix,
+        &tree,
+        b"no final newline",
+        now,
+    ))
+    .unwrap();
     assert_eq!(
-        engine.verify_plan_batch(&store, &verifier, PlanVerificationRequest {
-            plan: &denied_plan,
-            policy: &denied,
-            keyring: &ring,
-            candidates: &candidates,
-            now,
-        }).await.unwrap_err(),
+        engine
+            .verify_plan_batch(
+                &store,
+                &verifier,
+                PlanVerificationRequest {
+                    plan: &denied_plan,
+                    policy: &denied,
+                    keyring: &ring,
+                    candidates: &candidates,
+                    now,
+                }
+            )
+            .await
+            .unwrap_err(),
         GitError::PlanPolicyMismatch
     );
     assert_eq!(
-        engine.verify_plan_batch(&store, &verifier, PlanVerificationRequest {
-            plan: &plan,
-            policy: &resolved,
-            keyring: &ring,
-            candidates: &[],
-            now,
-        }).await.unwrap_err(),
+        engine
+            .verify_plan_batch(
+                &store,
+                &verifier,
+                PlanVerificationRequest {
+                    plan: &plan,
+                    policy: &resolved,
+                    keyring: &ring,
+                    candidates: &[],
+                    now,
+                }
+            )
+            .await
+            .unwrap_err(),
         GitError::InvalidSelection
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
