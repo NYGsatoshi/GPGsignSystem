@@ -82,7 +82,7 @@ async fn native_public_only_verification() {
     )
     .unwrap();
     let mut builder = tempfile::Builder::new();
-    builder.prefix("gpgsign-public-test-");
+    builder.prefix("gpgsign public test-");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

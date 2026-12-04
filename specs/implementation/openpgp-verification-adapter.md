@@ -52,3 +52,21 @@ extraction, real signing, Pinentry, and remote transport are future work.
 References:
 [GnuPG status format](https://github.com/gpg/gnupg/blob/master/doc/DETAILS)
 and [GnuPG manual](https://gnupg.org/documentation/manuals/gnupg/).
+
+## Windows keyring argument compatibility
+
+The native diagnostic on Git for Windows GnuPG 2.4.9 returned exit 2
+and "invalid key resource URL" for both drive-letter backslash and
+forward-slash absolute keyring arguments. See
+[push diagnostic](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47225748476)
+and [PR diagnostic](https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47225758920).
+The adapter now uses the fixed basename `public.gpg` with
+`--no-default-keyring` and the same explicitly selected private
+`--homedir`. The [GnuPG 2.4 manual](https://www.gnupg.org/documentation/manuals/gnupg24/gpg.1.html)
+specifies that a keyring name without a slash is resolved inside the home.
+The detached signature and payload also use fixed filenames in the selected
+private working directory. No user-provided relative filenames, additional
+keyrings, inherited configuration or process flags are accepted. The
+fixture-only Windows probe requires a successful home-relative lookup
+with the expected full fingerprints; the native Rust cryptographic test
+remains mandatory.

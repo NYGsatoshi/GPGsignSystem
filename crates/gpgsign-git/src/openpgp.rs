@@ -202,7 +202,7 @@ impl OpenPgpVerifier {
             .ok_or(GitError::OpenPgpProfileMismatch)?;
         let primary =
             PublicFingerprint::parse(expected).map_err(|_| GitError::OpenPgpProfileMismatch)?;
-        let mut list = self.command(&home, &ring_path)?;
+        let mut list = self.command(&home)?;
         list.args([
             "--with-colons",
             "--with-fingerprint",
@@ -216,11 +216,10 @@ impl OpenPgpVerifier {
         }
         let matched = check_public_key_listing(resolved, &output.stdout, now)
             .map_err(|_| GitError::OpenPgpProfileMismatch)?;
-        let mut verify = self.command(&home, &ring_path)?;
-        verify
-            .args(["--status-fd", "1", "--verify"])
-            .arg(git_path(&signature_path)?)
-            .arg(git_path(&payload_path)?);
+        let mut verify = self.command(&home)?;
+        // These filenames are fixed by the adapter and resolved in its
+        // fresh, explicitly selected working directory.
+        verify.args(["--status-fd", "1", "--verify", "signature.bin", "payload.bin"]);
         let output = run_bounded(verify, None, MAX_SIGNATURE_BYTES, 256 * 1024).await?;
         if !output.status.success() {
             return Err(GitError::OpenPgpSignatureRejected);
@@ -251,7 +250,7 @@ impl OpenPgpVerifier {
         })
     }
 
-    fn command(&self, home: &Path, ring: &Path) -> Result<Command> {
+    fn command(&self, home: &Path) -> Result<Command> {
         self.executable.revalidate()?;
         let home_arg = git_path(home)?;
         let mut command = Command::new(self.executable.path());
@@ -293,8 +292,10 @@ impl OpenPgpVerifier {
                 "--no-auto-key-locate",
                 "--no-default-keyring",
                 "--keyring",
+                // GnuPG resolves a bare keyring filename inside --homedir.
+                // A Windows drive colon may be interpreted as a resource URL.
+                "public.gpg",
             ])
-            .arg(git_path(ring)?)
             .args([
                 "--trust-model",
                 "always",
