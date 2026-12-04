@@ -23,7 +23,7 @@ use crate::{
 };
 
 const MAX_PUBLIC_BYTES: usize = 1024 * 1024;
-const MAX_SIGNATURE_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_SIGNATURE_BYTES: usize = 64 * 1024;
 const MAX_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(60);
 

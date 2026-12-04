@@ -4,6 +4,7 @@
 //! admission is a separate, still-unqualified daemon gate; these diagnostics do
 //! not grant signing/publication or arbitrary repository enrollment authority.
 
+mod armor;
 mod engine;
 mod error;
 mod limits;
@@ -14,6 +15,7 @@ mod paths;
 mod process;
 mod public_packets;
 mod remote_heads;
+mod signed_commit;
 mod store;
 
 pub use engine::{GitEngine, RefObservation, Snapshot};
@@ -23,4 +25,5 @@ pub use object::{Commit, LinearRange};
 pub use openpgp::{OpenPgpVerifier, PublicKeyring, VerifiedDetached};
 pub use process::TrustedGit;
 pub use remote_heads::parse_remote_heads;
+pub use signed_commit::{CommitVerificationRequest, VerifiedCommit};
 pub use store::ManagedStore;

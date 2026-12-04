@@ -165,3 +165,190 @@ async fn native_public_only_verification() {
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
+
+fn decode_field(value: &Value, key: &str) -> Vec<u8> {
+    STANDARD.decode(value[key].as_str().unwrap()).unwrap()
+}
+
+fn fixture_git() -> std::path::PathBuf {
+    let executable = if cfg!(windows) { "git.exe" } else { "git" };
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join(executable))
+        .find(|candidate| candidate.is_file())
+        .map(|path| fs::canonicalize(path).unwrap())
+        .expect("Git is required for signed-commit integration")
+}
+
+fn write_object(
+    git: &std::path::Path,
+    control: &std::path::Path,
+    kind: &str,
+    bytes: &[u8],
+) -> gpgsign_domain::GitOid {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut command = Command::new(git);
+    command.env_clear().current_dir(control);
+    #[cfg(windows)]
+    command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+    command.env("PATH", "");
+    command.env("GIT_CONFIG_NOSYSTEM", "1");
+    command.env("GIT_CONFIG_GLOBAL", control.join("empty-config"));
+    command.env("GIT_CONFIG_SYSTEM", control.join("empty-config"));
+    command.env("GIT_DEFAULT_HASH", "sha1");
+    command
+        .arg(format!(
+            "--git-dir={}",
+            control.join("objects.git").display()
+        ))
+        .args(["hash-object", "-w", "-t", kind, "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "synthetic Git fixture write failed"
+    );
+    gpgsign_domain::GitOid::sha1(std::str::from_utf8(&output.stdout).unwrap().trim()).unwrap()
+}
+
+/// The mandatory native-provider CI driver executes this test explicitly.
+/// Every object and public key is synthetic; no actual repository is modified.
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_signed_commit_verification() {
+    use gpgsign_git::{CommitVerificationRequest, GitEngine, GitLimits, TrustedGit};
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/openpgp-git-commit-v1.json")).unwrap();
+    let resolved = policy(&fixture);
+    let ring = PublicKeyring::from_export(
+        &decode_field(&fixture, "public_export_b64"),
+        &digest(&fixture, "public_export_sha256"),
+    )
+    .unwrap();
+    let executable = std::env::var_os("GPGSIGN_TEST_GPG").expect("explicit diagnostic GnuPG");
+    let pin = ContentDigest::parse(&std::env::var("GPGSIGN_TEST_GPG_SHA256").unwrap()).unwrap();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("gpgsign commit verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().unwrap();
+    let verifier = OpenPgpVerifier::new(executable, &pin, scratch.path()).unwrap();
+    let git = fixture_git();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = engine.create_store(&control).await.unwrap();
+    let tree = write_object(&git, &control, "tree", b"");
+    let parent = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
+    assert_eq!(tree.hex(), fixture["tree_oid"].as_str().unwrap());
+    assert_eq!(parent.hex(), fixture["parent_oid"].as_str().unwrap());
+    let now = UtcSeconds::new(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let unsigned = decode_field(case, "unsigned_b64");
+        let signed = decode_field(case, "signed_b64");
+        let unsigned_oid = write_object(&git, &control, "commit", &unsigned);
+        let signed_oid = write_object(&git, &control, "commit", &signed);
+        assert_eq!(unsigned_oid.hex(), case["unsigned_oid"].as_str().unwrap());
+        assert_eq!(signed_oid.hex(), case["signed_oid"].as_str().unwrap());
+        let verified = engine
+            .verify_signed_commit(
+                &store,
+                &verifier,
+                CommitVerificationRequest {
+                    unsigned_oid: &unsigned_oid,
+                    signed_oid: &signed_oid,
+                    policy: &resolved,
+                    keyring: &ring,
+                    now,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(verified.unsigned_oid(), &unsigned_oid);
+        assert_eq!(verified.signed_oid(), &signed_oid);
+        assert_eq!(verified.tree_oid(), &tree);
+        assert_eq!(verified.parent_oid(), &parent);
+        assert_eq!(verified.policy_digest(), resolved.policy().digest());
+        assert_eq!(
+            verified.configuration_digest(),
+            resolved.configuration_digest()
+        );
+        assert_eq!(
+            verified.signature().payload_digest(),
+            &digest(case, "payload_sha256")
+        );
+        assert_eq!(
+            verified.signature().signature_digest(),
+            &digest(case, "signature_sha256")
+        );
+        assert_eq!(
+            verified.signature().signer().as_str(),
+            fixture["signer"].as_str().unwrap()
+        );
+
+        let mut altered_unsigned = unsigned.clone();
+        altered_unsigned.push(b'!');
+        let altered_oid = write_object(&git, &control, "commit", &altered_unsigned);
+        assert_eq!(
+            engine
+                .verify_signed_commit(
+                    &store,
+                    &verifier,
+                    CommitVerificationRequest {
+                        unsigned_oid: &altered_oid,
+                        signed_oid: &signed_oid,
+                        policy: &resolved,
+                        keyring: &ring,
+                        now,
+                    },
+                )
+                .await
+                .unwrap_err(),
+            GitError::CommitMetadataMismatch
+        );
+        // Rehash BOTH changed objects: exact metadata comparison now succeeds
+        // but the original signature must fail cryptographic verification.
+        let mut altered_signed = signed;
+        altered_signed.push(b'!');
+        let altered_signed_oid = write_object(&git, &control, "commit", &altered_signed);
+        assert_eq!(
+            engine
+                .verify_signed_commit(
+                    &store,
+                    &verifier,
+                    CommitVerificationRequest {
+                        unsigned_oid: &altered_oid,
+                        signed_oid: &altered_signed_oid,
+                        policy: &resolved,
+                        keyring: &ring,
+                        now,
+                    },
+                )
+                .await
+                .unwrap_err(),
+            GitError::OpenPgpSignatureRejected
+        );
+    }
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
