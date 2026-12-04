@@ -40,6 +40,11 @@ including branch/binding precedence and final manual-approval gates. Snapshot
 consistency is implemented; trusted registration and live activation still need
 the [documented storage/admission work](specs/implementation/activation-prerequisites.md).
 
+The [plan-bound verification increment](specs/implementation/plan-bound-verification.md)
+checks real managed Git objects and native OpenPGP signatures against an
+immutable plan for a restricted initial-binding batch. It is diagnostic;
+trusted admission, live approval and signing remain incomplete.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:
