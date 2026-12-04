@@ -28,13 +28,13 @@ use crate::{GitError, GitLimits, Result, paths::git_path};
 /// The caller chooses the installation path outside repository control. Its exact
 /// bytes are captured at admission and checked again before each process launch.
 #[derive(Clone, Debug)]
-pub struct TrustedGit {
+pub(crate) struct TrustedExecutable {
     executable: PathBuf,
     sha256: [u8; 32],
     owners: Vec<u32>,
 }
 
-impl TrustedGit {
+impl TrustedExecutable {
     pub fn new(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         if !path.is_absolute() {
@@ -99,6 +99,29 @@ impl TrustedGit {
             }
         }
         Ok(())
+    }
+}
+
+/// A Git executable admitted by the host. The generic pin is internal;
+/// consumers cannot use it to construct arbitrary subprocess commands.
+#[derive(Clone, Debug)]
+pub struct TrustedGit(TrustedExecutable);
+
+impl TrustedGit {
+    pub fn new(path: impl AsRef<Path>) -> Result<Self> {
+        TrustedExecutable::new(path).map(Self)
+    }
+
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    pub fn sha256(&self) -> String {
+        self.0.sha256()
+    }
+
+    pub(crate) fn revalidate(&self) -> Result<()> {
+        self.0.revalidate()
     }
 }
 
@@ -331,7 +354,7 @@ async fn read_bounded(mut reader: impl AsyncRead + Unpin, limit: usize) -> Resul
     }
 }
 
-async fn run_bounded(
+pub(crate) async fn run_bounded(
     command: Command,
     input: Option<&[u8]>,
     stdout_limit: usize,

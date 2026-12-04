@@ -64,6 +64,7 @@ jobs:
               'crates/gpgsign-config/tests/fixtures/policy-resolution-config-v1.json',
               'crates/gpgsign-config/tests/fixtures/policy-resolution-context-v1.json',
               'crates/gpgsign-config/src/casefold.rs',
+              'crates/gpgsign-git/tests/fixtures/openpgp-detached-v1.json',
           ]
           paths.extend(sorted(p.as_posix() for p in Path('crates/gpgsign-config/data').rglob('*') if p.is_file()))
           migration_sha256 = '25e0bfc6b451991ea50c67422817de6a64c55264b8c98eb0898a90b26db5abbb'
@@ -99,6 +100,8 @@ jobs:
         run: cargo build --workspace --locked
       - name: Test runtime crates and CLI
         run: cargo test --workspace --all-targets --locked
+      - name: Exercise native public-only OpenPGP verification
+        run: python tools/check_native_openpgp.py
       - name: Test documentation
         run: cargo test --workspace --doc --locked
       - name: Check Rust CLI against independent contract vectors
