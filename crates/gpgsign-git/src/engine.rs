@@ -8,10 +8,12 @@ use gpgsign_domain::{GitOid, HeadRef};
 use tokio::time::timeout;
 
 use crate::{
-    Commit, GitError, GitLimits, LinearRange, ManagedStore, Result, TrustedGit,
+    Commit, CommitVerificationRequest, GitError, GitLimits, LinearRange, ManagedStore,
+    OpenPgpVerifier, Result, TrustedGit, VerifiedCommit,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     process::{Runner, args},
+    signed_commit::check_preflight,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -180,6 +182,67 @@ impl GitEngine {
             self.validate_trees(store, vec![commit.tree.clone()], &mut budget)
                 .await?;
             Ok(commit)
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Verify one signed managed commit against an exact unsigned preflight.
+    /// The complete unsigned bytes must match; the signed object's tree is
+    /// checked and its single parent must exist as a valid commit. This is
+    /// diagnostic evidence, not plan approval or a publication permit.
+    pub async fn verify_signed_commit(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: CommitVerificationRequest<'_>,
+    ) -> Result<VerifiedCommit> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let unsigned = self
+                .raw_object(
+                    store,
+                    request.unsigned_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    &mut budget,
+                )
+                .await?;
+            let signed = self
+                .raw_object(
+                    store,
+                    request.signed_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    &mut budget,
+                )
+                .await?;
+            let checked = check_preflight(
+                request.unsigned_oid,
+                &unsigned,
+                request.signed_oid,
+                &signed,
+                &self.limits,
+            )?;
+            self.commit_internal(store, &checked.commit.parents()[0], &mut budget)
+                .await?;
+            self.validate_trees(store, vec![checked.commit.tree().clone()], &mut budget)
+                .await?;
+            let signature = verifier
+                .verify(
+                    request.policy,
+                    request.keyring,
+                    &unsigned,
+                    &checked.signature,
+                    request.now,
+                )
+                .await?;
+            Ok(VerifiedCommit::new(&request, &checked.commit, signature))
         })
         .await
         .map_err(|_| GitError::Timeout)?

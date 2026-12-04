@@ -87,12 +87,13 @@ def main():
     env = os.environ.copy()
     env["GPGSIGN_TEST_GPG"] = str(executable)
     env["GPGSIGN_TEST_GPG_SHA256"] = "sha256:" + digest
-    subprocess.run(
-        ["cargo", "test", "--locked", "-p", "gpgsign-git", "--test",
-         "openpgp_native", "--", "--ignored", "--exact",
-         "native_public_only_verification", "--nocapture"],
-        cwd=ROOT, env=env, check=True, timeout=180,
-    )
+    for case in ("native_public_only_verification", "native_signed_commit_verification"):
+        subprocess.run(
+            ["cargo", "test", "--locked", "-p", "gpgsign-git", "--test",
+             "openpgp_native", "--", "--ignored", "--exact",
+             case, "--nocapture"],
+            cwd=ROOT, env=env, check=True, timeout=180,
+        )
 
 
 if __name__ == "__main__":
