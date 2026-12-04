@@ -185,7 +185,10 @@ fn write_object(
     kind: &str,
     bytes: &[u8],
 ) -> gpgsign_domain::GitOid {
-    use std::{io::Write, process::{Command, Stdio}};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
     let mut command = Command::new(git);
     command.env_clear().current_dir(control);
     #[cfg(windows)]
@@ -196,7 +199,10 @@ fn write_object(
     command.env("GIT_CONFIG_SYSTEM", control.join("empty-config"));
     command.env("GIT_DEFAULT_HASH", "sha1");
     command
-        .arg(format!("--git-dir={}", control.join("objects.git").display()))
+        .arg(format!(
+            "--git-dir={}",
+            control.join("objects.git").display()
+        ))
         .args(["hash-object", "-w", "-t", kind, "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -204,7 +210,10 @@ fn write_object(
     let mut child = command.spawn().unwrap();
     child.stdin.take().unwrap().write_all(bytes).unwrap();
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "synthetic Git fixture write failed");
+    assert!(
+        output.status.success(),
+        "synthetic Git fixture write failed"
+    );
     gpgsign_domain::GitOid::sha1(std::str::from_utf8(&output.stdout).unwrap().trim()).unwrap()
 }
 
@@ -240,12 +249,21 @@ async fn native_signed_commit_verification() {
     let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
     let store = engine.create_store(&control).await.unwrap();
     let tree = write_object(&git, &control, "tree", b"");
-    let parent = write_object(&git, &control, "commit", &decode_field(&fixture, "parent_b64"));
+    let parent = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
     assert_eq!(tree.hex(), fixture["tree_oid"].as_str().unwrap());
     assert_eq!(parent.hex(), fixture["parent_oid"].as_str().unwrap());
     let now = UtcSeconds::new(
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
-    ).unwrap();
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let unsigned = decode_field(case, "unsigned_b64");
         let signed = decode_field(case, "signed_b64");
@@ -253,42 +271,60 @@ async fn native_signed_commit_verification() {
         let signed_oid = write_object(&git, &control, "commit", &signed);
         assert_eq!(unsigned_oid.hex(), case["unsigned_oid"].as_str().unwrap());
         assert_eq!(signed_oid.hex(), case["signed_oid"].as_str().unwrap());
-        let verified = engine.verify_signed_commit(
-            &store,
-            &verifier,
-            CommitVerificationRequest {
-                unsigned_oid: &unsigned_oid,
-                signed_oid: &signed_oid,
-                policy: &resolved,
-                keyring: &ring,
-                now,
-            },
-        ).await.unwrap();
-        assert_eq!(verified.unsigned_oid(), &unsigned_oid);
-        assert_eq!(verified.signed_oid(), &signed_oid);
-        assert_eq!(verified.tree_oid(), &tree);
-        assert_eq!(verified.parent_oid(), &parent);
-        assert_eq!(verified.policy_digest(), resolved.policy().digest());
-        assert_eq!(verified.configuration_digest(), resolved.configuration_digest());
-        assert_eq!(verified.signature().payload_digest(), &digest(case, "payload_sha256"));
-        assert_eq!(verified.signature().signature_digest(), &digest(case, "signature_sha256"));
-        assert_eq!(verified.signature().signer().as_str(), fixture["signer"].as_str().unwrap());
-
-        let mut altered_unsigned = unsigned.clone();
-        altered_unsigned.push(b'!');
-        let altered_oid = write_object(&git, &control, "commit", &altered_unsigned);
-        assert_eq!(
-            engine.verify_signed_commit(
+        let verified = engine
+            .verify_signed_commit(
                 &store,
                 &verifier,
                 CommitVerificationRequest {
-                    unsigned_oid: &altered_oid,
+                    unsigned_oid: &unsigned_oid,
                     signed_oid: &signed_oid,
                     policy: &resolved,
                     keyring: &ring,
                     now,
                 },
-            ).await.unwrap_err(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(verified.unsigned_oid(), &unsigned_oid);
+        assert_eq!(verified.signed_oid(), &signed_oid);
+        assert_eq!(verified.tree_oid(), &tree);
+        assert_eq!(verified.parent_oid(), &parent);
+        assert_eq!(verified.policy_digest(), resolved.policy().digest());
+        assert_eq!(
+            verified.configuration_digest(),
+            resolved.configuration_digest()
+        );
+        assert_eq!(
+            verified.signature().payload_digest(),
+            &digest(case, "payload_sha256")
+        );
+        assert_eq!(
+            verified.signature().signature_digest(),
+            &digest(case, "signature_sha256")
+        );
+        assert_eq!(
+            verified.signature().signer().as_str(),
+            fixture["signer"].as_str().unwrap()
+        );
+
+        let mut altered_unsigned = unsigned.clone();
+        altered_unsigned.push(b'!');
+        let altered_oid = write_object(&git, &control, "commit", &altered_unsigned);
+        assert_eq!(
+            engine
+                .verify_signed_commit(
+                    &store,
+                    &verifier,
+                    CommitVerificationRequest {
+                        unsigned_oid: &altered_oid,
+                        signed_oid: &signed_oid,
+                        policy: &resolved,
+                        keyring: &ring,
+                        now,
+                    },
+                )
+                .await
+                .unwrap_err(),
             GitError::CommitMetadataMismatch
         );
         // Rehash BOTH changed objects: exact metadata comparison now succeeds
@@ -297,17 +333,20 @@ async fn native_signed_commit_verification() {
         altered_signed.push(b'!');
         let altered_signed_oid = write_object(&git, &control, "commit", &altered_signed);
         assert_eq!(
-            engine.verify_signed_commit(
-                &store,
-                &verifier,
-                CommitVerificationRequest {
-                    unsigned_oid: &altered_oid,
-                    signed_oid: &altered_signed_oid,
-                    policy: &resolved,
-                    keyring: &ring,
-                    now,
-                },
-            ).await.unwrap_err(),
+            engine
+                .verify_signed_commit(
+                    &store,
+                    &verifier,
+                    CommitVerificationRequest {
+                        unsigned_oid: &altered_oid,
+                        signed_oid: &altered_signed_oid,
+                        policy: &resolved,
+                        keyring: &ring,
+                        now,
+                    },
+                )
+                .await
+                .unwrap_err(),
             GitError::OpenPgpSignatureRejected
         );
     }

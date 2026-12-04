@@ -115,7 +115,14 @@ mod tests {
         }
         let valid = armor("wgEE");
         assert!(decode(format!("{valid}\n{valid}").as_bytes()).is_err());
-        assert!(decode(valid.replace("-----\n\n", "-----\nUnknown: x\n\n").as_bytes()).is_err());
+        assert!(
+            decode(
+                valid
+                    .replace("-----\n\n", "-----\nUnknown: x\n\n")
+                    .as_bytes()
+            )
+            .is_err()
+        );
         assert_eq!(
             decode(&vec![b'x'; MAX_ARMOR_BYTES + 1]).unwrap_err(),
             GitError::BudgetExceeded

@@ -152,9 +152,14 @@ mod tests {
             let signed_oid = GitOid::sha1(case["signed_oid"].as_str().unwrap()).unwrap();
             let unsigned = field(case, "unsigned_b64");
             let signed = field(case, "signed_b64");
-            let checked =
-                check_preflight(&unsigned_oid, &unsigned, &signed_oid, &signed, &GitLimits::default())
-                    .unwrap();
+            let checked = check_preflight(
+                &unsigned_oid,
+                &unsigned,
+                &signed_oid,
+                &signed,
+                &GitLimits::default(),
+            )
+            .unwrap();
             let digest = ContentDigest::from_sha256(Sha256::digest(&checked.signature).into());
             assert_eq!(digest.as_str(), case["signature_sha256"].as_str().unwrap());
         }
@@ -199,11 +204,29 @@ mod tests {
         let signed_oid = GitOid::sha1(case["signed_oid"].as_str().unwrap()).unwrap();
         let unsigned = field(case, "unsigned_b64");
         let signed = String::from_utf8(field(case, "signed_b64")).unwrap();
-        assert!(check_preflight(&unsigned_oid, &unsigned, &signed_oid, &unsigned, &GitLimits::default()).is_err());
+        assert!(
+            check_preflight(
+                &unsigned_oid,
+                &unsigned,
+                &signed_oid,
+                &unsigned,
+                &GitLimits::default()
+            )
+            .is_err()
+        );
         let duplicate = signed.replace(
             "\ngpgsig -----BEGIN PGP SIGNATURE-----",
             "\ngpgsig -----BEGIN PGP SIGNATURE-----\n -----END PGP SIGNATURE-----\ngpgsig -----BEGIN PGP SIGNATURE-----",
         );
-        assert!(check_preflight(&unsigned_oid, &unsigned, &signed_oid, duplicate.as_bytes(), &GitLimits::default()).is_err());
+        assert!(
+            check_preflight(
+                &unsigned_oid,
+                &unsigned,
+                &signed_oid,
+                duplicate.as_bytes(),
+                &GitLimits::default()
+            )
+            .is_err()
+        );
     }
 }
