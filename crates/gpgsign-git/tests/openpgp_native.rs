@@ -542,7 +542,10 @@ async fn native_plan_batch_verification() {
     assert_eq!(result.results().len(), 1);
     let entry = &result.results()[0];
     assert_eq!(entry.transform().document().source_oid, source);
-    assert_eq!(entry.transform().document().parent_oids, [base.clone()]);
+    assert_eq!(
+        entry.transform().document().parent_oids.as_slice(),
+        std::slice::from_ref(&base)
+    );
     assert_eq!(entry.commit().signed_oid(), &candidates[0].signed_oid);
     assert_eq!(
         entry.commit().signature().payload_digest(),
