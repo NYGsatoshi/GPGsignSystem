@@ -703,8 +703,12 @@ async fn native_multi_entry_batch_verification() {
     let candidates: Vec<_> = cases
         .iter()
         .map(|case| {
-            let unsigned_oid =
-                write_object(&git, &control, "commit", &decode_field(case, "unsigned_b64"));
+            let unsigned_oid = write_object(
+                &git,
+                &control,
+                "commit",
+                &decode_field(case, "unsigned_b64"),
+            );
             let signed_oid =
                 write_object(&git, &control, "commit", &decode_field(case, "signed_b64"));
             assert_eq!(unsigned_oid.hex(), case["unsigned_oid"].as_str().unwrap());
@@ -718,11 +722,17 @@ async fn native_multi_entry_batch_verification() {
 
     let first_bytes = String::from_utf8(decode_field(&cases[0], "unsigned_b64"))
         .unwrap()
-        .replace("committer Synthetic Committer", "committer Source Committer");
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        );
     let first_source = write_object(&git, &control, "commit", first_bytes.as_bytes());
     let second_bytes = String::from_utf8(decode_field(&cases[1], "unsigned_b64"))
         .unwrap()
-        .replace("committer Synthetic Committer", "committer Source Committer")
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        )
         .replace(
             &format!("parent {}", candidates[0].signed_oid.hex()),
             &format!("parent {}", first_source.hex()),
