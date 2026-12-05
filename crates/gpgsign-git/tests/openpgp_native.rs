@@ -877,3 +877,291 @@ async fn native_multi_entry_batch_verification() {
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_plan_continuation_verification() {
+    use gpgsign_contracts::ValidatedSigningPlan;
+    use gpgsign_git::{
+        CommitCandidate, GitEngine, GitLimits, PlanContinuationRequest, PlanVerificationRequest,
+        TrustedGit,
+    };
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/openpgp-git-batch-v1.json")).unwrap();
+    let resolved = batch_policy(&fixture, true);
+    let ring = PublicKeyring::from_export(
+        &decode_field(&fixture, "public_export_b64"),
+        &digest(&fixture, "public_export_sha256"),
+    )
+    .unwrap();
+    let executable = std::env::var_os("GPGSIGN_TEST_GPG").expect("explicit diagnostic GnuPG");
+    let pin = ContentDigest::parse(&std::env::var("GPGSIGN_TEST_GPG_SHA256").unwrap()).unwrap();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("gpgsign plan verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().unwrap();
+    let verifier = OpenPgpVerifier::new(executable, &pin, scratch.path()).unwrap();
+    let git = fixture_git();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = engine.create_store(&control).await.unwrap();
+    let tree = write_object(&git, &control, "tree", b"");
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    assert_eq!(base.hex(), fixture["parent_oid"].as_str().unwrap());
+    let candidates: Vec<_> = cases
+        .iter()
+        .map(|case| {
+            let unsigned_oid = write_object(
+                &git,
+                &control,
+                "commit",
+                &decode_field(case, "unsigned_b64"),
+            );
+            let signed_oid =
+                write_object(&git, &control, "commit", &decode_field(case, "signed_b64"));
+            assert_eq!(unsigned_oid.hex(), case["unsigned_oid"].as_str().unwrap());
+            assert_eq!(signed_oid.hex(), case["signed_oid"].as_str().unwrap());
+            CommitCandidate {
+                unsigned_oid,
+                signed_oid,
+            }
+        })
+        .collect();
+
+    let first_bytes = String::from_utf8(decode_field(&cases[0], "unsigned_b64"))
+        .unwrap()
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        );
+    let first_source = write_object(&git, &control, "commit", first_bytes.as_bytes());
+    let second_bytes = String::from_utf8(decode_field(&cases[1], "unsigned_b64"))
+        .unwrap()
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        )
+        .replace(
+            &format!("parent {}", candidates[0].signed_oid.hex()),
+            &format!("parent {}", first_source.hex()),
+        );
+    let second_source = write_object(&git, &control, "commit", second_bytes.as_bytes());
+    let suffix_bytes = second_bytes
+        .replace(
+            &format!("parent {}", first_source.hex()),
+            &format!("parent {}", second_source.hex()),
+        )
+        .replace("second batch entry", "unselected suffix");
+    let suffix = write_object(&git, &control, "commit", suffix_bytes.as_bytes());
+    let now = UtcSeconds::new(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let mut data = batch_plan(
+        &resolved,
+        &base,
+        &first_source,
+        &suffix,
+        &tree,
+        b"first batch entry\n",
+        now,
+    );
+    data["selected_source_head_oid"] = json!(second_source);
+    data["eligible_source_oids"] = json!([first_source, second_source, suffix]);
+    let mut second_entry = data["commits"][0].clone();
+    second_entry["source_oid"] = json!(second_source);
+    second_entry["source_parent_oid"] = json!(first_source);
+    second_entry["destination_parent"] = json!({"kind": "prior", "source_oid": first_source});
+    second_entry["source_message_b64"] = json!(STANDARD.encode(b"second batch entry\n"));
+    second_entry["output_message_b64"] = second_entry["source_message_b64"].clone();
+    data["commits"].as_array_mut().unwrap().push(second_entry);
+    let mut initial_data = data.clone();
+    initial_data["commits"].as_array_mut().unwrap().truncate(1);
+    initial_data["selected_source_head_oid"] = json!(first_source);
+    initial_data["observed_source_head_oid"] = json!(second_source);
+    initial_data["eligible_source_oids"] = json!([first_source, second_source]);
+
+    let mut next_data = data;
+    next_data["plan_id"] = json!("00000000-0000-4000-8000-000000000099");
+    next_data["source_anchor_oid"] = json!(first_source);
+    next_data["destination_anchor_oid"] = json!(candidates[0].signed_oid);
+    next_data["destination"]["expected"] =
+        json!({"kind": "present", "oid": candidates[0].signed_oid});
+    next_data["eligible_source_oids"] = json!([second_source, suffix]);
+    next_data["commits"].as_array_mut().unwrap().remove(0);
+    next_data["commits"][0]["destination_parent"] = json!({"kind": "anchor"});
+
+    let initial = ValidatedSigningPlan::from_value(initial_data.clone()).unwrap();
+    let next = ValidatedSigningPlan::from_value(next_data.clone()).unwrap();
+    let request = || PlanContinuationRequest {
+        initial: PlanVerificationRequest {
+            plan: &initial,
+            policy: &resolved,
+            keyring: &ring,
+            candidates: &candidates[..1],
+            now,
+        },
+        next_plan: &next,
+        next_candidates: &candidates[1..2],
+    };
+    let verified = engine
+        .verify_plan_continuation(&store, &verifier, request())
+        .await
+        .unwrap();
+    assert_eq!(verified.initial().plan_digest(), initial.digest());
+    assert_eq!(verified.continuation().plan_digest(), next.digest());
+    let prior = &verified.initial().results()[0];
+    let appended = &verified.continuation().results()[0];
+    assert_eq!(prior.commit().signed_oid(), &candidates[0].signed_oid);
+    assert_eq!(appended.commit().parent_oid(), prior.commit().signed_oid());
+    assert_eq!(appended.commit().signed_oid(), &candidates[1].signed_oid);
+    assert_eq!(appended.transform().document().source_oid, second_source);
+
+    // An existing destination cannot enter through the initial-only API.
+    assert_eq!(
+        engine
+            .verify_plan_batch(
+                &store,
+                &verifier,
+                PlanVerificationRequest {
+                    plan: &next,
+                    candidates: &candidates[1..2],
+                    ..request().initial
+                },
+            )
+            .await
+            .unwrap_err(),
+        GitError::UnsupportedAdapter
+    );
+
+    let mut wrong_epoch = next_data.clone();
+    wrong_epoch["history_epoch_id"] = json!("00000000-0000-4000-8000-000000000098");
+    let mut repeated_id = next_data.clone();
+    repeated_id["plan_id"] = initial_data["plan_id"].clone();
+    let mut wrong_anchor = next_data.clone();
+    wrong_anchor["destination_anchor_oid"] = json!(base);
+    wrong_anchor["destination"]["expected"]["oid"] = json!(base);
+    let mut wrong_base = next_data.clone();
+    wrong_base["base_oid"] = json!(first_source);
+    let mut rewritten = next_data.clone();
+    rewritten["eligible_source_oids"] = json!([suffix]);
+    rewritten["selected_source_head_oid"] = json!(suffix);
+    rewritten["commits"][0]["source_oid"] = json!(suffix);
+    for (bad, expected) in [
+        (wrong_epoch, GitError::PlanPolicyMismatch),
+        (repeated_id, GitError::PlanPolicyMismatch),
+        (wrong_anchor, GitError::CommitMetadataMismatch),
+        (wrong_base, GitError::PlanPolicyMismatch),
+        (rewritten, GitError::SourceChanged),
+    ] {
+        let bad = ValidatedSigningPlan::from_value(bad).unwrap();
+        assert_eq!(
+            engine
+                .verify_plan_continuation(
+                    &store,
+                    &verifier,
+                    PlanContinuationRequest {
+                        next_plan: &bad,
+                        ..request()
+                    },
+                )
+                .await
+                .unwrap_err(),
+            expected
+        );
+    }
+
+    // The prior plan and candidate must be checked again. A matching claimed
+    // anchor cannot make a different, genuinely signed object the prior result.
+    let mut forged = next_data.clone();
+    forged["destination_anchor_oid"] = json!(candidates[2].signed_oid);
+    forged["destination"]["expected"]["oid"] = json!(candidates[2].signed_oid);
+    let forged = ValidatedSigningPlan::from_value(forged).unwrap();
+    assert_eq!(
+        engine
+            .verify_plan_continuation(
+                &store,
+                &verifier,
+                PlanContinuationRequest {
+                    initial: PlanVerificationRequest {
+                        candidates: &candidates[2..],
+                        ..request().initial
+                    },
+                    next_plan: &forged,
+                    ..request()
+                },
+            )
+            .await
+            .unwrap_err(),
+        GitError::CommitMetadataMismatch
+    );
+    assert_eq!(
+        engine
+            .verify_plan_continuation(
+                &store,
+                &verifier,
+                PlanContinuationRequest {
+                    next_candidates: &candidates[2..],
+                    ..request()
+                },
+            )
+            .await
+            .unwrap_err(),
+        GitError::CommitMetadataMismatch
+    );
+
+    let mut expired = initial_data;
+    expired["authorization"]["expires_at"] = json!(now);
+    let expired = ValidatedSigningPlan::from_value(expired).unwrap();
+    assert_eq!(
+        engine
+            .verify_plan_continuation(
+                &store,
+                &verifier,
+                PlanContinuationRequest {
+                    initial: PlanVerificationRequest {
+                        plan: &expired,
+                        ..request().initial
+                    },
+                    ..request()
+                },
+            )
+            .await
+            .unwrap_err(),
+        GitError::PlanWindowInvalid
+    );
+    // Each proposed range has two entries. The union has three and must
+    // not pass when the diagnostic's admitted whole-chain limit is two.
+    let bounded = GitEngine::new(
+        TrustedGit::new(&git).unwrap(),
+        GitLimits {
+            max_commits: 2,
+            ..GitLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        bounded
+            .verify_plan_continuation(&store, &verifier, request())
+            .await
+            .unwrap_err(),
+        GitError::BudgetExceeded
+    );
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}

@@ -25,7 +25,8 @@ pub use limits::GitLimits;
 pub use object::{Commit, LinearRange};
 pub use openpgp::{OpenPgpVerifier, PublicKeyring, VerifiedDetached};
 pub use plan_verification::{
-    CommitCandidate, PlanVerificationRequest, VerifiedPlanBatch, VerifiedPlanEntry,
+    CommitCandidate, PlanContinuationRequest, PlanVerificationRequest, VerifiedPlanBatch,
+    VerifiedPlanContinuation, VerifiedPlanEntry,
 };
 pub use process::TrustedGit;
 pub use remote_heads::parse_remote_heads;
