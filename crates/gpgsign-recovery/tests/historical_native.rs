@@ -12,9 +12,11 @@ use gpgsign_contracts::ValidatedSigningPlan;
 use gpgsign_domain::{ContentDigest, UtcSeconds};
 use gpgsign_git::{
     CommitCandidate, GitEngine, GitError, GitLimits, OpenPgpVerifier, PlanVerificationRequest,
-    PublicKeyring, TrustedGit,
+    PublicKeyring, RecoveryPurpose, TrustedGit,
 };
-use gpgsign_recovery::reverify_staged_history;
+use gpgsign_recovery::{
+    reverify_and_retain_staged_history, reverify_retained_staged_history, reverify_staged_history,
+};
 use gpgsign_state::{ErrorCode, MappingCandidate, StateStore};
 use serde_json::{Value, json};
 
@@ -101,6 +103,42 @@ fn write_object(
         "synthetic Git fixture write failed"
     );
     gpgsign_domain::GitOid::sha1(std::str::from_utf8(&output.stdout).unwrap().trim()).unwrap()
+}
+
+// Test-only commands against the disposable fixture, never product GC.
+fn fixture_command(
+    git: &std::path::Path,
+    control: &std::path::Path,
+    arguments: &[&str],
+) -> Vec<u8> {
+    let mut command = std::process::Command::new(git);
+    command.env_clear().current_dir(control);
+    #[cfg(windows)]
+    command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+    command.env("PATH", "");
+    command.env("GIT_CONFIG_NOSYSTEM", "1");
+    command.env("GIT_CONFIG_GLOBAL", control.join("empty-config"));
+    command.env("GIT_CONFIG_SYSTEM", control.join("empty-config"));
+    command.env("GIT_DEFAULT_HASH", "sha1");
+    let output = command
+        .arg(format!(
+            "--git-dir={}",
+            control.join("objects.git").display()
+        ))
+        .arg("-c")
+        .arg(format!(
+            "core.hooksPath={}",
+            control.join("empty").display()
+        ))
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "synthetic Git fixture command failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
 }
 
 fn batch_plan(
@@ -445,6 +483,132 @@ async fn native_staged_history_revalidation() {
             .unwrap_err(),
         GitError::CommitMetadataMismatch
     );
+    // Retention must not write any ref until the entire native chain passes.
+    assert_eq!(
+        reverify_and_retain_staged_history(&engine, &store, &verifier, &forged, &ring, now)
+            .await
+            .unwrap_err(),
+        GitError::CommitMetadataMismatch
+    );
+    assert!(fixture_command(&git, &control, &["for-each-ref"]).is_empty());
+    assert_eq!(
+        reverify_retained_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap_err(),
+        GitError::RecoveryPinMissing
+    );
+    let limited = GitEngine::new(
+        TrustedGit::new(&git).unwrap(),
+        GitLimits {
+            max_refs: 7,
+            ..GitLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        reverify_and_retain_staged_history(&limited, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap_err(),
+        GitError::BudgetExceeded
+    );
+    assert!(fixture_command(&git, &control, &["for-each-ref"]).is_empty());
+
+    let retained =
+        reverify_and_retain_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap();
+    assert_eq!(retained.checkpoint(), &checkpoint);
+    let pins = retained.retained().pins();
+    assert_eq!(pins.len(), 8);
+    assert_eq!(retained.retained().created_count(), 8);
+    for purpose in [
+        RecoveryPurpose::Base,
+        RecoveryPurpose::Source,
+        RecoveryPurpose::Signed,
+        RecoveryPurpose::Evidence,
+    ] {
+        assert_eq!(
+            pins.iter().filter(|pin| pin.purpose() == purpose).count(),
+            2
+        );
+    }
+    assert!(engine.list_heads(&store).await.unwrap().is_empty());
+
+    // Another plan's pin is not ours to release or rewrite.
+    let orphan = format!(
+        "refs/gpgsignsystem/recovery/00000000-0000-4000-8000-000000000088/base/{}",
+        base.hex()
+    );
+    fixture_command(&git, &control, &["update-ref", &orphan, base.hex()]);
+    let replay =
+        reverify_and_retain_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap();
+    assert_eq!(replay.retained().created_count(), 0);
+    assert_eq!(replay.retained().pins(), pins);
+    let inventory = fixture_command(&git, &control, &["for-each-ref", "--format=%(refname)"]);
+    assert_eq!(std::str::from_utf8(&inventory).unwrap().lines().count(), 9);
+
+    // GC is deliberately outside the product and occurs between managed-store
+    // sessions in a disposable test. The competing, unpinned commit must be
+    // pruned while both verified batches, including unsigned evidence, survive.
+    drop(store);
+    fixture_command(&git, &control, &["prune", "--expire=2099-01-01"]);
+    let store = engine.open_store(&control).await.unwrap();
+    assert_eq!(
+        engine
+            .read_commit(&store, &candidates[2].signed_oid)
+            .await
+            .unwrap_err(),
+        GitError::MissingObject
+    );
+    let reopened =
+        reverify_retained_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap();
+    assert_eq!(reopened.retained().pins(), pins);
+    assert_eq!(reopened.retained().created_count(), 0);
+    assert_eq!(
+        reopened.retained().history().batches()[1].results()[0]
+            .commit()
+            .signed_oid(),
+        &candidates[1].signed_oid
+    );
+
+    let pin = pins
+        .iter()
+        .find(|pin| pin.purpose() == RecoveryPurpose::Evidence)
+        .unwrap();
+    let path = store.git_dir().join(pin.reference());
+    fs::write(&path, format!("{}\n", base.hex())).unwrap();
+    assert_eq!(
+        reverify_retained_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap_err(),
+        GitError::RecoveryPinMismatch
+    );
+    fs::write(&path, format!("{}\n", pin.oid().hex())).unwrap();
+    fixture_command(&git, &control, &["update-ref", "-d", pin.reference()]);
+    assert_eq!(
+        reverify_retained_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap_err(),
+        GitError::RecoveryPinMissing
+    );
+    assert!(!path.exists());
+    // Explicit retention is distinct from checked recovery and may restore
+    // the absent ref only after a fresh full native verification.
+    let restored =
+        reverify_and_retain_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap();
+    assert_eq!(restored.retained().created_count(), 1);
+    assert_eq!(restored.retained().pins(), pins);
+    assert_eq!(
+        fixture_command(&git, &control, &["rev-parse", &orphan]),
+        format!("{}\n", base.hex()).as_bytes()
+    );
+
     let state = StateStore::open_mapping_staging_checked(&state_root, None, &checkpoint).unwrap();
     assert!(state.control().unwrap().paused());
     assert_eq!(state.mapping_checkpoint().unwrap(), checkpoint);

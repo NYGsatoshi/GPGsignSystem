@@ -10,8 +10,8 @@ use tokio::time::timeout;
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
     LinearRange, ManagedStore, OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest,
-    Result, ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch,
-    VerifiedPlanContinuation,
+    Result, RetainedPlanHistory, ReverifiedPlanHistory, TrustedGit, VerifiedCommit,
+    VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
@@ -19,7 +19,9 @@ use crate::{
         check_source,
     },
     process::{Runner, args},
+    recovery_pins::{create_transaction, expected_pins, missing_pins},
     signed_commit::check_preflight,
+    store::validate_ref_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -331,25 +333,130 @@ impl GitEngine {
             .map_err(|_| GitError::StoreBusy)?;
         timeout(self.batch_deadline(&first)?, async {
             store.validate(&self.limits)?;
-            let mut budget = ObjectBudget::default();
-            let mut results: Vec<VerifiedPlanBatch> = Vec::with_capacity(request.batches.len());
-            for batch in request.batches {
-                let current = request.batch(batch);
-                if let Some(prior) = results.last() {
-                    let last = prior.results().last().ok_or(GitError::InvalidSelection)?;
-                    if last.commit().signed_oid() != &batch.plan.document().destination_anchor_oid {
-                        return Err(GitError::CommitMetadataMismatch);
-                    }
-                }
-                results.push(
-                    self.verify_batch_internal(store, verifier, &current, &mut budget)
-                        .await?,
-                );
-            }
-            Ok(ReverifiedPlanHistory::new(results))
+            self.verify_history_internal(store, verifier, &request)
+                .await
         })
         .await
         .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Explicitly create missing private recovery refs only after all actual
+    /// objects and signatures have passed. Existing refs are never rewritten.
+    /// A timeout or I/O failure can leave owned pins; do not clean them up.
+    pub async fn reverify_and_retain_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+    ) -> Result<RetainedPlanHistory> {
+        self.history_with_pins(store, verifier, request, true).await
+    }
+
+    /// Checked recovery: require every expected pin before native verification.
+    /// This path never repairs, overwrites or creates refs.
+    pub async fn reverify_retained_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+    ) -> Result<RetainedPlanHistory> {
+        self.history_with_pins(store, verifier, request, false)
+            .await
+    }
+
+    async fn history_with_pins(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+        allow_create: bool,
+    ) -> Result<RetainedPlanHistory> {
+        check_history(&request, &self.limits)?;
+        let pins = expected_pins(&request, self.limits.max_refs)?;
+        let first = request.batch(&request.batches[0]);
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&first)?, async {
+            store.validate(&self.limits)?;
+            let before = self.refs_internal(store).await?;
+            let missing = missing_pins(&pins, &before)?;
+            if !allow_create && !missing.is_empty() {
+                return Err(GitError::RecoveryPinMissing);
+            }
+            if before.len() + missing.len() > self.limits.max_refs {
+                return Err(GitError::BudgetExceeded);
+            }
+            let history = self
+                .verify_history_internal(store, verifier, &request)
+                .await?;
+            // Do not derive writes from a changed inventory or accept a
+            // substituted pin that appeared during native verification.
+            let current = self.refs_internal(store).await?;
+            if current != before {
+                return Err(GitError::SourceChanged);
+            }
+            let created = missing.len();
+            if created != 0 {
+                let input = create_transaction(&pins, &current);
+                self.command(
+                    store,
+                    &args(&[
+                        "-c",
+                        "core.fsync=objects,reference",
+                        "-c",
+                        "core.fsyncMethod=fsync",
+                        "update-ref",
+                        "--no-deref",
+                        "--stdin",
+                    ]),
+                    Some(input.as_bytes()),
+                    4096,
+                )
+                .await?;
+            }
+            let mut expected = before;
+            for pin in &pins {
+                expected.insert(pin.reference().to_owned(), pin.oid().clone());
+            }
+            let after = self.refs_internal(store).await?;
+            if !missing_pins(&pins, &after)?.is_empty() {
+                return Err(GitError::RecoveryPinMissing);
+            }
+            if after != expected {
+                return Err(GitError::SourceChanged);
+            }
+            Ok(RetainedPlanHistory::new(history, pins, created))
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    // The caller holds the store lock, checks the historical plan profile
+    // and owns the whole-operation deadline.
+    async fn verify_history_internal(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: &HistoryVerificationRequest<'_>,
+    ) -> Result<ReverifiedPlanHistory> {
+        let mut budget = ObjectBudget::default();
+        let mut results: Vec<VerifiedPlanBatch> = Vec::with_capacity(request.batches.len());
+        for batch in request.batches {
+            let current = request.batch(batch);
+            if let Some(prior) = results.last() {
+                let last = prior.results().last().ok_or(GitError::InvalidSelection)?;
+                if last.commit().signed_oid() != &batch.plan.document().destination_anchor_oid {
+                    return Err(GitError::CommitMetadataMismatch);
+                }
+            }
+            results.push(
+                self.verify_batch_internal(store, verifier, &current, &mut budget)
+                    .await?,
+            );
+        }
+        Ok(ReverifiedPlanHistory::new(results))
     }
 
     fn batch_deadline(&self, request: &PlanVerificationRequest<'_>) -> Result<std::time::Duration> {
@@ -651,24 +758,9 @@ impl GitEngine {
                 return Err(GitError::SymbolicRef);
             }
             let reference = std::str::from_utf8(parts[0]).map_err(|_| GitError::InvalidRef)?;
-            if reference.starts_with("refs/heads/") {
-                HeadRef::new(reference).map_err(|_| GitError::InvalidRef)?;
-            } else if !reference
-                .strip_prefix("refs/gpgsignsystem/snapshots/")
-                .is_some_and(|suffix| {
-                    !suffix.is_empty()
-                        && suffix.len() < 128
-                        && suffix
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-                })
-            {
-                return Err(GitError::ForbiddenRepositoryState);
-            }
-            if result
-                .insert(reference.to_owned(), parse_oid(parts[1])?)
-                .is_some()
-            {
+            let oid = parse_oid(parts[1])?;
+            validate_ref_target(reference, &oid)?;
+            if result.insert(reference.to_owned(), oid).is_some() {
                 return Err(GitError::InvalidRef);
             }
         }

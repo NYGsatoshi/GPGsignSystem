@@ -15,6 +15,7 @@ mod paths;
 mod plan_verification;
 mod process;
 mod public_packets;
+mod recovery_pins;
 mod remote_heads;
 mod signed_commit;
 mod store;
@@ -30,6 +31,7 @@ pub use plan_verification::{
     VerifiedPlanEntry,
 };
 pub use process::TrustedGit;
+pub use recovery_pins::{RecoveryPin, RecoveryPurpose, RetainedPlanHistory};
 pub use remote_heads::parse_remote_heads;
 pub use signed_commit::{CommitVerificationRequest, VerifiedCommit};
 pub use store::ManagedStore;

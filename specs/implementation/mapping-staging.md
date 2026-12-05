@@ -87,3 +87,50 @@ genuinely signed output. It checks present-time success, unchanged paused
 state and checkpoint, stale-checkpoint rejection, active-plan expiry,
 future historical time, aggregate ceiling and wrong-parent rejection.
 No private keys, external dependency version or migration bytes change.
+
+## Recovery-ref retention diagnostic
+
+A distinct explicit retain operation now verifies the complete proposed
+historical chain, then creates its missing private recovery refs using one
+`update-ref --stdin` start/prepare/commit transaction with no-dereference
+and absence expectations. The compiled namespace is
+`refs/gpgsignsystem/recovery/<plan UUID>/<purpose>/<object OID>` with
+canonical UUID, nonzero SHA-1 OID, and exactly one of base, source, signed
+or evidence. Loose, packed and enumerated refs must have this exact
+shape, must be direct, and must point to the OID encoded in their name.
+The existing head and snapshot namespaces remain unchanged.
+
+Each plan retains its base and observed source head (including the
+unselected suffix), every signed output, and every unsigned preflight.
+The unsigned object is not in the signed parent chain and needs a
+separate evidence ref. All objects required by the supported diagnostic
+are covered, not arbitrary base ancestry, external gitlinks or public
+key material. The operation preflights the total ref ceiling, rechecks
+the unchanged complete ref inventory after native verification, verifies
+existing refs without rewriting, creates only absent refs, and verifies
+the resulting inventory. No ref is deleted or moved. An uncertain
+transaction may leave pins; they are retained for investigation. Explicit
+ref fsync settings are requested; pre-existing object fsync, directory
+durability, power loss, concurrent same-user mutation and full local
+publication transaction qualification are not established.
+
+The recovery wrapper exposes separate retain and checked recovery APIs.
+Both return the exact snapshot checkpoint and native evidence plus
+observed required pins. Checked recovery fails on absent or inconsistent
+pins, never repairs them. It does not delete unrelated retained refs.
+The complete diagnostic result is still non-authorizing: no usable SQL
+recovery_pin row, trusted ownership, durable intent, independent
+checkpoint coordination, release/cleanup, automated GC or publication is
+implemented. The host must prevent external GC/mutation during operations
+and retain the actual store and public export separately.
+
+The native integration exercises missing refs, a lowered ref ceiling,
+wrong-parent history with no writes, eight generated refs, idempotent
+retention, an unrelated pin, and a disposable test-only prune between
+store sessions. The competing unpinned commit must disappear while the
+two verified batches and their unsigned evidence survive. It then checks
+mismatched and missing pins, non-repairing checked recovery, and an
+explicit successful restoration while the objects still exist. Separate
+ordinary Git integration covers loose/packed refs, a conflicting target,
+invalid purpose/UUID and symbolic refs. No external dependencies or
+migration bytes change.

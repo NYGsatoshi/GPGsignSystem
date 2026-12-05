@@ -8,6 +8,7 @@ use std::{
 use crate::{
     GitError, GitLimits, Result,
     process::{reject_link, reject_path_indirection},
+    recovery_pins::{RECOVERY_PREFIX, RecoveryPin},
 };
 use gpgsign_domain::{GitOid, HeadRef};
 
@@ -169,10 +170,13 @@ impl ManagedStore {
                 if line.len() < 42 || line[40] != b' ' {
                     return Err(GitError::InvalidRef);
                 }
-                GitOid::sha1(std::str::from_utf8(&line[..40]).map_err(|_| GitError::InvalidRef)?)
-                    .map_err(|_| GitError::InvalidRef)?;
-                validate_ref_name(
+                let oid = GitOid::sha1(
+                    std::str::from_utf8(&line[..40]).map_err(|_| GitError::InvalidRef)?,
+                )
+                .map_err(|_| GitError::InvalidRef)?;
+                validate_ref_target(
                     std::str::from_utf8(&line[41..]).map_err(|_| GitError::InvalidRef)?,
+                    &oid,
                 )?;
             }
         }
@@ -259,9 +263,13 @@ impl ManagedStore {
     }
 }
 
-fn validate_ref_name(reference: &str) -> Result<()> {
+pub(crate) fn validate_ref_target(reference: &str, oid: &GitOid) -> Result<()> {
     if reference.starts_with("refs/heads/") {
         HeadRef::new(reference).map_err(|_| GitError::InvalidRef)?;
+    } else if reference.starts_with(RECOVERY_PREFIX) {
+        if RecoveryPin::parse(reference)?.oid() != oid {
+            return Err(GitError::RecoveryPinMismatch);
+        }
     } else if !reference
         .strip_prefix("refs/gpgsignsystem/snapshots/")
         .is_some_and(|suffix| {
@@ -323,7 +331,6 @@ fn validate_loose_refs(
                 .map(|component| component.as_os_str().to_str().ok_or(GitError::InvalidRef))
                 .collect::<Result<Vec<_>>>()?
                 .join("/");
-            validate_ref_name(&reference)?;
             let bytes = read_file_bounded(&entry.path(), 1100)?;
             if bytes.starts_with(b"ref:") {
                 return Err(GitError::SymbolicRef);
@@ -331,8 +338,10 @@ fn validate_loose_refs(
             if bytes.len() != 41 || bytes[40] != b'\n' {
                 return Err(GitError::InvalidRef);
             }
-            GitOid::sha1(std::str::from_utf8(&bytes[..40]).map_err(|_| GitError::InvalidRef)?)
-                .map_err(|_| GitError::InvalidRef)?;
+            let oid =
+                GitOid::sha1(std::str::from_utf8(&bytes[..40]).map_err(|_| GitError::InvalidRef)?)
+                    .map_err(|_| GitError::InvalidRef)?;
+            validate_ref_target(&reference, &oid)?;
         } else {
             return Err(GitError::Permission);
         }
