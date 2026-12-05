@@ -333,7 +333,8 @@ impl GitEngine {
             .map_err(|_| GitError::StoreBusy)?;
         timeout(self.batch_deadline(&first)?, async {
             store.validate(&self.limits)?;
-            self.verify_history_internal(store, verifier, &request).await
+            self.verify_history_internal(store, verifier, &request)
+                .await
         })
         .await
         .map_err(|_| GitError::Timeout)?
@@ -359,7 +360,8 @@ impl GitEngine {
         verifier: &OpenPgpVerifier,
         request: HistoryVerificationRequest<'_>,
     ) -> Result<RetainedPlanHistory> {
-        self.history_with_pins(store, verifier, request, false).await
+        self.history_with_pins(store, verifier, request, false)
+            .await
     }
 
     async fn history_with_pins(
@@ -386,7 +388,9 @@ impl GitEngine {
             if before.len() + missing.len() > self.limits.max_refs {
                 return Err(GitError::BudgetExceeded);
             }
-            let history = self.verify_history_internal(store, verifier, &request).await?;
+            let history = self
+                .verify_history_internal(store, verifier, &request)
+                .await?;
             // Do not derive writes from a changed inventory or accept a
             // substituted pin that appeared during native verification.
             let current = self.refs_internal(store).await?;

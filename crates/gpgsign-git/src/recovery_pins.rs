@@ -182,10 +182,7 @@ pub(crate) fn missing_pins<'a>(
 
 /// Construct an atomic transaction using only generated direct names.
 /// Existing pins are verified, not rewritten. Missing pins require absence.
-pub(crate) fn create_transaction(
-    pins: &[RecoveryPin],
-    refs: &BTreeMap<String, GitOid>,
-) -> String {
+pub(crate) fn create_transaction(pins: &[RecoveryPin], refs: &BTreeMap<String, GitOid>) -> String {
     let mut input = String::from("start\n");
     for pin in pins {
         let action = if refs.contains_key(pin.reference()) {

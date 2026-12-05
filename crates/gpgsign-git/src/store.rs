@@ -170,9 +170,10 @@ impl ManagedStore {
                 if line.len() < 42 || line[40] != b' ' {
                     return Err(GitError::InvalidRef);
                 }
-                let oid =
-                    GitOid::sha1(std::str::from_utf8(&line[..40]).map_err(|_| GitError::InvalidRef)?)
-                        .map_err(|_| GitError::InvalidRef)?;
+                let oid = GitOid::sha1(
+                    std::str::from_utf8(&line[..40]).map_err(|_| GitError::InvalidRef)?,
+                )
+                .map_err(|_| GitError::InvalidRef)?;
                 validate_ref_target(
                     std::str::from_utf8(&line[41..]).map_err(|_| GitError::InvalidRef)?,
                     &oid,

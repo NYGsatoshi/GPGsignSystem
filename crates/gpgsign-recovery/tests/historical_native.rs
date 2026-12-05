@@ -126,7 +126,10 @@ fn fixture_command(
             control.join("objects.git").display()
         ))
         .arg("-c")
-        .arg(format!("core.hooksPath={}", control.join("empty").display()))
+        .arg(format!(
+            "core.hooksPath={}",
+            control.join("empty").display()
+        ))
         .args(arguments)
         .output()
         .unwrap();
@@ -524,7 +527,10 @@ async fn native_staged_history_revalidation() {
         RecoveryPurpose::Signed,
         RecoveryPurpose::Evidence,
     ] {
-        assert_eq!(pins.iter().filter(|pin| pin.purpose() == purpose).count(), 2);
+        assert_eq!(
+            pins.iter().filter(|pin| pin.purpose() == purpose).count(),
+            2
+        );
     }
     assert!(engine.list_heads(&store).await.unwrap().is_empty());
 

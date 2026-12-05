@@ -671,9 +671,23 @@ async fn recovery_refs_require_exact_names_targets_and_direct_storage() {
     let reference = format!("{prefix}/base/{}", first.hex());
 
     fixture.git(&["update-ref", &reference, first.hex()], b"");
-    assert!(fixture.engine.list_heads(&fixture.store).await.unwrap().is_empty());
+    assert!(
+        fixture
+            .engine
+            .list_heads(&fixture.store)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     fixture.git(&["pack-refs", "--all"], b"");
-    assert!(fixture.engine.list_heads(&fixture.store).await.unwrap().is_empty());
+    assert!(
+        fixture
+            .engine
+            .list_heads(&fixture.store)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     // A correct packed ref must not hide a conflicting loose ref.
     fixture.git(&["update-ref", &reference, second.hex()], b"");
@@ -691,7 +705,10 @@ async fn recovery_refs_require_exact_names_targets_and_direct_storage() {
     );
     fixture.git(&["update-ref", "-d", &unknown_purpose], b"");
 
-    let malformed = format!("refs/gpgsignsystem/recovery/not-a-plan/base/{}", first.hex());
+    let malformed = format!(
+        "refs/gpgsignsystem/recovery/not-a-plan/base/{}",
+        first.hex()
+    );
     fixture.git(&["update-ref", &malformed, first.hex()], b"");
     assert_eq!(
         fixture.engine.list_heads(&fixture.store).await.unwrap_err(),

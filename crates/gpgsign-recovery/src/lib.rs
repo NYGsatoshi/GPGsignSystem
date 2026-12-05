@@ -60,11 +60,7 @@ pub async fn reverify_staged_history(
     let pairs = candidate_pairs(snapshot);
     let batches = plan_batches(snapshot, &pairs);
     let history = engine
-        .reverify_plan_history(
-            store,
-            verifier,
-            request(snapshot, &batches, keyring, now),
-        )
+        .reverify_plan_history(store, verifier, request(snapshot, &batches, keyring, now))
         .await?;
     check_transforms(snapshot, &history)?;
     Ok(ReverifiedStagedHistory {
@@ -112,11 +108,7 @@ pub async fn reverify_retained_staged_history(
     let pairs = candidate_pairs(snapshot);
     let batches = plan_batches(snapshot, &pairs);
     let retained = engine
-        .reverify_retained_plan_history(
-            store,
-            verifier,
-            request(snapshot, &batches, keyring, now),
-        )
+        .reverify_retained_plan_history(store, verifier, request(snapshot, &batches, keyring, now))
         .await?;
     check_transforms(snapshot, retained.history())?;
     Ok(RetainedStagedHistory {
@@ -171,7 +163,10 @@ fn request<'a>(
     }
 }
 
-fn check_transforms(snapshot: &MappingReplayHistory, history: &ReverifiedPlanHistory) -> Result<()> {
+fn check_transforms(
+    snapshot: &MappingReplayHistory,
+    history: &ReverifiedPlanHistory,
+) -> Result<()> {
     if history.batches().len() != snapshot.records().len() {
         return Err(GitError::CommitMetadataMismatch);
     }
