@@ -9,10 +9,12 @@ mod audit;
 mod database;
 mod error;
 mod filesystem;
+mod mapping;
 mod model;
 mod staging;
 
 pub use error::{ErrorCode, Result, StateError};
+pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe};
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
     StagingCheckpoint,
@@ -23,7 +25,8 @@ pub const LOCK_FILE_NAME: &str = "instance.lock";
 
 use database::StorageProfile;
 use gpgsign_config::{ResolvedPolicy, ValidatedConfiguration, ValidatedResolutionContext};
-use gpgsign_domain::{ConfigurationDigest, OperationId, PolicyRevisionId, UtcSeconds};
+use gpgsign_contracts::ValidatedSigningPlan;
+use gpgsign_domain::{ConfigurationDigest, OperationId, PlanId, PolicyRevisionId, UtcSeconds};
 use rusqlite::{Connection, TransactionBehavior};
 use std::{fmt, path::Path};
 
@@ -60,18 +63,24 @@ impl StateStore {
         Self::create_profile(root.as_ref(), StorageProfile::StagingV2)
     }
 
+    /// Fresh-only paused store for replay recipes. No existing file is upgraded.
+    pub fn create_mapping_staging(root: impl AsRef<Path>) -> Result<Self> {
+        Self::create_profile(root.as_ref(), StorageProfile::MappingStagingV3)
+    }
+
     fn create_profile(root: &Path, profile: StorageProfile) -> Result<Self> {
         database::check_build()?;
         let files = filesystem::Files::create(root)?;
         let connection = database::open_writer(&files.database_path())?;
         database::initialize(&connection)?;
-        if profile == StorageProfile::StagingV2 {
+        if profile.has_staging() {
             database::initialize_staging(&connection)?;
         }
-        let runtime = database::validate_database(&connection, profile)?;
-        if profile == StorageProfile::StagingV2 {
-            staging::load(&connection)?;
+        if profile.has_mapping() {
+            database::initialize_mapping(&connection)?;
         }
+        let runtime = database::validate_database(&connection, profile)?;
+        Self::check_catalogs(&connection, profile, None, None)?;
         audit::verify(&connection, Some(&AuditCheckpoint::genesis()))?;
         database::bound_writes(&connection)?;
         files.validate()?;
@@ -92,7 +101,7 @@ impl StateStore {
     /// `None` verifies internal consistency only. A nonzero checkpoint must be
     /// retained independently to detect loss/replacement of its audited prefix.
     pub fn open(root: impl AsRef<Path>, checkpoint: Option<&AuditCheckpoint>) -> Result<Self> {
-        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1, None)
+        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1, None, None)
     }
 
     /// Explicit v2 open, with full staging reconstruction before writer admission.
@@ -101,7 +110,13 @@ impl StateStore {
         root: impl AsRef<Path>,
         checkpoint: Option<&AuditCheckpoint>,
     ) -> Result<Self> {
-        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::StagingV2, None)
+        Self::open_profile(
+            root.as_ref(),
+            checkpoint,
+            StorageProfile::StagingV2,
+            None,
+            None,
+        )
     }
 
     /// Reopen only the exact independently checkpointed staging catalog.
@@ -116,7 +131,45 @@ impl StateStore {
             audit_checkpoint,
             StorageProfile::StagingV2,
             Some(staging_checkpoint),
+            None,
         )
+    }
+
+    /// Reopen v3 only against the independently retained combined checkpoint.
+    /// Recomputed data is not authenticated or cryptographically verified.
+    pub fn open_mapping_staging_checked(
+        root: impl AsRef<Path>,
+        audit_checkpoint: Option<&AuditCheckpoint>,
+        checkpoint: &MappingCheckpoint,
+    ) -> Result<Self> {
+        Self::open_profile(
+            root.as_ref(),
+            audit_checkpoint,
+            StorageProfile::MappingStagingV3,
+            None,
+            Some(checkpoint),
+        )
+    }
+
+    fn check_catalogs(
+        connection: &Connection,
+        profile: StorageProfile,
+        staging_checkpoint: Option<&StagingCheckpoint>,
+        mapping_checkpoint: Option<&MappingCheckpoint>,
+    ) -> Result<()> {
+        if profile.has_staging() {
+            let catalog = staging::load(connection)?;
+            if staging_checkpoint.is_some_and(|expected| expected != &catalog.checkpoint) {
+                return Err(ErrorCode::CheckpointMismatch.into());
+            }
+            if profile.has_mapping() {
+                let mapped = mapping::load(connection, &catalog)?;
+                if mapping_checkpoint.is_some_and(|expected| expected != &mapped.checkpoint) {
+                    return Err(ErrorCode::CheckpointMismatch.into());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn open_profile(
@@ -124,29 +177,20 @@ impl StateStore {
         checkpoint: Option<&AuditCheckpoint>,
         profile: StorageProfile,
         staging_checkpoint: Option<&StagingCheckpoint>,
+        mapping_checkpoint: Option<&MappingCheckpoint>,
     ) -> Result<Self> {
         database::check_build()?;
         let files = filesystem::Files::open(root)?;
         {
             let reader = database::open_reader(&files.database_path())?;
             database::validate_database(&reader, profile)?;
-            if profile == StorageProfile::StagingV2 {
-                let catalog = staging::load(&reader)?;
-                if staging_checkpoint.is_some_and(|expected| expected != &catalog.checkpoint) {
-                    return Err(ErrorCode::CheckpointMismatch.into());
-                }
-            }
+            Self::check_catalogs(&reader, profile, staging_checkpoint, mapping_checkpoint)?;
             audit::verify(&reader, checkpoint)?;
         }
         files.validate()?;
         let connection = database::open_writer(&files.database_path())?;
         let runtime = database::validate_database(&connection, profile)?;
-        if profile == StorageProfile::StagingV2 {
-            let catalog = staging::load(&connection)?;
-            if staging_checkpoint.is_some_and(|expected| expected != &catalog.checkpoint) {
-                return Err(ErrorCode::CheckpointMismatch.into());
-            }
-        }
+        Self::check_catalogs(&connection, profile, staging_checkpoint, mapping_checkpoint)?;
         audit::verify(&connection, checkpoint)?;
         database::bound_writes(&connection)?;
         files.validate()?;
@@ -202,9 +246,9 @@ impl StateStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let outcome = (|| {
-            if self.profile == StorageProfile::StagingV2 {
+            if self.profile.has_staging() {
                 database::validate_database(&transaction, self.profile)?;
-                staging::load(&transaction)?;
+                Self::check_catalogs(&transaction, self.profile, None, None)?;
             }
             let head = audit::verify(&transaction, None)?;
             let request_digest = audit::request_digest(request)?;
@@ -303,9 +347,50 @@ impl StateStore {
         Ok(self.read_staging()?.checkpoint)
     }
 
+    /// Persist an exact untrusted recipe; identical replay is a no-op.
+    /// No signature, approval, remote observation or durable mapping is issued.
+    pub fn stage_mapping_recipe(
+        &mut self,
+        plan: &ValidatedSigningPlan,
+        candidates: &[MappingCandidate],
+        now: UtcSeconds,
+    ) -> Result<bool> {
+        self.require_mapping()?;
+        self.stage_mutation(|connection| mapping::insert(connection, plan, candidates, now))
+    }
+
+    pub fn staged_mapping_recipe(&self, plan_id: &PlanId) -> Result<Option<MappingRecipe>> {
+        Ok(self
+            .read_mapping()?
+            .records
+            .into_iter()
+            .find(|recipe| &recipe.plan().document().plan_id == plan_id))
+    }
+
+    /// Keep this independently. It covers the entire v2 and v3 catalog.
+    pub fn mapping_checkpoint(&self) -> Result<MappingCheckpoint> {
+        Ok(self.read_mapping()?.checkpoint)
+    }
+
+    fn require_mapping(&self) -> Result<()> {
+        self.require_staging()?;
+        if !self.profile.has_mapping() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        Ok(())
+    }
+
+    fn read_mapping(&self) -> Result<mapping::Catalog> {
+        self.require_mapping()?;
+        database::validate_database(&self.connection, self.profile)?;
+        audit::verify(&self.connection, None)?;
+        let staged = staging::load(&self.connection)?;
+        mapping::load(&self.connection, &staged)
+    }
+
     fn require_staging(&self) -> Result<()> {
         self.require_usable()?;
-        if self.profile != StorageProfile::StagingV2 {
+        if !self.profile.has_staging() {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
         self.files.validate()?;
@@ -316,7 +401,11 @@ impl StateStore {
         self.require_staging()?;
         database::validate_database(&self.connection, self.profile)?;
         audit::verify(&self.connection, None)?;
-        staging::load(&self.connection)
+        let staged = staging::load(&self.connection)?;
+        if self.profile.has_mapping() {
+            mapping::load(&self.connection, &staged)?;
+        }
+        Ok(staged)
     }
 
     fn stage_mutation(
@@ -330,8 +419,9 @@ impl StateStore {
         let outcome = (|| {
             database::validate_database(&transaction, self.profile)?;
             audit::verify(&transaction, None)?;
+            Self::check_catalogs(&transaction, self.profile, None, None)?;
             let changed = operation(&transaction)?;
-            staging::load(&transaction)?;
+            Self::check_catalogs(&transaction, self.profile, None, None)?;
             Ok(changed)
         })();
         if matches!(outcome, Ok(true)) {
