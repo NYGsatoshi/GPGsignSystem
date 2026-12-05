@@ -8,13 +8,15 @@ use gpgsign_domain::{GitOid, HeadRef};
 use tokio::time::timeout;
 
 use crate::{
-    Commit, CommitVerificationRequest, GitError, GitLimits, LinearRange, ManagedStore,
-    OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest, Result, TrustedGit,
-    VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
+    Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
+    LinearRange, ManagedStore, OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest,
+    Result, ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch,
+    VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
-        VerifiedPlanEntry, check_continuation, check_initial_plan, check_output, check_source,
+        VerifiedPlanEntry, check_continuation, check_history, check_initial_plan, check_output,
+        check_source,
     },
     process::{Runner, args},
     signed_commit::check_preflight,
@@ -307,6 +309,44 @@ impl GitEngine {
                 .verify_batch_internal(store, verifier, &next, &mut budget)
                 .await?;
             Ok(VerifiedPlanContinuation::new(initial, continuation))
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Reverify retained history from the fixed base at the supplied current
+    /// time. Expiry of a historical proposal does not relax current key checks.
+    /// A single operation lock and cumulative budget cover every batch.
+    pub async fn reverify_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+    ) -> Result<ReverifiedPlanHistory> {
+        check_history(&request, &self.limits)?;
+        let first = request.batch(&request.batches[0]);
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&first)?, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let mut results: Vec<VerifiedPlanBatch> = Vec::with_capacity(request.batches.len());
+            for batch in request.batches {
+                let current = request.batch(batch);
+                if let Some(prior) = results.last() {
+                    let last = prior.results().last().ok_or(GitError::InvalidSelection)?;
+                    if last.commit().signed_oid() != &batch.plan.document().destination_anchor_oid {
+                        return Err(GitError::CommitMetadataMismatch);
+                    }
+                }
+                results.push(
+                    self.verify_batch_internal(store, verifier, &current, &mut budget)
+                        .await?,
+                );
+            }
+            Ok(ReverifiedPlanHistory::new(results))
         })
         .await
         .map_err(|_| GitError::Timeout)?

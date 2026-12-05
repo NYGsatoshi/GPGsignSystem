@@ -1,0 +1,434 @@
+//! End-to-end public-only revalidation after a checked SQLite reopen.
+use std::{
+    fs,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use gpgsign_config::{
+    ResolvedPolicy, ValidatedConfiguration, ValidatedResolutionContext, resolve_policy,
+};
+use gpgsign_contracts::ValidatedSigningPlan;
+use gpgsign_domain::{ContentDigest, UtcSeconds};
+use gpgsign_git::{
+    CommitCandidate, GitEngine, GitError, GitLimits, OpenPgpVerifier, PlanVerificationRequest,
+    PublicKeyring, TrustedGit,
+};
+use gpgsign_recovery::reverify_staged_history;
+use gpgsign_state::{ErrorCode, MappingCandidate, StateStore};
+use serde_json::{Value, json};
+
+fn policy_inputs(
+    fixture: &Value,
+    edit: impl FnOnce(&mut Value),
+) -> (ValidatedConfiguration, ValidatedResolutionContext) {
+    let mut value: Value = serde_json::from_slice(include_bytes!(
+        "../../gpgsign-config/tests/fixtures/policy-resolution-config-v1.json"
+    ))
+    .unwrap();
+    value["signingProfiles"][0]["fingerprint"] = fixture["primary"].clone();
+    value["signingProfiles"][0]["signingSubkeyFingerprint"] = fixture["signer"].clone();
+    edit(&mut value);
+    let config = ValidatedConfiguration::from_json(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let document = config.document();
+    let repository = &document["repositories"][0];
+    let mut context: Value = serde_json::from_slice(include_bytes!(
+        "../../gpgsign-config/tests/fixtures/policy-resolution-context-v1.json"
+    ))
+    .unwrap();
+    context["configuration_digest"] = json!(config.digest());
+    context["scopes"]["global"]["value"] = document["global"].clone();
+    context["scopes"]["repository"]["value"] = repository.clone();
+    context["source_endpoint"]["value"] = repository["source"].clone();
+    context["destination_endpoint"]["value"] = repository["destination"].clone();
+    context["signing_profile"]["value"] = document["signingProfiles"][0].clone();
+    context["identity_profile"]["value"] = document["identityProfiles"][0].clone();
+    let context =
+        ValidatedResolutionContext::from_json(&serde_json::to_vec(&context).unwrap()).unwrap();
+    (config, context)
+}
+
+fn digest(fixture: &Value, name: &str) -> ContentDigest {
+    ContentDigest::parse(fixture[name].as_str().unwrap()).unwrap()
+}
+
+fn decode_field(value: &Value, key: &str) -> Vec<u8> {
+    STANDARD.decode(value[key].as_str().unwrap()).unwrap()
+}
+
+fn fixture_git() -> std::path::PathBuf {
+    let executable = if cfg!(windows) { "git.exe" } else { "git" };
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join(executable))
+        .find(|candidate| candidate.is_file())
+        .map(|path| fs::canonicalize(path).unwrap())
+        .expect("Git is required for signed-commit integration")
+}
+
+fn write_object(
+    git: &std::path::Path,
+    control: &std::path::Path,
+    kind: &str,
+    bytes: &[u8],
+) -> gpgsign_domain::GitOid {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut command = Command::new(git);
+    command.env_clear().current_dir(control);
+    #[cfg(windows)]
+    command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+    command.env("PATH", "");
+    command.env("GIT_CONFIG_NOSYSTEM", "1");
+    command.env("GIT_CONFIG_GLOBAL", control.join("empty-config"));
+    command.env("GIT_CONFIG_SYSTEM", control.join("empty-config"));
+    command.env("GIT_DEFAULT_HASH", "sha1");
+    command
+        .arg(format!(
+            "--git-dir={}",
+            control.join("objects.git").display()
+        ))
+        .args(["hash-object", "-w", "-t", kind, "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "synthetic Git fixture write failed"
+    );
+    gpgsign_domain::GitOid::sha1(std::str::from_utf8(&output.stdout).unwrap().trim()).unwrap()
+}
+
+fn batch_plan(
+    policy: &ResolvedPolicy,
+    base: &gpgsign_domain::GitOid,
+    source: &gpgsign_domain::GitOid,
+    suffix: &gpgsign_domain::GitOid,
+    tree: &gpgsign_domain::GitOid,
+    message: &[u8],
+    now: UtcSeconds,
+) -> Value {
+    let mut plan: Value =
+        serde_json::from_slice(include_bytes!("../../../contracts/fixtures/plan-v1.json")).unwrap();
+    let context = policy.context().document();
+    for (role, name) in [
+        ("source", "source_endpoint"),
+        ("destination", "destination_endpoint"),
+    ] {
+        let snapshot = &context[name];
+        plan[role] = json!({
+            "repository_id": snapshot["repository_id"],
+            "endpoint_id": snapshot["endpoint_id"],
+            "endpoint_revision_id": snapshot["revision_id"],
+            "endpoint_identity": snapshot["value"]["url"],
+            "transport": "https",
+            "credential_profile_id": null,
+            "ref": context[format!("{role}_ref")],
+        });
+    }
+    plan["destination"]["expected"] = json!({"kind": "absent"});
+    plan["binding_id"] = context["binding_id"].clone();
+    for field in ["base_oid", "source_anchor_oid", "destination_anchor_oid"] {
+        plan[field] = json!(base);
+    }
+    plan["observed_source_head_oid"] = json!(suffix);
+    plan["selected_source_head_oid"] = json!(source);
+    plan["eligible_source_oids"] = json!([source, suffix]);
+    let author = STANDARD.encode(b"Synthetic Author <author@example.invalid> 1700000000 +0000");
+    let message = STANDARD.encode(message);
+    plan["commits"] = json!([{
+        "source_oid": source,
+        "source_parent_oid": base,
+        "tree_oid": tree,
+        "destination_parent": {"kind": "anchor"},
+        "source_author_b64": author,
+        "output_author_b64": author,
+        "source_message_b64": message,
+        "output_message_b64": message,
+        "committer_time": 1700000000,
+        "committer_timezone": "+0000",
+        "action": "rebuild",
+        "reuse_oid": null,
+    }]);
+    let signing = &context["signing_profile"];
+    plan["signing"] = json!({
+        "profile_id": signing["profile_id"],
+        "profile_revision_id": signing["revision_id"],
+        "format": "openpgp",
+        "primary_fingerprint": signing["value"]["fingerprint"],
+        "signing_fingerprint": signing["value"]["signingSubkeyFingerprint"],
+    });
+    let identity = &context["identity_profile"];
+    plan["identity"] = json!({
+        "profile_id": identity["profile_id"],
+        "profile_revision_id": identity["revision_id"],
+        "name": identity["value"]["committer"]["name"],
+        "email": identity["value"]["committer"]["email"],
+    });
+    plan["policy"] = json!({
+        "revision_id": context["policy_revision_id"],
+        "digest": policy.policy().digest(),
+        "mode": "ManualApproval",
+    });
+    plan["authorization"]["created_at"] = json!(now.as_u64() - 60);
+    plan["authorization"]["expires_at"] = json!(now.as_u64() + 600);
+    plan
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_staged_history_revalidation() {
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../gpgsign-git/tests/fixtures/openpgp-git-batch-v1.json")).unwrap();
+    let (config, context) = policy_inputs(&fixture, |value| {
+        let identity = &mut value["identityProfiles"][0];
+        identity["committer"] = json!({
+            "name": "Synthetic Committer",
+            "email": "committer@example.invalid"
+        });
+        identity["allowedAuthors"] = json!([{
+            "name": "Synthetic Author",
+            "email": "author@example.invalid"
+        }]);
+    });
+    let resolved = resolve_policy(&config, &context).unwrap();
+    let ring = PublicKeyring::from_export(
+        &decode_field(&fixture, "public_export_b64"),
+        &digest(&fixture, "public_export_sha256"),
+    )
+    .unwrap();
+    let executable = std::env::var_os("GPGSIGN_TEST_GPG").expect("explicit diagnostic GnuPG");
+    let pin = ContentDigest::parse(&std::env::var("GPGSIGN_TEST_GPG_SHA256").unwrap()).unwrap();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("gpgsign plan verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().unwrap();
+    let verifier = OpenPgpVerifier::new(executable, &pin, scratch.path()).unwrap();
+    let git = fixture_git();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = engine.create_store(&control).await.unwrap();
+    let tree = write_object(&git, &control, "tree", b"");
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    assert_eq!(base.hex(), fixture["parent_oid"].as_str().unwrap());
+    let candidates: Vec<_> = cases
+        .iter()
+        .map(|case| {
+            let unsigned_oid = write_object(
+                &git,
+                &control,
+                "commit",
+                &decode_field(case, "unsigned_b64"),
+            );
+            let signed_oid =
+                write_object(&git, &control, "commit", &decode_field(case, "signed_b64"));
+            assert_eq!(unsigned_oid.hex(), case["unsigned_oid"].as_str().unwrap());
+            assert_eq!(signed_oid.hex(), case["signed_oid"].as_str().unwrap());
+            MappingCandidate {
+                unsigned_oid,
+                signed_oid,
+            }
+        })
+        .collect();
+
+    let first_bytes = String::from_utf8(decode_field(&cases[0], "unsigned_b64"))
+        .unwrap()
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        );
+    let first_source = write_object(&git, &control, "commit", first_bytes.as_bytes());
+    let second_bytes = String::from_utf8(decode_field(&cases[1], "unsigned_b64"))
+        .unwrap()
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        )
+        .replace(
+            &format!("parent {}", candidates[0].signed_oid.hex()),
+            &format!("parent {}", first_source.hex()),
+        );
+    let second_source = write_object(&git, &control, "commit", second_bytes.as_bytes());
+    let suffix_bytes = second_bytes
+        .replace(
+            &format!("parent {}", first_source.hex()),
+            &format!("parent {}", second_source.hex()),
+        )
+        .replace("second batch entry", "unselected suffix");
+    let suffix = write_object(&git, &control, "commit", suffix_bytes.as_bytes());
+    let now = UtcSeconds::new(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let mut data = batch_plan(
+        &resolved,
+        &base,
+        &first_source,
+        &suffix,
+        &tree,
+        b"first batch entry\n",
+        now,
+    );
+    data["selected_source_head_oid"] = json!(second_source);
+    data["eligible_source_oids"] = json!([first_source, second_source, suffix]);
+    let mut second_entry = data["commits"][0].clone();
+    second_entry["source_oid"] = json!(second_source);
+    second_entry["source_parent_oid"] = json!(first_source);
+    second_entry["destination_parent"] = json!({"kind": "prior", "source_oid": first_source});
+    second_entry["source_message_b64"] = json!(STANDARD.encode(b"second batch entry\n"));
+    second_entry["output_message_b64"] = second_entry["source_message_b64"].clone();
+    data["commits"].as_array_mut().unwrap().push(second_entry);
+    let mut initial_data = data.clone();
+    initial_data["commits"].as_array_mut().unwrap().truncate(1);
+    initial_data["selected_source_head_oid"] = json!(first_source);
+    initial_data["observed_source_head_oid"] = json!(second_source);
+    initial_data["eligible_source_oids"] = json!([first_source, second_source]);
+
+    let mut next_data = data;
+    next_data["plan_id"] = json!("00000000-0000-4000-8000-000000000099");
+    next_data["source_anchor_oid"] = json!(first_source);
+    next_data["destination_anchor_oid"] = json!(candidates[0].signed_oid);
+    next_data["destination"]["expected"] =
+        json!({"kind": "present", "oid": candidates[0].signed_oid});
+    next_data["eligible_source_oids"] = json!([second_source, suffix]);
+    next_data["commits"].as_array_mut().unwrap().remove(0);
+    next_data["commits"][0]["destination_parent"] = json!({"kind": "anchor"});
+
+    // These are deliberately expired proposals, not approval records. The
+    // current provider clock and key validity must still be checked.
+    initial_data["authorization"]["created_at"] = json!(now.as_u64() - 1200);
+    initial_data["authorization"]["expires_at"] = json!(now.as_u64() - 600);
+    next_data["authorization"]["created_at"] = json!(now.as_u64() - 600);
+    next_data["authorization"]["expires_at"] = json!(now.as_u64() - 1);
+    let initial = ValidatedSigningPlan::from_value(initial_data).unwrap();
+    let next = ValidatedSigningPlan::from_value(next_data).unwrap();
+
+    let state_root = directory.path().join("state");
+    let mut state = StateStore::create_mapping_staging(&state_root).unwrap();
+    state.stage_configuration(&config, now).unwrap();
+    state.stage_resolution(&context, now).unwrap();
+    let stale = state.mapping_checkpoint().unwrap();
+    assert!(state.stage_mapping_recipe(&initial, &candidates[..1], now).unwrap());
+    assert!(state.stage_mapping_recipe(&next, &candidates[1..2], now).unwrap());
+    let checkpoint = state.mapping_checkpoint().unwrap();
+    let binding = &initial.document().binding_id;
+    assert_eq!(
+        state.mapping_replay_history(binding, &stale).unwrap_err().code(),
+        ErrorCode::CheckpointMismatch
+    );
+    drop(state);
+    let state = StateStore::open_mapping_staging_checked(&state_root, None, &checkpoint).unwrap();
+    let snapshot = state.mapping_replay_history(binding, &checkpoint).unwrap();
+    assert_eq!(snapshot.records().len(), 2);
+    drop(state);
+    let result = reverify_staged_history(&engine, &store, &verifier, &snapshot, &ring, now)
+        .await
+        .unwrap();
+    assert_eq!(result.checkpoint(), &checkpoint);
+    let batches = result.history().batches();
+    assert_eq!(batches.len(), 2);
+    assert_eq!(batches[0].plan_digest(), initial.digest());
+    assert_eq!(batches[1].plan_digest(), next.digest());
+    assert_eq!(batches[0].verified_at(), now);
+    assert_eq!(batches[1].verified_at(), now);
+    let prior = &batches[0].results()[0];
+    let appended = &batches[1].results()[0];
+    assert_eq!(prior.commit().signed_oid(), &candidates[0].signed_oid);
+    assert_eq!(appended.commit().parent_oid(), prior.commit().signed_oid());
+    assert_eq!(appended.commit().signed_oid(), &candidates[1].signed_oid);
+    assert_eq!(appended.transform().document().source_oid, second_source);
+
+    // The existing current-plan API must still reject the expired plan.
+    let active_candidates = [CommitCandidate {
+        unsigned_oid: candidates[0].unsigned_oid.clone(),
+        signed_oid: candidates[0].signed_oid.clone(),
+    }];
+    assert_eq!(
+        engine
+            .verify_plan_batch(
+                &store,
+                &verifier,
+                PlanVerificationRequest {
+                    plan: &initial,
+                    policy: &resolved,
+                    keyring: &ring,
+                    candidates: &active_candidates,
+                    now,
+                },
+            )
+            .await
+            .unwrap_err(),
+        GitError::PlanWindowInvalid
+    );
+    assert_eq!(
+        reverify_staged_history(
+            &engine,
+            &store,
+            &verifier,
+            &snapshot,
+            &ring,
+            now.checked_sub(1201).unwrap(),
+        )
+        .await
+        .unwrap_err(),
+        GitError::PlanWindowInvalid
+    );
+    let bounded = GitEngine::new(
+        TrustedGit::new(&git).unwrap(),
+        GitLimits {
+            max_commits: 2,
+            ..GitLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        reverify_staged_history(&bounded, &store, &verifier, &snapshot, &ring, now)
+            .await
+            .unwrap_err(),
+        GitError::BudgetExceeded
+    );
+
+    // A second catalog is internally consistent and independently
+    // checkpointed, but points to a genuinely signed wrong-parent output.
+    // It cannot substitute for cryptographic/metadata revalidation.
+    let other_root = directory.path().join("other-state");
+    let mut other = StateStore::create_mapping_staging(&other_root).unwrap();
+    other.stage_configuration(&config, now).unwrap();
+    other.stage_resolution(&context, now).unwrap();
+    other.stage_mapping_recipe(&initial, &candidates[..1], now).unwrap();
+    other.stage_mapping_recipe(&next, &candidates[2..], now).unwrap();
+    let other_checkpoint = other.mapping_checkpoint().unwrap();
+    let forged = other.mapping_replay_history(binding, &other_checkpoint).unwrap();
+    drop(other);
+    assert_ne!(other_checkpoint, checkpoint);
+    assert_eq!(
+        reverify_staged_history(&engine, &store, &verifier, &forged, &ring, now)
+            .await
+            .unwrap_err(),
+        GitError::CommitMetadataMismatch
+    );
+    let state = StateStore::open_mapping_staging_checked(&state_root, None, &checkpoint).unwrap();
+    assert!(state.control().unwrap().paused());
+    assert_eq!(state.mapping_checkpoint().unwrap(), checkpoint);
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}

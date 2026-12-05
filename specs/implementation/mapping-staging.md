@@ -45,3 +45,45 @@ checkpoint coordination, rollback protection of the pause audit, object
 retention, crash qualification, historical cryptographic revalidation,
 trusted time, revocation, approval and publication reconciliation remain
 future work. No raw secrets are accepted or stored.
+
+## Historical native revalidation
+
+`StateStore::mapping_replay_history` reconstructs the complete retained
+history of one binding and its resolved policy from a single v3 catalog
+matched against an independently retained checkpoint. It returns owned
+untrusted data, not a database guard or authenticated admission.
+The new `gpgsign-recovery` crate connects this snapshot to
+`GitEngine::reverify_plan_history`, without coupling either the Git
+adapter or SQLite state crate to the other.
+
+The historical diagnostic requires the initial fixed-base plan followed
+by the complete proposed append-only chain; all plans share one policy
+and keyring, binding, epoch and base, have distinct IDs, preserve earlier
+observed suffixes and use the exact prior source and signed output as
+anchors. It rejects source/signed collisions, enforces aggregate commit
+and plan-byte ceilings, and rechecks all actual source/output objects,
+tree closures and native GPG signatures under one lock, cumulative
+object budget and deadline. The recovery layer compares every rederived
+transform to the exact stored canonical transform and digest and binds
+its result to the snapshot checkpoint. No SQLite handle or transaction
+is held by this layer during GPG execution, and no writes are performed.
+
+The historical API permits expiry of a retained proposal while still
+rejecting future creation times and excessive plan duration. Existing
+current-plan APIs continue to enforce the exclusive expiry. Native GPG
+and key listing verification use the supplied current time and provider
+clock; this does not establish when the output was originally signed
+relative to the plan window, nor establish a prior approval or publication.
+Only the present-time diagnostic result is returned. It cannot be
+converted into a canonical successful verification record or a dispatch
+permit, and policy/key rotation, trusted clock/admission, remote
+observation, durable recovery pins, audit/checkpoint coordination and
+live approval remain separate prerequisites.
+
+The mandatory native integration uses the existing synthetic public-only
+two-entry fixture with expired proposals, a checked SQLite reopen and a
+separate internally consistent catalog containing a wrong-parent but
+genuinely signed output. It checks present-time success, unchanged paused
+state and checkpoint, stale-checkpoint rejection, active-plan expiry,
+future historical time, aggregate ceiling and wrong-parent rejection.
+No private keys, external dependency version or migration bytes change.
