@@ -14,6 +14,9 @@ const MIGRATION_HASH: &str =
 const MIGRATION_V2: &str = include_str!("../../../contracts/sqlite/0002_staging.sql");
 const MIGRATION_V2_HASH: &str =
     "sha256:ea093c2eb5436fbdaef8348f9f9670c0bc4b66344f88748971aa4a932e3f9987";
+const MIGRATION_V3: &str = include_str!("../../../contracts/sqlite/0003_mapping_staging.sql");
+const MIGRATION_V3_HASH: &str =
+    "sha256:c868809b51f5b2d83270754fcc507a37de0a6743ecebb43948825fd7165dd312";
 const SQLITE_VERSION: i32 = 3_054_001;
 const SQLITE_SOURCE_ID: &str =
     "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76";
@@ -28,18 +31,29 @@ struct TrustedSchema {
 
 static TRUSTED_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 static TRUSTED_STAGING_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
+static TRUSTED_MAPPING_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StorageProfile {
     V1,
     StagingV2,
+    MappingStagingV3,
 }
 
 impl StorageProfile {
+    pub(crate) fn has_staging(self) -> bool {
+        self != Self::V1
+    }
+
+    pub(crate) fn has_mapping(self) -> bool {
+        self == Self::MappingStagingV3
+    }
+
     fn version(self) -> i64 {
         match self {
             Self::V1 => 1,
             Self::StagingV2 => 2,
+            Self::MappingStagingV3 => 3,
         }
     }
 }
@@ -49,6 +63,14 @@ pub(crate) fn initialize_staging(connection: &Connection) -> Result<()> {
         return Err(ErrorCode::SchemaMismatch.into());
     }
     connection.execute_batch(MIGRATION_V2)?;
+    Ok(())
+}
+
+pub(crate) fn initialize_mapping(connection: &Connection) -> Result<()> {
+    if hash(MIGRATION_V3.as_bytes()).as_str() != MIGRATION_V3_HASH {
+        return Err(ErrorCode::SchemaMismatch.into());
+    }
+    connection.execute_batch(MIGRATION_V3)?;
     Ok(())
 }
 
@@ -279,6 +301,7 @@ fn trusted_schema(profile: StorageProfile) -> Result<&'static TrustedSchema> {
     let cache = match profile {
         StorageProfile::V1 => &TRUSTED_SCHEMA,
         StorageProfile::StagingV2 => &TRUSTED_STAGING_SCHEMA,
+        StorageProfile::MappingStagingV3 => &TRUSTED_MAPPING_SCHEMA,
     };
     cache
         .get_or_init(|| {
@@ -286,8 +309,11 @@ fn trusted_schema(profile: StorageProfile) -> Result<&'static TrustedSchema> {
             let memory = Connection::open_in_memory()?;
             configure(&memory)?;
             memory.execute_batch(MIGRATION)?;
-            if profile == StorageProfile::StagingV2 {
+            if profile.has_staging() {
                 initialize_staging(&memory)?;
+            }
+            if profile.has_mapping() {
+                initialize_mapping(&memory)?;
             }
             let schema = schema(&memory)?;
             let digest = hash(
@@ -318,16 +344,17 @@ pub(crate) fn validate_database(
         return Err(ErrorCode::SchemaMismatch.into());
     }
     let mut statement = connection.prepare(
-        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 3",
+        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 4",
     )?;
     let mut rows = statement.query([])?;
     for version in 1..=profile.version() {
         let row = rows.next()?.ok_or(ErrorCode::SchemaMismatch)?;
         let contract: String = row.get(1)?;
-        let expected_contract = if version == 1 {
-            "gpgsignsystem.storage.v1"
-        } else {
-            "gpgsignsystem.storage.v2-staging"
+        let expected_contract = match version {
+            1 => "gpgsignsystem.storage.v1",
+            2 => "gpgsignsystem.storage.v2-staging",
+            3 => "gpgsignsystem.storage.v3-mapping-staging",
+            _ => return Err(ErrorCode::SchemaMismatch.into()),
         };
         let applied =
             u64::try_from(row.get::<_, i64>(2)?).map_err(|_| ErrorCode::SchemaMismatch)?;
@@ -376,8 +403,8 @@ pub(crate) fn validate_database(
     }
     Ok(RuntimeReport {
         storage_version: profile.version() as u32,
-        staging_migration_digest: (profile == StorageProfile::StagingV2)
-            .then(|| hash(MIGRATION_V2.as_bytes())),
+        staging_migration_digest: profile.has_staging().then(|| hash(MIGRATION_V2.as_bytes())),
+        mapping_migration_digest: profile.has_mapping().then(|| hash(MIGRATION_V3.as_bytes())),
         sqlite_version: rusqlite::version().to_owned(),
         sqlite_source_id,
         migration_digest: hash(MIGRATION.as_bytes()),
