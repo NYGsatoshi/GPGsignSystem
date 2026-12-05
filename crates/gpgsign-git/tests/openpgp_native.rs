@@ -656,3 +656,224 @@ async fn native_plan_batch_verification() {
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_multi_entry_batch_verification() {
+    use gpgsign_contracts::ValidatedSigningPlan;
+    use gpgsign_git::{
+        CommitCandidate, CommitVerificationRequest, GitEngine, GitLimits, PlanVerificationRequest,
+        TrustedGit,
+    };
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/openpgp-git-batch-v1.json")).unwrap();
+    let resolved = batch_policy(&fixture, true);
+    let ring = PublicKeyring::from_export(
+        &decode_field(&fixture, "public_export_b64"),
+        &digest(&fixture, "public_export_sha256"),
+    )
+    .unwrap();
+    let executable = std::env::var_os("GPGSIGN_TEST_GPG").expect("explicit diagnostic GnuPG");
+    let pin = ContentDigest::parse(&std::env::var("GPGSIGN_TEST_GPG_SHA256").unwrap()).unwrap();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("gpgsign plan verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().unwrap();
+    let verifier = OpenPgpVerifier::new(executable, &pin, scratch.path()).unwrap();
+    let git = fixture_git();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = engine.create_store(&control).await.unwrap();
+    let tree = write_object(&git, &control, "tree", b"");
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    assert_eq!(base.hex(), fixture["parent_oid"].as_str().unwrap());
+    let candidates: Vec<_> = cases
+        .iter()
+        .map(|case| {
+            let unsigned_oid = write_object(
+                &git,
+                &control,
+                "commit",
+                &decode_field(case, "unsigned_b64"),
+            );
+            let signed_oid =
+                write_object(&git, &control, "commit", &decode_field(case, "signed_b64"));
+            assert_eq!(unsigned_oid.hex(), case["unsigned_oid"].as_str().unwrap());
+            assert_eq!(signed_oid.hex(), case["signed_oid"].as_str().unwrap());
+            CommitCandidate {
+                unsigned_oid,
+                signed_oid,
+            }
+        })
+        .collect();
+
+    let first_bytes = String::from_utf8(decode_field(&cases[0], "unsigned_b64"))
+        .unwrap()
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        );
+    let first_source = write_object(&git, &control, "commit", first_bytes.as_bytes());
+    let second_bytes = String::from_utf8(decode_field(&cases[1], "unsigned_b64"))
+        .unwrap()
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        )
+        .replace(
+            &format!("parent {}", candidates[0].signed_oid.hex()),
+            &format!("parent {}", first_source.hex()),
+        );
+    let second_source = write_object(&git, &control, "commit", second_bytes.as_bytes());
+    let suffix_bytes = second_bytes
+        .replace(
+            &format!("parent {}", first_source.hex()),
+            &format!("parent {}", second_source.hex()),
+        )
+        .replace("second batch entry", "unselected suffix");
+    let suffix = write_object(&git, &control, "commit", suffix_bytes.as_bytes());
+    let now = UtcSeconds::new(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let mut data = batch_plan(
+        &resolved,
+        &base,
+        &first_source,
+        &suffix,
+        &tree,
+        b"first batch entry\n",
+        now,
+    );
+    data["selected_source_head_oid"] = json!(second_source);
+    data["eligible_source_oids"] = json!([first_source, second_source, suffix]);
+    let mut second_entry = data["commits"][0].clone();
+    second_entry["source_oid"] = json!(second_source);
+    second_entry["source_parent_oid"] = json!(first_source);
+    second_entry["destination_parent"] = json!({"kind": "prior", "source_oid": first_source});
+    second_entry["source_message_b64"] = json!(STANDARD.encode(b"second batch entry\n"));
+    second_entry["output_message_b64"] = second_entry["source_message_b64"].clone();
+    data["commits"].as_array_mut().unwrap().push(second_entry);
+    let plan = ValidatedSigningPlan::from_value(data).unwrap();
+    let selected = &candidates[..2];
+    let verified = engine
+        .verify_plan_batch(
+            &store,
+            &verifier,
+            PlanVerificationRequest {
+                plan: &plan,
+                policy: &resolved,
+                keyring: &ring,
+                candidates: selected,
+                now,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(verified.plan_digest(), plan.digest());
+    assert_eq!(verified.results().len(), 2);
+    for (index, entry) in verified.results().iter().enumerate() {
+        let parent = if index == 0 {
+            &base
+        } else {
+            &selected[index - 1].signed_oid
+        };
+        assert_eq!(
+            entry.transform().document().parent_oids.as_slice(),
+            std::slice::from_ref(parent)
+        );
+        assert_eq!(entry.commit().signed_oid(), &selected[index].signed_oid);
+        assert_eq!(
+            entry.commit().signature().payload_digest(),
+            &digest(&cases[index], "payload_sha256")
+        );
+    }
+    assert_eq!(
+        verified.results()[0].transform().document().source_oid,
+        first_source
+    );
+    assert_eq!(
+        verified.results()[1].transform().document().source_oid,
+        second_source
+    );
+
+    // Positive control: the competing second output is genuinely signed by
+    // the same key and valid in isolation, but its parent bypasses entry one.
+    let competing = &candidates[2];
+    let isolated = engine
+        .verify_signed_commit(
+            &store,
+            &verifier,
+            CommitVerificationRequest {
+                unsigned_oid: &competing.unsigned_oid,
+                signed_oid: &competing.signed_oid,
+                policy: &resolved,
+                keyring: &ring,
+                now,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(isolated.parent_oid(), &base);
+    assert_eq!(
+        isolated.signature().payload_digest(),
+        &digest(&cases[2], "payload_sha256")
+    );
+    for bad in [
+        [selected[0].clone(), competing.clone()],
+        [selected[1].clone(), selected[0].clone()],
+        [selected[0].clone(), selected[0].clone()],
+    ] {
+        assert_eq!(
+            engine
+                .verify_plan_batch(
+                    &store,
+                    &verifier,
+                    PlanVerificationRequest {
+                        plan: &plan,
+                        policy: &resolved,
+                        keyring: &ring,
+                        candidates: &bad,
+                        now,
+                    },
+                )
+                .await
+                .unwrap_err(),
+            GitError::CommitMetadataMismatch
+        );
+    }
+    assert_eq!(
+        engine
+            .verify_plan_batch(
+                &store,
+                &verifier,
+                PlanVerificationRequest {
+                    plan: &plan,
+                    policy: &resolved,
+                    keyring: &ring,
+                    candidates: &selected[..1],
+                    now,
+                },
+            )
+            .await
+            .unwrap_err(),
+        GitError::InvalidSelection
+    );
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
