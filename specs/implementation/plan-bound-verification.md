@@ -67,3 +67,21 @@ unrelated suffix, unknown author or absent candidate. This establishes
 the initial diagnostic path, not multi-commit positive batch qualification,
 large-repository performance or product acceptance. The CI driver explicitly
 requires a passing named native test, not a successful zero-test filter.
+
+### Multi-entry regression increment
+
+A separate public-only fixture contains a two-entry signed output chain and
+an independently valid signature over a second output that points directly
+to the base. The latter must succeed in standalone commit verification
+and fail plan-bound verification. The native test also rejects reversed,
+duplicate and truncated candidate sequences and checks both resolved parent
+links and source identities for the positive batch with an unselected suffix.
+
+The fixture was generated with Git 2.47.3 and GnuPG 2.4.7, using a disposable
+Ed25519 certification key and signing subkey. Git's own verify-commit
+with a separate public-only keyring succeeded for all three signed objects,
+and the exact unsigned payloads were independently compared. Generation
+and verification keyrings were removed. The new named test is mandatory in
+the native CI driver on both platforms. No production signing, approval,
+publication, dependency or migration behavior changes in this increment.
+Hosted qualification must be confirmed separately.

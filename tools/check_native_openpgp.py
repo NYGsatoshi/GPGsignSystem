@@ -91,6 +91,7 @@ def main():
         "native_public_only_verification",
         "native_signed_commit_verification",
         "native_plan_batch_verification",
+        "native_multi_entry_batch_verification",
     ):
         # Cargo can exit zero when an exact filter matches zero tests.
         # Require evidence of the named test and exactly one active success.
