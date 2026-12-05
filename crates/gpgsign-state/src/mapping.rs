@@ -96,7 +96,10 @@ fn check_policy(plan: &ValidatedSigningPlan, resolved: &ResolvedPolicy) -> Resul
         || data.message_policy != MessagePolicy::Preserve
         || data.source.credential_profile_id.is_some()
         || data.destination.credential_profile_id.is_some()
-        || data.commits.iter().any(|entry| entry.action != CommitAction::Rebuild)
+        || data
+            .commits
+            .iter()
+            .any(|entry| entry.action != CommitAction::Rebuild)
     {
         return Err(invalid.into());
     }
@@ -155,7 +158,9 @@ fn check_policy(plan: &ValidatedSigningPlan, resolved: &ResolvedPolicy) -> Resul
     let max_commits = limits["commitsPerPlan"].as_u64().ok_or(invalid)?;
     let max_plan = limits["planBytes"].as_u64().ok_or(invalid)?;
     let max_message = limits["commitMessageBytes"].as_u64().ok_or(invalid)?;
-    let max_window = policy["approval_expiration_seconds"].as_u64().ok_or(invalid)?;
+    let max_window = policy["approval_expiration_seconds"]
+        .as_u64()
+        .ok_or(invalid)?;
     if data.eligible_source_oids.len() as u64 > max_commits
         || plan.canonical_bytes().len() as u64 > max_plan
         || data.commits.iter().any(|entry| {
@@ -197,8 +202,14 @@ fn build(
     let mut parent = &data.destination_anchor_oid;
     let mut signed = BTreeSet::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        candidate.unsigned_oid.require_v1().map_err(|_| ErrorCode::InvalidInput)?;
-        candidate.signed_oid.require_v1().map_err(|_| ErrorCode::InvalidInput)?;
+        candidate
+            .unsigned_oid
+            .require_v1()
+            .map_err(|_| ErrorCode::InvalidInput)?;
+        candidate
+            .signed_oid
+            .require_v1()
+            .map_err(|_| ErrorCode::InvalidInput)?;
         if candidate.unsigned_oid == candidate.signed_oid
             || candidate.signed_oid == *parent
             || !signed.insert(&candidate.signed_oid)
@@ -257,12 +268,18 @@ fn check_append(records: &[MappingRecipe], recipe: &MappingRecipe) -> Result<()>
     }
     if let Some(previous) = previous {
         let old = previous.plan.document();
-        let head = &previous.candidates.last().ok_or(ErrorCode::CorruptState)?.signed_oid;
+        let head = &previous
+            .candidates
+            .last()
+            .ok_or(ErrorCode::CorruptState)?
+            .signed_oid;
         if old.selected_source_head_oid != data.source_anchor_oid
             || head != &data.destination_anchor_oid
             || data.destination.expected.oid() != Some(head)
             || old.authorization.created_at > data.authorization.created_at
-            || !data.eligible_source_oids.starts_with(&old.eligible_source_oids[old.commits.len()..])
+            || !data
+                .eligible_source_oids
+                .starts_with(&old.eligible_source_oids[old.commits.len()..])
         {
             return Err(ErrorCode::IdempotencyConflict.into());
         }
@@ -325,7 +342,8 @@ pub(crate) fn load(connection: &Connection, staged: &staging::Catalog) -> Result
         let candidate_bytes: Vec<u8> = row.get(5)?;
         let created_at: i64 = row.get(6)?;
         bytes += plan_bytes.len() + candidate_bytes.len();
-        if plan_bytes.len() + candidate_bytes.len() > MAX_RECORD_BYTES || bytes > MAX_CATALOG_BYTES {
+        if plan_bytes.len() + candidate_bytes.len() > MAX_RECORD_BYTES || bytes > MAX_CATALOG_BYTES
+        {
             return Err(ErrorCode::BudgetExceeded.into());
         }
         let time = UtcSeconds::new(u64::try_from(created_at).map_err(|_| ErrorCode::CorruptState)?)
@@ -344,13 +362,18 @@ pub(crate) fn load(connection: &Connection, staged: &staging::Catalog) -> Result
         if entries > MAX_ENTRIES {
             return Err(ErrorCode::BudgetExceeded.into());
         }
-        let recipe = build(&plan, &candidates, time, staged)
-            .map_err(|_| ErrorCode::CorruptState)?;
+        let recipe =
+            build(&plan, &candidates, time, staged).map_err(|_| ErrorCode::CorruptState)?;
         if recipe.canonical_candidates != candidate_bytes {
             return Err(ErrorCode::CorruptState.into());
         }
         check_append(&records, &recipe).map_err(|_| ErrorCode::CorruptState)?;
-        manifest.push(json!([position, plan_digest, hash(&candidate_bytes), created_at]));
+        manifest.push(json!([
+            position,
+            plan_digest,
+            hash(&candidate_bytes),
+            created_at
+        ]));
         records.push(recipe);
     }
     let canonical = canonicalize(&json!({
@@ -376,9 +399,11 @@ pub(crate) fn insert(
     let staged = staging::load(connection)?;
     let catalog = load(connection, &staged)?;
     let recipe = build(plan, candidates, now, &staged)?;
-    if let Some(existing) = catalog.records.iter().find(|record| {
-        record.plan.document().plan_id == plan.document().plan_id
-    }) {
+    if let Some(existing) = catalog
+        .records
+        .iter()
+        .find(|record| record.plan.document().plan_id == plan.document().plan_id)
+    {
         if existing.plan.canonical_bytes() != plan.canonical_bytes()
             || existing.canonical_candidates != recipe.canonical_candidates
         {

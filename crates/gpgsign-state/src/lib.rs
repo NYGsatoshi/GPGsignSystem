@@ -110,7 +110,13 @@ impl StateStore {
         root: impl AsRef<Path>,
         checkpoint: Option<&AuditCheckpoint>,
     ) -> Result<Self> {
-        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::StagingV2, None, None)
+        Self::open_profile(
+            root.as_ref(),
+            checkpoint,
+            StorageProfile::StagingV2,
+            None,
+            None,
+        )
     }
 
     /// Reopen only the exact independently checkpointed staging catalog.
@@ -354,9 +360,11 @@ impl StateStore {
     }
 
     pub fn staged_mapping_recipe(&self, plan_id: &PlanId) -> Result<Option<MappingRecipe>> {
-        Ok(self.read_mapping()?.records.into_iter().find(|recipe| {
-            &recipe.plan().document().plan_id == plan_id
-        }))
+        Ok(self
+            .read_mapping()?
+            .records
+            .into_iter()
+            .find(|recipe| &recipe.plan().document().plan_id == plan_id))
     }
 
     /// Keep this independently. It covers the entire v2 and v3 catalog.
