@@ -87,18 +87,23 @@ def main():
     env = os.environ.copy()
     env["GPGSIGN_TEST_GPG"] = str(executable)
     env["GPGSIGN_TEST_GPG_SHA256"] = "sha256:" + digest
-    for case in (
-        "native_public_only_verification",
-        "native_signed_commit_verification",
-        "native_plan_batch_verification",
-        "native_multi_entry_batch_verification",
-        "native_plan_continuation_verification",
-    ):
+    cases = [
+        ("gpgsign-git", "openpgp_native", case)
+        for case in (
+            "native_public_only_verification",
+            "native_signed_commit_verification",
+            "native_plan_batch_verification",
+            "native_multi_entry_batch_verification",
+            "native_plan_continuation_verification",
+        )
+    ]
+    cases.append(("gpgsign-recovery", "historical_native", "native_staged_history_revalidation"))
+    for package, target, case in cases:
         # Cargo can exit zero when an exact filter matches zero tests.
         # Require evidence of the named test and exactly one active success.
         result = subprocess.run(
-            ["cargo", "test", "--locked", "-p", "gpgsign-git", "--test",
-             "openpgp_native", "--", "--ignored", "--exact",
+            ["cargo", "test", "--locked", "-p", package, "--test",
+             target, "--", "--ignored", "--exact",
              case, "--nocapture"],
             cwd=ROOT, env=env, check=False, timeout=180,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

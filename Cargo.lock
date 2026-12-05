@@ -281,6 +281,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpgsign-recovery"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "gpgsign-config",
+ "gpgsign-contracts",
+ "gpgsign-domain",
+ "gpgsign-git",
+ "gpgsign-state",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "gpgsign-state"
 version = "0.3.0"
 dependencies = [

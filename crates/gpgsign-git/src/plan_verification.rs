@@ -74,6 +74,50 @@ impl VerifiedPlanContinuation {
     }
 }
 
+/// One retained, untrusted batch in a proposed historical chain.
+pub struct HistoricalPlanBatch<'a> {
+    pub plan: &'a ValidatedSigningPlan,
+    pub candidates: &'a [CommitCandidate],
+}
+
+/// Present-time cryptographic recheck of a complete proposed chain from its
+/// fixed base. Historical plan expiry is not renewed or used as authorization.
+pub struct HistoryVerificationRequest<'a> {
+    pub batches: &'a [HistoricalPlanBatch<'a>],
+    pub policy: &'a ResolvedPolicy,
+    pub keyring: &'a PublicKeyring,
+    pub now: UtcSeconds,
+}
+
+impl<'a> HistoryVerificationRequest<'a> {
+    pub(crate) fn batch(&self, batch: &HistoricalPlanBatch<'a>) -> PlanVerificationRequest<'a> {
+        PlanVerificationRequest {
+            plan: batch.plan,
+            policy: self.policy,
+            keyring: self.keyring,
+            candidates: batch.candidates,
+            now: self.now,
+        }
+    }
+}
+
+/// Historical diagnostic evidence only. No assertion of prior approval,
+/// publication, current enrollment, or original signing time is made.
+#[derive(Debug, Clone)]
+pub struct ReverifiedPlanHistory {
+    batches: Vec<VerifiedPlanBatch>,
+}
+
+impl ReverifiedPlanHistory {
+    pub(crate) fn new(batches: Vec<VerifiedPlanBatch>) -> Self {
+        Self { batches }
+    }
+
+    pub fn batches(&self) -> &[VerifiedPlanBatch] {
+        &self.batches
+    }
+}
+
 /// A diagnostic result from actual source/output objects and cryptography.
 /// It has no public constructor or deserializer and is not a dispatch permit.
 #[derive(Debug, Clone)]
@@ -140,8 +184,12 @@ pub(crate) fn check_initial_plan(
     request: &PlanVerificationRequest<'_>,
     limits: &GitLimits,
 ) -> Result<()> {
-    check_plan(request, limits)?;
-    let plan = request.plan.document();
+    check_plan(request, limits, PlanWindow::Active)?;
+    check_initial_anchor(request.plan)
+}
+
+fn check_initial_anchor(plan: &ValidatedSigningPlan) -> Result<()> {
+    let plan = plan.document();
     if plan.base_oid != plan.source_anchor_oid
         || plan.base_oid != plan.destination_anchor_oid
         || !plan.destination.expected.is_absent()
@@ -157,7 +205,7 @@ pub(crate) fn check_continuation(
     limits: &GitLimits,
 ) -> Result<()> {
     check_initial_plan(&request.initial, limits)?;
-    check_plan(next, limits)?;
+    check_plan(next, limits, PlanWindow::Active)?;
     let initial = request.initial.plan.document();
     let continuation = next.plan.document();
     // A proposal is not proof of prior publication. The narrow diagnostic
@@ -223,9 +271,104 @@ pub(crate) fn check_continuation(
     Ok(())
 }
 
-// Common checks do not establish the anchors. Callers must use the initial or
-// continuation boundary, and prove all corresponding objects before returning.
-fn check_plan(request: &PlanVerificationRequest<'_>, limits: &GitLimits) -> Result<()> {
+/// All historical proposals are checked against the one caller-selected
+/// policy. No untrusted prior record or anchor bypasses full revalidation.
+pub(crate) fn check_history(
+    request: &HistoryVerificationRequest<'_>,
+    limits: &GitLimits,
+) -> Result<()> {
+    let first = request.batches.first().ok_or(GitError::InvalidSelection)?;
+    if request.batches.len() > limits.max_commits {
+        return Err(GitError::BudgetExceeded);
+    }
+    check_initial_anchor(first.plan)?;
+    let fixed = first.plan.document();
+    let mut plan_ids = std::collections::BTreeSet::new();
+    let mut source_oids = std::collections::BTreeSet::from([&fixed.base_oid]);
+    let mut signed_oids = std::collections::BTreeSet::new();
+    let mut bytes = 0_usize;
+    let mut previous: Option<&HistoricalPlanBatch<'_>> = None;
+    for (index, batch) in request.batches.iter().enumerate() {
+        check_plan(&request.batch(batch), limits, PlanWindow::Historical)?;
+        let plan = batch.plan.document();
+        if plan.authorization.scope != AuthorizationScope::SignAndPublish {
+            return Err(GitError::UnsupportedAdapter);
+        }
+        if plan.binding_id != fixed.binding_id
+            || plan.history_epoch_id != fixed.history_epoch_id
+            || plan.base_oid != fixed.base_oid
+            || !plan_ids.insert(&plan.plan_id)
+        {
+            return Err(GitError::PlanPolicyMismatch);
+        }
+        if let Some(prior) = previous {
+            let old = prior.plan.document();
+            let last = prior.candidates.last().ok_or(GitError::InvalidSelection)?;
+            if old.authorization.created_at > plan.authorization.created_at {
+                return Err(GitError::PlanPolicyMismatch);
+            }
+            if old.selected_source_head_oid != plan.source_anchor_oid
+                || last.signed_oid != plan.destination_anchor_oid
+                || plan.destination.expected.oid() != Some(&last.signed_oid)
+            {
+                return Err(GitError::CommitMetadataMismatch);
+            }
+            if !plan
+                .eligible_source_oids
+                .starts_with(&old.eligible_source_oids[old.commits.len()..])
+            {
+                return Err(GitError::SourceChanged);
+            }
+        }
+        let count = if index + 1 == request.batches.len() {
+            plan.eligible_source_oids.len()
+        } else {
+            plan.commits.len()
+        };
+        for oid in &plan.eligible_source_oids[..count] {
+            if !source_oids.insert(oid) {
+                return Err(GitError::HistoryNotLinear);
+            }
+        }
+        for candidate in batch.candidates {
+            if !signed_oids.insert(&candidate.signed_oid) {
+                return Err(GitError::CommitMetadataMismatch);
+            }
+        }
+        bytes = bytes
+            .checked_add(batch.plan.canonical_bytes().len())
+            .ok_or(GitError::BudgetExceeded)?;
+        previous = Some(batch);
+    }
+    if !source_oids.is_disjoint(&signed_oids) {
+        return Err(GitError::CommitMetadataMismatch);
+    }
+    let configured = &request.policy.policy().document()["limits"];
+    let max_commits = configured["commitsPerPlan"]
+        .as_u64()
+        .ok_or(GitError::PlanPolicyMismatch)?;
+    let max_plan = configured["planBytes"]
+        .as_u64()
+        .ok_or(GitError::PlanPolicyMismatch)?;
+    let count = source_oids.len() - 1;
+    if count > limits.max_commits || count as u64 > max_commits || bytes as u64 > max_plan {
+        return Err(GitError::BudgetExceeded);
+    }
+    Ok(())
+}
+
+enum PlanWindow {
+    Active,
+    Historical,
+}
+
+// Common checks do not establish the anchors. Only the separate historical
+// diagnostic API may admit an expired proposal, and never one from the future.
+fn check_plan(
+    request: &PlanVerificationRequest<'_>,
+    limits: &GitLimits,
+    window: PlanWindow,
+) -> Result<()> {
     let plan = request.plan.document();
     let context = request.policy.context().document();
     let effective = request.policy.policy().document();
@@ -310,7 +453,7 @@ fn check_plan(request: &PlanVerificationRequest<'_>, limits: &GitLimits) -> Resu
         return Err(mismatch);
     }
     if request.now < plan.authorization.created_at
-        || request.now >= plan.authorization.expires_at
+        || (matches!(window, PlanWindow::Active) && request.now >= plan.authorization.expires_at)
         || plan.authorization.expires_at.as_u64() - plan.authorization.created_at.as_u64()
             > effective["approval_expiration_seconds"]
                 .as_u64()

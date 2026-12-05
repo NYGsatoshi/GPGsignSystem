@@ -7,7 +7,7 @@ use gpgsign_contracts::{
     AuthorizationScope, CommitAction, DcoMode, MessagePolicy, ValidatedSigningPlan,
     ValidatedTransformDocument, canonicalize, parse_strict,
 };
-use gpgsign_domain::{ContentDigest, EndpointLocator, GitOid, UtcSeconds};
+use gpgsign_domain::{BindingId, ContentDigest, EndpointLocator, GitOid, UtcSeconds};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -69,6 +69,57 @@ impl MappingRecipe {
     pub fn created_at(&self) -> UtcSeconds {
         self.created_at
     }
+}
+
+/// Owned, checkpoint-matched snapshot of the complete retained history of
+/// one binding. Its recipes and resolved policy are still untrusted claims.
+#[derive(Debug, Clone)]
+pub struct MappingReplayHistory {
+    checkpoint: MappingCheckpoint,
+    policy: ResolvedPolicy,
+    records: Vec<MappingRecipe>,
+}
+
+impl MappingReplayHistory {
+    pub fn checkpoint(&self) -> &MappingCheckpoint {
+        &self.checkpoint
+    }
+
+    pub fn policy(&self) -> &ResolvedPolicy {
+        &self.policy
+    }
+
+    pub fn records(&self) -> &[MappingRecipe] {
+        &self.records
+    }
+}
+
+pub(crate) fn history(
+    catalog: Catalog,
+    staged: staging::Catalog,
+    binding: &BindingId,
+    expected: &MappingCheckpoint,
+) -> Result<MappingReplayHistory> {
+    if &catalog.checkpoint != expected {
+        return Err(ErrorCode::CheckpointMismatch.into());
+    }
+    let records: Vec<_> = catalog
+        .records
+        .into_iter()
+        .filter(|record| &record.plan.document().binding_id == binding)
+        .collect();
+    let first = records.first().ok_or(ErrorCode::NotFound)?;
+    let revision = first.plan.document().policy.revision_id.as_str();
+    let policy = staged
+        .resolutions
+        .into_iter()
+        .find(|policy| policy.context().document()["policy_revision_id"].as_str() == Some(revision))
+        .ok_or(ErrorCode::CorruptState)?;
+    Ok(MappingReplayHistory {
+        checkpoint: catalog.checkpoint,
+        policy,
+        records,
+    })
 }
 
 pub(crate) struct Catalog {

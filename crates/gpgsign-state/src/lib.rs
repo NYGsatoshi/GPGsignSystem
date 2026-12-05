@@ -14,7 +14,7 @@ mod model;
 mod staging;
 
 pub use error::{ErrorCode, Result, StateError};
-pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe};
+pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingReplayHistory};
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
     StagingCheckpoint,
@@ -26,7 +26,9 @@ pub const LOCK_FILE_NAME: &str = "instance.lock";
 use database::StorageProfile;
 use gpgsign_config::{ResolvedPolicy, ValidatedConfiguration, ValidatedResolutionContext};
 use gpgsign_contracts::ValidatedSigningPlan;
-use gpgsign_domain::{ConfigurationDigest, OperationId, PlanId, PolicyRevisionId, UtcSeconds};
+use gpgsign_domain::{
+    BindingId, ConfigurationDigest, OperationId, PlanId, PolicyRevisionId, UtcSeconds,
+};
 use rusqlite::{Connection, TransactionBehavior};
 use std::{fmt, path::Path};
 
@@ -365,6 +367,22 @@ impl StateStore {
             .records
             .into_iter()
             .find(|recipe| &recipe.plan().document().plan_id == plan_id))
+    }
+
+    /// Reconstruct the complete binding history from one checked catalog.
+    /// The expected checkpoint must be retained independently. The owned
+    /// result releases all database queries before native verification.
+    pub fn mapping_replay_history(
+        &self,
+        binding: &BindingId,
+        checkpoint: &MappingCheckpoint,
+    ) -> Result<MappingReplayHistory> {
+        self.require_mapping()?;
+        database::validate_database(&self.connection, self.profile)?;
+        audit::verify(&self.connection, None)?;
+        let staged = staging::load(&self.connection)?;
+        let catalog = mapping::load(&self.connection, &staged)?;
+        mapping::history(catalog, staged, binding, checkpoint)
     }
 
     /// Keep this independently. It covers the entire v2 and v3 catalog.
