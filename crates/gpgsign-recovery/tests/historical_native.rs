@@ -182,9 +182,10 @@ fn batch_plan(
 #[tokio::test]
 #[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
 async fn native_staged_history_revalidation() {
-
-    let fixture: Value =
-        serde_json::from_str(include_str!("../../gpgsign-git/tests/fixtures/openpgp-git-batch-v1.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../gpgsign-git/tests/fixtures/openpgp-git-batch-v1.json"
+    ))
+    .unwrap();
     let (config, context) = policy_inputs(&fixture, |value| {
         let identity = &mut value["identityProfiles"][0];
         identity["committer"] = json!({
@@ -328,12 +329,23 @@ async fn native_staged_history_revalidation() {
     state.stage_configuration(&config, now).unwrap();
     state.stage_resolution(&context, now).unwrap();
     let stale = state.mapping_checkpoint().unwrap();
-    assert!(state.stage_mapping_recipe(&initial, &candidates[..1], now).unwrap());
-    assert!(state.stage_mapping_recipe(&next, &candidates[1..2], now).unwrap());
+    assert!(
+        state
+            .stage_mapping_recipe(&initial, &candidates[..1], now)
+            .unwrap()
+    );
+    assert!(
+        state
+            .stage_mapping_recipe(&next, &candidates[1..2], now)
+            .unwrap()
+    );
     let checkpoint = state.mapping_checkpoint().unwrap();
     let binding = &initial.document().binding_id;
     assert_eq!(
-        state.mapping_replay_history(binding, &stale).unwrap_err().code(),
+        state
+            .mapping_replay_history(binding, &stale)
+            .unwrap_err()
+            .code(),
         ErrorCode::CheckpointMismatch
     );
     drop(state);
@@ -415,10 +427,16 @@ async fn native_staged_history_revalidation() {
     let mut other = StateStore::create_mapping_staging(&other_root).unwrap();
     other.stage_configuration(&config, now).unwrap();
     other.stage_resolution(&context, now).unwrap();
-    other.stage_mapping_recipe(&initial, &candidates[..1], now).unwrap();
-    other.stage_mapping_recipe(&next, &candidates[2..], now).unwrap();
+    other
+        .stage_mapping_recipe(&initial, &candidates[..1], now)
+        .unwrap();
+    other
+        .stage_mapping_recipe(&next, &candidates[2..], now)
+        .unwrap();
     let other_checkpoint = other.mapping_checkpoint().unwrap();
-    let forged = other.mapping_replay_history(binding, &other_checkpoint).unwrap();
+    let forged = other
+        .mapping_replay_history(binding, &other_checkpoint)
+        .unwrap();
     drop(other);
     assert_ne!(other_checkpoint, checkpoint);
     assert_eq!(

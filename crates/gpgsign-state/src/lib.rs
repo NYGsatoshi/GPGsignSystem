@@ -26,7 +26,9 @@ pub const LOCK_FILE_NAME: &str = "instance.lock";
 use database::StorageProfile;
 use gpgsign_config::{ResolvedPolicy, ValidatedConfiguration, ValidatedResolutionContext};
 use gpgsign_contracts::ValidatedSigningPlan;
-use gpgsign_domain::{BindingId, ConfigurationDigest, OperationId, PlanId, PolicyRevisionId, UtcSeconds};
+use gpgsign_domain::{
+    BindingId, ConfigurationDigest, OperationId, PlanId, PolicyRevisionId, UtcSeconds,
+};
 use rusqlite::{Connection, TransactionBehavior};
 use std::{fmt, path::Path};
 
