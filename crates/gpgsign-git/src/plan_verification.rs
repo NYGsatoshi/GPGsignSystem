@@ -2,7 +2,7 @@
 
 use gpgsign_config::ResolvedPolicy;
 use gpgsign_contracts::{
-    CommitAction, DcoMode, MessagePolicy, PlannedCommit, ValidatedSigningPlan,
+    AuthorizationScope, CommitAction, DcoMode, MessagePolicy, PlannedCommit, ValidatedSigningPlan,
     ValidatedTransformDocument,
 };
 use gpgsign_domain::{ContentDigest, EndpointLocator, GitOid, PlanDigest, UtcSeconds};
@@ -26,6 +26,52 @@ pub struct PlanVerificationRequest<'a> {
     pub keyring: &'a PublicKeyring,
     pub candidates: &'a [CommitCandidate],
     pub now: UtcSeconds,
+}
+
+/// Recheck a complete initial batch and its immediate continuation together.
+/// Both plans use the same policy, public keyring and supplied time. Nothing
+/// about the remote destination or prior publication is inferred.
+pub struct PlanContinuationRequest<'a> {
+    pub initial: PlanVerificationRequest<'a>,
+    pub next_plan: &'a ValidatedSigningPlan,
+    pub next_candidates: &'a [CommitCandidate],
+}
+
+impl<'a> PlanContinuationRequest<'a> {
+    pub(crate) fn next(&self) -> PlanVerificationRequest<'a> {
+        PlanVerificationRequest {
+            plan: self.next_plan,
+            policy: self.initial.policy,
+            keyring: self.initial.keyring,
+            candidates: self.next_candidates,
+            now: self.initial.now,
+        }
+    }
+}
+
+/// Two diagnostic batches checked under one managed-store operation.
+/// This is not durable mapping evidence or a publication/dispatch permit.
+#[derive(Debug, Clone)]
+pub struct VerifiedPlanContinuation {
+    initial: VerifiedPlanBatch,
+    continuation: VerifiedPlanBatch,
+}
+
+impl VerifiedPlanContinuation {
+    pub(crate) fn new(initial: VerifiedPlanBatch, continuation: VerifiedPlanBatch) -> Self {
+        Self {
+            initial,
+            continuation,
+        }
+    }
+
+    pub fn initial(&self) -> &VerifiedPlanBatch {
+        &self.initial
+    }
+
+    pub fn continuation(&self) -> &VerifiedPlanBatch {
+        &self.continuation
+    }
 }
 
 /// A diagnostic result from actual source/output objects and cryptography.
@@ -90,7 +136,96 @@ impl VerifiedPlanEntry {
     }
 }
 
-pub(crate) fn check_plan(request: &PlanVerificationRequest<'_>, limits: &GitLimits) -> Result<()> {
+pub(crate) fn check_initial_plan(
+    request: &PlanVerificationRequest<'_>,
+    limits: &GitLimits,
+) -> Result<()> {
+    check_plan(request, limits)?;
+    let plan = request.plan.document();
+    if plan.base_oid != plan.source_anchor_oid
+        || plan.base_oid != plan.destination_anchor_oid
+        || !plan.destination.expected.is_absent()
+    {
+        return Err(GitError::UnsupportedAdapter);
+    }
+    Ok(())
+}
+
+pub(crate) fn check_continuation(
+    request: &PlanContinuationRequest<'_>,
+    next: &PlanVerificationRequest<'_>,
+    limits: &GitLimits,
+) -> Result<()> {
+    check_initial_plan(&request.initial, limits)?;
+    check_plan(next, limits)?;
+    let initial = request.initial.plan.document();
+    let continuation = next.plan.document();
+    // A proposal is not proof of prior publication. The narrow diagnostic
+    // profile nevertheless excludes an initial sign-only proposal.
+    if initial.authorization.scope != AuthorizationScope::SignAndPublish {
+        return Err(GitError::UnsupportedAdapter);
+    }
+    if initial.binding_id != continuation.binding_id
+        || initial.history_epoch_id != continuation.history_epoch_id
+        || initial.base_oid != continuation.base_oid
+        || initial.plan_id == continuation.plan_id
+        || initial.authorization.created_at > continuation.authorization.created_at
+    {
+        return Err(GitError::PlanPolicyMismatch);
+    }
+    let last = request
+        .initial
+        .candidates
+        .last()
+        .ok_or(GitError::InvalidSelection)?;
+    if initial.selected_source_head_oid != continuation.source_anchor_oid
+        || last.signed_oid != continuation.destination_anchor_oid
+        || continuation.destination.expected.oid() != Some(&last.signed_oid)
+    {
+        return Err(GitError::CommitMetadataMismatch);
+    }
+
+    // Preserve the entire earlier observation, not only the processed prefix.
+    let prior_suffix = &initial.eligible_source_oids[initial.commits.len()..];
+    if !continuation.eligible_source_oids.starts_with(prior_suffix) {
+        return Err(GitError::SourceChanged);
+    }
+    let configured = &request.initial.policy.policy().document()["limits"];
+    let max_commits = configured["commitsPerPlan"]
+        .as_u64()
+        .ok_or(GitError::PlanPolicyMismatch)?;
+    let max_plan = configured["planBytes"]
+        .as_u64()
+        .ok_or(GitError::PlanPolicyMismatch)?;
+    let count = initial.commits.len() + continuation.eligible_source_oids.len();
+    let bytes = request.initial.plan.canonical_bytes().len() + next.plan.canonical_bytes().len();
+    if count > limits.max_commits || count as u64 > max_commits || bytes as u64 > max_plan {
+        return Err(GitError::BudgetExceeded);
+    }
+
+    let mut source_oids = std::collections::BTreeSet::new();
+    source_oids.insert(&initial.base_oid);
+    for oid in initial.eligible_source_oids[..initial.commits.len()]
+        .iter()
+        .chain(&continuation.eligible_source_oids)
+    {
+        if !source_oids.insert(oid) {
+            return Err(GitError::HistoryNotLinear);
+        }
+    }
+    let mut signed_oids = std::collections::BTreeSet::new();
+    for candidate in request.initial.candidates.iter().chain(next.candidates) {
+        if source_oids.contains(&candidate.signed_oid) || !signed_oids.insert(&candidate.signed_oid)
+        {
+            return Err(GitError::CommitMetadataMismatch);
+        }
+    }
+    Ok(())
+}
+
+// Common checks do not establish the anchors. Callers must use the initial or
+// continuation boundary, and prove all corresponding objects before returning.
+fn check_plan(request: &PlanVerificationRequest<'_>, limits: &GitLimits) -> Result<()> {
     let plan = request.plan.document();
     let context = request.policy.context().document();
     let effective = request.policy.policy().document();
@@ -105,12 +240,9 @@ pub(crate) fn check_plan(request: &PlanVerificationRequest<'_>, limits: &GitLimi
     {
         return Err(mismatch);
     }
-    // This profile deliberately excludes effects needing a persisted prior
-    // mapping, credential registry, reuse disposition or independent consent.
-    if plan.base_oid != plan.source_anchor_oid
-        || plan.base_oid != plan.destination_anchor_oid
-        || !plan.destination.expected.is_absent()
-        || !matches!(plan.dco.mode, DcoMode::Disabled | DcoMode::Preserve)
+    // Effects needing a credential registry, reuse disposition or independent
+    // consent are outside both supported diagnostic profiles.
+    if !matches!(plan.dco.mode, DcoMode::Disabled | DcoMode::Preserve)
         || plan.message_policy != MessagePolicy::Preserve
         || plan
             .commits

@@ -85,3 +85,50 @@ and verification keyrings were removed. The new named test is mandatory in
 the native CI driver on both platforms. No production signing, approval,
 publication, dependency or migration behavior changes in this increment.
 Hosted qualification must be confirmed separately.
+
+### Initial-to-continuation diagnostic increment
+
+The read-only `GitEngine::verify_plan_continuation` API takes an initial
+absent-destination plan and candidates, plus an immediately following
+present-destination plan and candidates. Both use one caller-selected
+resolved policy, public export, verifier and supplied verification time.
+Both plans must be within their own validity windows. The initial
+proposal must have sign-and-publish scope; this does not establish that
+publication or approval actually occurred.
+
+The boundary requires distinct plan IDs, the same binding, epoch and
+fixed base, nondecreasing creation times, the earlier selected source
+head as the next source anchor, and the earlier final signed candidate
+as both the next expected destination and destination anchor. The
+complete earlier unselected suffix must be an exact prefix of the
+next eligible range. The combined source range and canonical plan
+bytes are bounded by the configured limits and engine commit ceiling.
+Source and signed identifiers must remain disjoint across the two
+batches, with no repeated source or signed output identifiers.
+
+Under one store lock, deadline and cumulative object/tree budget, the
+engine rechecks the entire initial batch (including its unselected
+suffix) using the existing exact-object and native cryptographic
+verification. Only after this succeeds is the continuation verified
+from the checked source and destination anchors. No partial result is
+returned on failure. The initial-only API still rejects an existing
+destination. The new opaque result contains both diagnostic batches,
+not an approval, canonical verification record or durable mapping.
+
+A mandatory native test reuses the public-only two-entry fixture. The
+first plan selects entry one and observes entry two; the next plan
+selects entry two and observes an additional suffix. It checks exact
+parent continuity and rejects wrong epoch/base, repeated plan ID,
+wrong destination anchor, rewritten observed suffix, substitution
+of the earlier signed candidate (even with a matching claimed next
+anchor), wrong-parent continuation, expired initial window and an
+aggregate range exceeding a lowered engine ceiling.
+
+This is a deliberately bounded two-plan recheck, not an incremental
+signing scheduler or an implementation of general historical mappings.
+Expired prior proposals, policy/key changes, credential references,
+reuse and DCO attestation remain unsupported. Trusted time, durable
+mapping/admission and recovery, remote destination observation,
+publication reconciliation, authorization, real signing and dispatch
+are still separate prerequisites. Existing migration bytes and
+external dependency versions are unchanged.

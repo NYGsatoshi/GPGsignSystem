@@ -9,11 +9,13 @@ use tokio::time::timeout;
 
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, LinearRange, ManagedStore,
-    OpenPgpVerifier, PlanVerificationRequest, Result, TrustedGit, VerifiedCommit,
-    VerifiedPlanBatch,
+    OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest, Result, TrustedGit,
+    VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
-    plan_verification::{VerifiedPlanEntry, check_output, check_plan, check_source},
+    plan_verification::{
+        VerifiedPlanEntry, check_continuation, check_initial_plan, check_output, check_source,
+    },
     process::{Runner, args},
     signed_commit::check_preflight,
 };
@@ -259,100 +261,151 @@ impl GitEngine {
         verifier: &OpenPgpVerifier,
         request: PlanVerificationRequest<'_>,
     ) -> Result<VerifiedPlanBatch> {
-        check_plan(&request, &self.limits)?;
+        check_initial_plan(&request, &self.limits)?;
         let _operation = store
             .operation
             .try_lock()
             .map_err(|_| GitError::StoreBusy)?;
-        let seconds = request.policy.policy().document()["limits"]["operationTimeoutSeconds"]
-            .as_u64()
-            .ok_or(GitError::PlanPolicyMismatch)?;
-        let deadline = self
-            .limits
-            .operation_timeout
-            .min(std::time::Duration::from_secs(seconds));
-        timeout(deadline, async {
+        timeout(self.batch_deadline(&request)?, async {
             store.validate(&self.limits)?;
-            let plan = request.plan.document();
             let mut budget = ObjectBudget::default();
-            let base = self
-                .commit_internal(store, &plan.base_oid, &mut budget)
-                .await?;
-            let mut trees = vec![base.tree().clone()];
-            let mut parent = plan.base_oid.clone();
-            // Inspect the entire observed source range, including the suffix
-            // beyond the selected prefix, rather than trusting claimed OIDs.
-            for (index, oid) in plan.eligible_source_oids.iter().enumerate() {
-                let source = self.commit_internal(store, oid, &mut budget).await?;
-                if source.parents() != std::slice::from_ref(&parent) || oid == &plan.base_oid {
-                    return Err(GitError::HistoryNotLinear);
-                }
-                if let Some(entry) = plan.commits.get(index) {
-                    check_source(&source, entry, request.policy)?;
-                }
-                trees.push(source.tree().clone());
-                parent = oid.clone();
-            }
-            self.validate_trees(store, trees, &mut budget).await?;
-            let mut parent = plan.destination_anchor_oid.clone();
-            let mut results = Vec::with_capacity(request.candidates.len());
-            for (index, candidate) in request.candidates.iter().enumerate() {
-                let transform = request
-                    .plan
-                    .resolve_transform(index, &parent)
-                    .map_err(|_| GitError::CommitMetadataMismatch)?;
-                let unsigned = self
-                    .raw_object(
-                        store,
-                        &candidate.unsigned_oid,
-                        "commit",
-                        self.limits.max_commit_bytes,
-                        &mut budget,
-                    )
-                    .await?;
-                let signed = self
-                    .raw_object(
-                        store,
-                        &candidate.signed_oid,
-                        "commit",
-                        self.limits.max_commit_bytes,
-                        &mut budget,
-                    )
-                    .await?;
-                let checked = check_preflight(
-                    &candidate.unsigned_oid,
-                    &unsigned,
-                    &candidate.signed_oid,
-                    &signed,
-                    &self.limits,
-                )?;
-                check_output(&checked.commit, &transform)?;
-                // The exact output tree was already verified in the source
-                // walk. The parent is the checked base or prior verified output.
-                let signature = verifier
-                    .verify(
-                        request.policy,
-                        request.keyring,
-                        &unsigned,
-                        &checked.signature,
-                        request.now,
-                    )
-                    .await?;
-                let single = CommitVerificationRequest {
-                    unsigned_oid: &candidate.unsigned_oid,
-                    signed_oid: &candidate.signed_oid,
-                    policy: request.policy,
-                    keyring: request.keyring,
-                    now: request.now,
-                };
-                let commit = VerifiedCommit::new(&single, &checked.commit, signature);
-                parent = candidate.signed_oid.clone();
-                results.push(VerifiedPlanEntry::new(transform, commit));
-            }
-            Ok(VerifiedPlanBatch::new(&request, results))
+            self.verify_batch_internal(store, verifier, &request, &mut budget)
+                .await
         })
         .await
         .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Recheck an initial batch and its immediate append-only continuation.
+    /// Both batches share one store lock, deadline, object budget and provider.
+    /// The caller's proposed existing destination is not a remote observation.
+    pub async fn verify_plan_continuation(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: PlanContinuationRequest<'_>,
+    ) -> Result<VerifiedPlanContinuation> {
+        let next = request.next();
+        check_continuation(&request, &next, &self.limits)?;
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&request.initial)?, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let initial = self
+                .verify_batch_internal(store, verifier, &request.initial, &mut budget)
+                .await?;
+            // Only a successfully verified prior output can establish the
+            // proposed destination anchor for the continuation.
+            let last = initial.results().last().ok_or(GitError::InvalidSelection)?;
+            if last.commit().signed_oid() != &next.plan.document().destination_anchor_oid {
+                return Err(GitError::CommitMetadataMismatch);
+            }
+            let continuation = self
+                .verify_batch_internal(store, verifier, &next, &mut budget)
+                .await?;
+            Ok(VerifiedPlanContinuation::new(initial, continuation))
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    fn batch_deadline(&self, request: &PlanVerificationRequest<'_>) -> Result<std::time::Duration> {
+        let seconds = request.policy.policy().document()["limits"]["operationTimeoutSeconds"]
+            .as_u64()
+            .ok_or(GitError::PlanPolicyMismatch)?;
+        Ok(self
+            .limits
+            .operation_timeout
+            .min(std::time::Duration::from_secs(seconds)))
+    }
+
+    // Only reachable after the caller has established the anchor profile.
+    async fn verify_batch_internal(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: &PlanVerificationRequest<'_>,
+        budget: &mut ObjectBudget,
+    ) -> Result<VerifiedPlanBatch> {
+        let plan = request.plan.document();
+        let anchor = self
+            .commit_internal(store, &plan.source_anchor_oid, budget)
+            .await?;
+        let mut trees = vec![anchor.tree().clone()];
+        let mut parent = plan.source_anchor_oid.clone();
+        // Inspect the entire observed source range, including the suffix
+        // beyond the selected prefix, rather than trusting claimed OIDs.
+        for (index, oid) in plan.eligible_source_oids.iter().enumerate() {
+            let source = self.commit_internal(store, oid, budget).await?;
+            if source.parents() != std::slice::from_ref(&parent) || oid == &plan.base_oid {
+                return Err(GitError::HistoryNotLinear);
+            }
+            if let Some(entry) = plan.commits.get(index) {
+                check_source(&source, entry, request.policy)?;
+            }
+            trees.push(source.tree().clone());
+            parent = oid.clone();
+        }
+        self.validate_trees(store, trees, budget).await?;
+        let mut parent = plan.destination_anchor_oid.clone();
+        let mut results = Vec::with_capacity(request.candidates.len());
+        for (index, candidate) in request.candidates.iter().enumerate() {
+            let transform = request
+                .plan
+                .resolve_transform(index, &parent)
+                .map_err(|_| GitError::CommitMetadataMismatch)?;
+            let unsigned = self
+                .raw_object(
+                    store,
+                    &candidate.unsigned_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    budget,
+                )
+                .await?;
+            let signed = self
+                .raw_object(
+                    store,
+                    &candidate.signed_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    budget,
+                )
+                .await?;
+            let checked = check_preflight(
+                &candidate.unsigned_oid,
+                &unsigned,
+                &candidate.signed_oid,
+                &signed,
+                &self.limits,
+            )?;
+            check_output(&checked.commit, &transform)?;
+            // The exact output tree was already verified in the source
+            // walk. The parent is the checked base or prior verified output.
+            let signature = verifier
+                .verify(
+                    request.policy,
+                    request.keyring,
+                    &unsigned,
+                    &checked.signature,
+                    request.now,
+                )
+                .await?;
+            let single = CommitVerificationRequest {
+                unsigned_oid: &candidate.unsigned_oid,
+                signed_oid: &candidate.signed_oid,
+                policy: request.policy,
+                keyring: request.keyring,
+                now: request.now,
+            };
+            let commit = VerifiedCommit::new(&single, &checked.commit, signature);
+            parent = candidate.signed_oid.clone();
+            results.push(VerifiedPlanEntry::new(transform, commit));
+        }
+        Ok(VerifiedPlanBatch::new(request, results))
     }
 
     /// Validate every commit from observed head back to the fixed base, including
