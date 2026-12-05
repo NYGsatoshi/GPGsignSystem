@@ -660,3 +660,49 @@ fn executable_profile_requires_an_absolute_file_and_validated_limits() {
         Err(GitError::InvalidInput)
     ));
 }
+
+#[tokio::test]
+async fn recovery_refs_require_exact_names_targets_and_direct_storage() {
+    let fixture = Fixture::new(GitLimits::default()).await;
+    let tree = fixture.empty_tree();
+    let first = fixture.commit(&tree, &[], b"base\n");
+    let second = fixture.commit(&tree, &[&first], b"child\n");
+    let prefix = "refs/gpgsignsystem/recovery/00000000-0000-4000-8000-000000000009";
+    let reference = format!("{prefix}/base/{}", first.hex());
+
+    fixture.git(&["update-ref", &reference, first.hex()], b"");
+    assert!(fixture.engine.list_heads(&fixture.store).await.unwrap().is_empty());
+    fixture.git(&["pack-refs", "--all"], b"");
+    assert!(fixture.engine.list_heads(&fixture.store).await.unwrap().is_empty());
+
+    // A correct packed ref must not hide a conflicting loose ref.
+    fixture.git(&["update-ref", &reference, second.hex()], b"");
+    assert_eq!(
+        fixture.engine.list_heads(&fixture.store).await.unwrap_err(),
+        GitError::RecoveryPinMismatch
+    );
+    fixture.git(&["update-ref", "-d", &reference], b"");
+
+    let unknown_purpose = format!("{prefix}/other/{}", first.hex());
+    fixture.git(&["update-ref", &unknown_purpose, first.hex()], b"");
+    assert_eq!(
+        fixture.engine.list_heads(&fixture.store).await.unwrap_err(),
+        GitError::InvalidRef
+    );
+    fixture.git(&["update-ref", "-d", &unknown_purpose], b"");
+
+    let malformed = format!("refs/gpgsignsystem/recovery/not-a-plan/base/{}", first.hex());
+    fixture.git(&["update-ref", &malformed, first.hex()], b"");
+    assert_eq!(
+        fixture.engine.list_heads(&fixture.store).await.unwrap_err(),
+        GitError::InvalidRef
+    );
+    fixture.git(&["update-ref", "-d", &malformed], b"");
+
+    let head = fixture.set_head(&first);
+    fixture.git(&["symbolic-ref", &reference, head.as_str()], b"");
+    assert_eq!(
+        fixture.engine.list_heads(&fixture.store).await.unwrap_err(),
+        GitError::SymbolicRef
+    );
+}

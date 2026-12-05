@@ -4,7 +4,8 @@
 use gpgsign_domain::UtcSeconds;
 use gpgsign_git::{
     CommitCandidate, GitEngine, GitError, HistoricalPlanBatch, HistoryVerificationRequest,
-    ManagedStore, OpenPgpVerifier, PublicKeyring, Result, ReverifiedPlanHistory,
+    ManagedStore, OpenPgpVerifier, PublicKeyring, Result, RetainedPlanHistory,
+    ReverifiedPlanHistory,
 };
 use gpgsign_state::{MappingCheckpoint, MappingReplayHistory};
 
@@ -26,6 +27,24 @@ impl ReverifiedStagedHistory {
     }
 }
 
+/// A checked snapshot and observed private recovery pins. This is not a
+/// persisted recovery_pin record or evidence of past publication.
+#[derive(Debug, Clone)]
+pub struct RetainedStagedHistory {
+    checkpoint: MappingCheckpoint,
+    retained: RetainedPlanHistory,
+}
+
+impl RetainedStagedHistory {
+    pub fn checkpoint(&self) -> &MappingCheckpoint {
+        &self.checkpoint
+    }
+
+    pub fn retained(&self) -> &RetainedPlanHistory {
+        &self.retained
+    }
+}
+
 /// Recheck a complete owned snapshot. No SQLite transaction or handle is
 /// borrowed across the native process awaits. The host must independently
 /// retain the expected checkpoint and admit the current public export, policy
@@ -38,7 +57,76 @@ pub async fn reverify_staged_history(
     keyring: &PublicKeyring,
     now: UtcSeconds,
 ) -> Result<ReverifiedStagedHistory> {
-    let pairs: Vec<Vec<_>> = snapshot
+    let pairs = candidate_pairs(snapshot);
+    let batches = plan_batches(snapshot, &pairs);
+    let history = engine
+        .reverify_plan_history(
+            store,
+            verifier,
+            request(snapshot, &batches, keyring, now),
+        )
+        .await?;
+    check_transforms(snapshot, &history)?;
+    Ok(ReverifiedStagedHistory {
+        checkpoint: snapshot.checkpoint().clone(),
+        history,
+    })
+}
+
+/// Explicit retention after complete native revalidation. Only the Git
+/// adapter's generated private refs are created; no SQLite writes occur.
+pub async fn reverify_and_retain_staged_history(
+    engine: &GitEngine,
+    store: &ManagedStore,
+    verifier: &OpenPgpVerifier,
+    snapshot: &MappingReplayHistory,
+    keyring: &PublicKeyring,
+    now: UtcSeconds,
+) -> Result<RetainedStagedHistory> {
+    let pairs = candidate_pairs(snapshot);
+    let batches = plan_batches(snapshot, &pairs);
+    let retained = engine
+        .reverify_and_retain_plan_history(
+            store,
+            verifier,
+            request(snapshot, &batches, keyring, now),
+        )
+        .await?;
+    check_transforms(snapshot, retained.history())?;
+    Ok(RetainedStagedHistory {
+        checkpoint: snapshot.checkpoint().clone(),
+        retained,
+    })
+}
+
+/// Reopen-side diagnostic: missing or inconsistent pins block revalidation.
+/// This path never creates or repairs a missing ref.
+pub async fn reverify_retained_staged_history(
+    engine: &GitEngine,
+    store: &ManagedStore,
+    verifier: &OpenPgpVerifier,
+    snapshot: &MappingReplayHistory,
+    keyring: &PublicKeyring,
+    now: UtcSeconds,
+) -> Result<RetainedStagedHistory> {
+    let pairs = candidate_pairs(snapshot);
+    let batches = plan_batches(snapshot, &pairs);
+    let retained = engine
+        .reverify_retained_plan_history(
+            store,
+            verifier,
+            request(snapshot, &batches, keyring, now),
+        )
+        .await?;
+    check_transforms(snapshot, retained.history())?;
+    Ok(RetainedStagedHistory {
+        checkpoint: snapshot.checkpoint().clone(),
+        retained,
+    })
+}
+
+fn candidate_pairs(snapshot: &MappingReplayHistory) -> Vec<Vec<CommitCandidate>> {
+    snapshot
         .records()
         .iter()
         .map(|record| {
@@ -51,28 +139,39 @@ pub async fn reverify_staged_history(
                 })
                 .collect()
         })
-        .collect();
-    let batches: Vec<_> = snapshot
+        .collect()
+}
+
+fn plan_batches<'a>(
+    snapshot: &'a MappingReplayHistory,
+    pairs: &'a [Vec<CommitCandidate>],
+) -> Vec<HistoricalPlanBatch<'a>> {
+    snapshot
         .records()
         .iter()
-        .zip(&pairs)
+        .zip(pairs)
         .map(|(record, candidates)| HistoricalPlanBatch {
             plan: record.plan(),
             candidates,
         })
-        .collect();
-    let history = engine
-        .reverify_plan_history(
-            store,
-            verifier,
-            HistoryVerificationRequest {
-                batches: &batches,
-                policy: snapshot.policy(),
-                keyring,
-                now,
-            },
-        )
-        .await?;
+        .collect()
+}
+
+fn request<'a>(
+    snapshot: &'a MappingReplayHistory,
+    batches: &'a [HistoricalPlanBatch<'a>],
+    keyring: &'a PublicKeyring,
+    now: UtcSeconds,
+) -> HistoryVerificationRequest<'a> {
+    HistoryVerificationRequest {
+        batches,
+        policy: snapshot.policy(),
+        keyring,
+        now,
+    }
+}
+
+fn check_transforms(snapshot: &MappingReplayHistory, history: &ReverifiedPlanHistory) -> Result<()> {
     if history.batches().len() != snapshot.records().len() {
         return Err(GitError::CommitMetadataMismatch);
     }
@@ -90,8 +189,5 @@ pub async fn reverify_staged_history(
             }
         }
     }
-    Ok(ReverifiedStagedHistory {
-        checkpoint: snapshot.checkpoint().clone(),
-        history,
-    })
+    Ok(())
 }
