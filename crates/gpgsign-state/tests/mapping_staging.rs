@@ -2,8 +2,11 @@
 
 use gpgsign_config::{ValidatedConfiguration, ValidatedResolutionContext, resolve_policy};
 use gpgsign_contracts::ValidatedSigningPlan;
-use gpgsign_domain::{GitOid, UtcSeconds};
-use gpgsign_state::{DATABASE_FILE_NAME, ErrorCode, MappingCandidate, StateStore};
+use gpgsign_domain::{GitOid, OperationId, RowVersion, UtcSeconds, UuidId};
+use gpgsign_state::{
+    ActorId, AnchoredMappingStore, DATABASE_FILE_NAME, ErrorCode, MappingCandidate, PauseRequest,
+    StateStore,
+};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -240,5 +243,235 @@ fn v2_is_never_upgraded_and_v3_refuses_corrupted_recipe() {
             .unwrap_err()
             .code(),
         ErrorCode::CorruptState
+    );
+}
+
+fn journal_id() -> UuidId {
+    UuidId::parse("00000000-0000-4000-8000-000000000081").unwrap()
+}
+
+fn pause_request(number: u64, revision: u64) -> PauseRequest {
+    PauseRequest::new(
+        OperationId::parse(&format!("00000000-0000-4000-8000-{number:012x}")).unwrap(),
+        RowVersion::new(revision).unwrap(),
+        "synthetic checkpoint test",
+    )
+    .unwrap()
+}
+
+#[test]
+fn independent_checkpoint_journal_binds_exact_audit_and_mapping_heads() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("state");
+    let anchor = directory.path().join("independent");
+    let id = journal_id();
+    let (config, context, data) = fixture();
+    let mut store = AnchoredMappingStore::create(&root, &anchor, &id).unwrap();
+    let genesis = store.head().unwrap().clone();
+    assert_eq!(genesis.generation(), 1);
+    assert_eq!(genesis.state().audit().sequence(), 0);
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::Busy
+    );
+    assert_eq!(
+        store
+            .stage_resolution(&context, time(1))
+            .unwrap_err()
+            .code(),
+        ErrorCode::NotFound
+    );
+    assert_eq!(store.head().unwrap(), &genesis);
+    assert!(store.stage_configuration(&config, time(2)).unwrap());
+    let configured = store.head().unwrap().clone();
+    assert_eq!(configured.generation(), 2);
+    assert!(!store.stage_configuration(&config, time(3)).unwrap());
+    assert_eq!(store.head().unwrap(), &configured);
+    let actor = ActorId::new("synthetic-owner").unwrap();
+    let pause = pause_request(1, 0);
+    store.pause(&actor, &pause, time(4)).unwrap();
+    let paused = store.head().unwrap().clone();
+    assert_eq!(paused.generation(), 3);
+    assert_eq!(paused.state().audit().sequence(), 1);
+    assert_eq!(paused.state().mapping(), configured.state().mapping());
+    store.pause(&actor, &pause, time(5)).unwrap();
+    assert_eq!(store.head().unwrap(), &paused);
+    assert!(store.stage_resolution(&context, time(6)).unwrap());
+    assert!(
+        store
+            .stage_mapping_recipe(&plan(data), &[pair(800), pair(810)], time(7))
+            .unwrap()
+    );
+    let latest = store.head().unwrap().clone();
+    assert_eq!(latest.generation(), 5);
+    assert_eq!(latest.state().audit(), paused.state().audit());
+    assert_ne!(latest.state().mapping(), paused.state().mapping());
+    assert_eq!(
+        store.state().unwrap().mapping_state_checkpoint().unwrap(),
+        *latest.state()
+    );
+    drop(store);
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, Some(genesis.digest()))
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    let store = AnchoredMappingStore::open(&root, &anchor, &id, Some(latest.digest())).unwrap();
+    assert_eq!(store.head().unwrap(), &latest);
+    assert!(store.state().unwrap().control().unwrap().paused());
+    drop(store);
+    assert_eq!(
+        AnchoredMappingStore::create(&root, &anchor, &id)
+            .unwrap_err()
+            .code(),
+        ErrorCode::AlreadyExists
+    );
+    assert_eq!(std::fs::read_dir(&anchor).unwrap().count(), 6);
+
+    // The old prefix-based API accepts a later valid audit event. The new
+    // exact independent anchor must reject it before writer admission.
+    let mut bare = StateStore::open_mapping_staging_checked(
+        &root,
+        Some(latest.state().audit()),
+        latest.state().mapping(),
+    )
+    .unwrap();
+    bare.pause(&actor, &pause_request(2, 1), time(8)).unwrap();
+    drop(bare);
+    assert_eq!(
+        StateStore::open_mapping_staging_exact(&root, latest.state())
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    assert_eq!(std::fs::read_dir(&anchor).unwrap().count(), 6);
+}
+
+#[test]
+fn journal_refuses_torn_missing_or_substituted_records_without_fallback() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("state");
+    let anchor = directory.path().join("independent");
+    let id = journal_id();
+    let (config, context, _) = fixture();
+    let mut store = AnchoredMappingStore::create(&root, &anchor, &id).unwrap();
+    store.stage_configuration(&config, time(1)).unwrap();
+    store.stage_resolution(&context, time(2)).unwrap();
+    let head = store.head().unwrap().clone();
+    drop(store);
+
+    let wrong_id = UuidId::parse("00000000-0000-4000-8000-000000000082").unwrap();
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &wrong_id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    let first = anchor.join("00000001.checkpoint");
+    let second = anchor.join("00000002.checkpoint");
+    let third = anchor.join("00000003.checkpoint");
+    let first_bytes = std::fs::read(&first).unwrap();
+    let second_bytes = std::fs::read(&second).unwrap();
+    let third_bytes = std::fs::read(&third).unwrap();
+    std::fs::write(&third, &third_bytes[..third_bytes.len() - 1]).unwrap();
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CorruptState
+    );
+    std::fs::write(&third, &third_bytes).unwrap();
+    // Use a valid existing file's bytes with a wrong generation filename.
+    std::fs::write(&second, &first_bytes).unwrap();
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    std::fs::write(&second, &second_bytes).unwrap();
+    // Move a record away rather than creating a replacement with wider modes.
+    let saved = directory.path().join("saved-checkpoint");
+    std::fs::rename(&second, &saved).unwrap();
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CorruptState
+    );
+    std::fs::rename(&saved, &second).unwrap();
+    std::fs::rename(&third, &saved).unwrap();
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    std::fs::rename(&saved, &third).unwrap();
+    let store = AnchoredMappingStore::open(&root, &anchor, &id, Some(head.digest())).unwrap();
+    assert_eq!(store.head().unwrap(), &head);
+}
+
+#[test]
+fn independent_checkpoint_crash_child() {
+    let Some(root) = std::env::var_os("GPGSIGN_TEST_UNANCHORED_STATE") else {
+        return;
+    };
+    let digest = std::env::var("GPGSIGN_TEST_UNANCHORED_MAPPING").unwrap();
+    let checkpoint = gpgsign_state::MappingCheckpoint::parse(&digest).unwrap();
+    let mut store =
+        StateStore::open_mapping_staging_checked(std::path::PathBuf::from(root), None, &checkpoint)
+            .unwrap();
+    let (config, _, _) = fixture();
+    assert!(store.stage_configuration(&config, time(1)).unwrap());
+    // Emulate the exact post-DB-commit / pre-journal-append gap. Exit without
+    // dropping the SQLite handle; this is not a physical power-loss test.
+    std::process::exit(73);
+}
+
+#[test]
+fn independent_checkpoint_blocks_after_process_exits_in_commit_gap() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("state");
+    let anchor = directory.path().join("independent");
+    let id = journal_id();
+    let store = AnchoredMappingStore::create(&root, &anchor, &id).unwrap();
+    let head = store.head().unwrap().clone();
+    drop(store);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "independent_checkpoint_crash_child",
+            "--nocapture",
+        ])
+        .env("GPGSIGN_TEST_UNANCHORED_STATE", &root)
+        .env(
+            "GPGSIGN_TEST_UNANCHORED_MAPPING",
+            head.state().mapping().digest().as_str(),
+        )
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(73));
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, Some(head.digest()))
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    assert_eq!(std::fs::read_dir(&anchor).unwrap().count(), 2);
+    assert_eq!(
+        AnchoredMappingStore::create(&root, &anchor, &id)
+            .unwrap_err()
+            .code(),
+        ErrorCode::AlreadyExists
     );
 }

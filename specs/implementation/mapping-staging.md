@@ -206,3 +206,52 @@ of a required new-key output pin, non-repairing recovery and explicit
 restoration. SQLite stays paused with an unchanged mapping checkpoint.
 No external dependencies, migration bytes, or live authorization change.
 This still does not establish durable pin ownership or power-loss safety.
+
+## Independent exact checkpoint journal (paused-only)
+
+`MappingStateCheckpoint` pairs the exact audit head (sequence and event hash)
+with the exact mapping catalog digest in one SQLite read transaction.
+`open_mapping_staging_exact` checks both before writer admission and after
+opening the writer. This is stricter than the existing audit-prefix API.
+No v1/v2/v3 schema or existing migration changes.
+
+`AnchoredMappingStore` is an explicit fresh-only diagnostic wrapper owning
+the state instance lock and a separate private journal directory lock. The
+host must select distinct protected roots and a non-nil journal UUID.
+There is no adoption or automatic re-anchor operation. A journal record is
+the exact ASCII marker `GPGsignSystem checkpoint journal v1` followed by LF,
+UUID, decimal generation, previous digest, decimal audit sequence, audit
+digest and mapping digest, each followed by LF. SHA-256 of the domain
+`GPGsignSystem\\0checkpoint-journal\\0v1\\0` (NUL separators) and these exact
+payload bytes is appended as canonical digest text plus LF. Each record
+uses an eight-digit generation filename with suffix `.checkpoint`.
+Generation one has the zero previous digest and genesis audit. Subsequent
+records are contiguous, hash-linked, non-repeating, and change either the
+mapping catalog with an unchanged audit or one audit event with an unchanged
+mapping. Bounds are 4096 records and 1024 bytes each. Exact canonical
+reconstruction, path/permission checks, create-new writes, file sync,
+Unix directory sync, and full readback are required; Windows directory
+durability and DACL/local-volume admission remain unqualified.
+
+For each supported scoped mutation (configuration, resolution, recipe or
+pause), verify the exact previous pair and journal, execute the existing
+SQLite transaction, then persist the new checkpoint before returning
+success. Exact no-op replay does not advance the journal. Errors after
+an ambiguous commit or journal write block the wrapper. A process exit
+after SQLite commit and before journal append leaves a detectable
+mismatch: reopen refuses, even if the newer database is internally valid.
+Partial, missing, substituted, or noncanonical records never cause
+fallback to an earlier record. Neither root is automatically repaired.
+The optional independently retained journal head digest detects whole
+journal rollback; simultaneous coherent rollback of both roots without
+that third anchor is not detected. Legacy staging APIs are not an
+authoritative admission path for an anchored deployment.
+
+This deliberately fail-closed increment does not make the two stores
+atomic, establish trusted journal provisioning, provide a recovery
+decision/reconciliation protocol, qualify physical power loss, or
+persist Git pin ownership. A crash gap may require operator investigation.
+No signing, approval, activation, publication or live mapping is enabled.
+Tests exercise exact paired checkpoints, replays, wrong journal identity,
+torn/missing/substituted records and a real child process exiting after a
+SQLite commit without a journal update.
