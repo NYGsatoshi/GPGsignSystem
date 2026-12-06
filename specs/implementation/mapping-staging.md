@@ -366,3 +366,56 @@ actual signed objects, detects an unrelated orphan, simulates the
 Git-ref/DB-record gap, explicitly records a freshly verified exact
 orphan set, reopens checked state, reconciles both directions, and
 blocks a missing recorded pin without repairing it.
+
+## Staged native aggregate verification and mapping evidence (v5)
+
+Fresh-only storage v5 adds an immutable `staged_verification_batch`
+referencing the exact per-plan pin set. One record per active initial plan
+retains the canonical accepted verification and profile documents, actual
+public Git/GnuPG configuration snapshots, binary public export, and ordered
+canonical mapping projections: source, unsigned, signed, tree and mapped
+parent OIDs, transform digest and aggregate verification digest. Projection
+and artifact bytes are reconstructed/hashed on load; the original plan
+and policy remain immutable dependencies. A same-plan exact replay is a
+no-op; conflicting bytes are never replaced. Bounds: 128 batches, 1.75 MiB
+per aggregate and 32 MiB total artifact bytes, with tighter column limits.
+Native writes take an opaque `NativeVerificationEvidence`, not raw
+success documents, through an internal workspace dependency on the Git
+crate. No external dependency versions change. On read, the reconstructed
+records remain historical claims, never a newly issued native token.
+
+The evidence catalog checkpoint uses canonical JSON with
+contract_version 1 and batches ordered by plan ID; each tuple is
+[plan ID, store ID, verification digest, profile digest, verified_at,
+raw SHA-256 of canonical mapping bytes]. Its domain is
+`GPGsignSystem\0evidence-staging-checkpoint\0v1\0`. Prepared journal v3
+adds the evidence digest after the pin digest and hashes with
+`GPGsignSystem\0prepared-checkpoint\0v3\0`. Existing migrations and
+v1/v2 journal bytes remain unchanged. Each transition changes exactly
+one of audit, mapping, pin or evidence catalogs. Legacy readers refuse
+the new profile. V5 exact open and explicit recovery require the external
+settled digest. No implicit upgrades or re-anchoring.
+
+Native orchestration is limited to one initial plan per binding for this
+increment. Reconcile complete stored/actual pins, require exact coverage,
+admit the supplied current keyed assessment, and generate active aggregate
+evidence with the same managed-store lock and deadline as the profile
+capture/native batch. Missing pins or changed ref inventory block without
+repair. Compare the reconciled inventory again before the short prepared
+SQLite write. No native await occurs in SQL. The aggregate verification
+time must be in the original plan window and at or after the staged pin
+record time. On reopen the explicit read-only recheck compares current
+native results to all persisted mapping projections; it may verify an
+expired plan but does not generate a new in-window wire record or infer
+current profile equivalence. Store ID, trusted time and key assessments
+remain host assertions. No live verification_record, commit_mapping,
+authorization, signing, publication or cleanup is enabled.
+
+Independent SQL checks exercise fresh-only v5, pin foreign key and
+immutability. The separately mandatory native integration uses two real
+signed outputs, ownership-first recording, exact replay, prepared-result
+recovery, GC between store sessions, expired-plan rejection, historical
+read-only recheck, missing recorded pin refusal and offline corruption
+of stored mapping bytes. Existing v3/v4 and native tests remain mandatory.
+Physical power-loss, authenticated registry and live intent ownership
+are separate release gates.
