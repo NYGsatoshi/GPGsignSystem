@@ -2091,15 +2091,26 @@ async fn finish_continuation_evidence(
         now: later,
     };
     assert_eq!(
-        Box::pin(verify_and_record_mapping_continuation(&engine, &store, &verifier, &mut state, request()))
-            .await
-            .unwrap_err(),
+        Box::pin(verify_and_record_mapping_continuation(
+            &engine,
+            &store,
+            &verifier,
+            &mut state,
+            request()
+        ))
+        .await
+        .unwrap_err(),
         PinOwnershipError::Git(GitError::PlanWindowInvalid)
     );
-    let recovered =
-        Box::pin(reverify_persisted_mapping_history(&engine, &store, &verifier, &state, request()))
-            .await
-            .unwrap();
+    let recovered = Box::pin(reverify_persisted_mapping_history(
+        &engine,
+        &store,
+        &verifier,
+        &state,
+        request(),
+    ))
+    .await
+    .unwrap();
     assert_eq!(recovered.len(), 2);
     assert_same_staged_batch(&recovered[0], &initial_record);
     assert_same_staged_batch(&recovered[1], &next_record);
@@ -2119,9 +2130,15 @@ async fn finish_continuation_evidence(
     let reference = missing.reference();
     fixture_command(&git, &control, &["update-ref", "-d", &reference]);
     assert_eq!(
-        Box::pin(reverify_persisted_mapping_history(&engine, &store, &verifier, &state, request()))
-            .await
-            .unwrap_err(),
+        Box::pin(reverify_persisted_mapping_history(
+            &engine,
+            &store,
+            &verifier,
+            &state,
+            request()
+        ))
+        .await
+        .unwrap_err(),
         PinOwnershipError::MissingRecordedPins
     );
     assert!(!store.git_dir().join(&reference).exists());
@@ -2346,8 +2363,14 @@ async fn run_persisted_continuation_mapping() {
     let fixture = ContinuationEvidenceFixture::new(Box::pin(prepare_history()).await);
     let mut state = fixture.create_state("continuation");
     let initial = Box::pin(continuation_initial_evidence(&fixture, &mut state)).await;
-    let before = Box::pin(continuation_prefix_revalidation(&fixture, &mut state, &initial)).await;
-    let next = Box::pin(continuation_write_evidence(&fixture, &mut state, &initial, &before)).await;
+    let before = Box::pin(continuation_prefix_revalidation(
+        &fixture, &mut state, &initial,
+    ))
+    .await;
+    let next = Box::pin(continuation_write_evidence(
+        &fixture, &mut state, &initial, &before,
+    ))
+    .await;
     Box::pin(finish_continuation_evidence(fixture, state, initial, next)).await;
 }
 
