@@ -370,9 +370,9 @@ blocks a missing recorded pin without repairing it.
 ## Staged native aggregate verification and mapping evidence (v5)
 
 Fresh-only storage v5 adds an immutable `staged_verification_batch`
-referencing the exact per-plan pin set. One record per active initial plan
-retains the canonical accepted verification and profile documents, actual
-public Git/GnuPG configuration snapshots, binary public export, and ordered
+referencing the exact per-plan pin set. One record per plan verified in its
+active window retains the canonical accepted verification and profile
+documents, actual public Git/GnuPG configuration snapshots, binary public export, and ordered
 canonical mapping projections: source, unsigned, signed, tree and mapped
 parent OIDs, transform digest and aggregate verification digest. Projection
 and artifact bytes are reconstructed/hashed on load; the original plan
@@ -396,10 +396,10 @@ one of audit, mapping, pin or evidence catalogs. Legacy readers refuse
 the new profile. V5 exact open and explicit recovery require the external
 settled digest. No implicit upgrades or re-anchoring.
 
-Native orchestration is limited to one initial plan per binding for this
-increment. Reconcile complete stored/actual pins, require exact coverage,
-admit the supplied current keyed assessment, and generate active aggregate
-evidence with the same managed-store lock and deadline as the profile
+The `verify_and_record_initial_mapping` write remains limited to a binding
+with one initial plan. Reconcile complete stored/actual pins, require exact
+coverage, admit the supplied current keyed assessment, and generate active
+aggregate evidence with the same managed-store lock and deadline as the profile
 capture/native batch. Missing pins or changed ref inventory block without
 repair. Compare the reconciled inventory again before the short prepared
 SQLite write. No native await occurs in SQL. The aggregate verification
@@ -419,3 +419,61 @@ read-only recheck, missing recorded pin refusal and offline corruption
 of stored mapping bytes. Existing v3/v4 and native tests remain mandatory.
 Physical power-loss, authenticated registry and live intent ownership
 are separate release gates.
+
+## Contiguous continuation evidence in the existing v5 profile
+
+`verify_and_record_mapping_continuation` extends the staged evidence prefix
+with the newest active plan of a complete retained mapping history. Every
+predecessor must already have immutable aggregate evidence. The catalog
+reconstructs the full per-binding recipe order before deriving continuation
+projections; an existing destination is accepted only through that checked
+append-only chain. Evidence records must form a contiguous prefix of those
+recipes under one stable store ID, and their original verification times
+must be nondecreasing. Every record still falls inside its own plan window
+and at or after its corresponding pin ownership time. A missing predecessor,
+changed store, earlier verification time or divergent same-plan record is
+rejected without replacing retained evidence.
+
+The wrapper requires the exact settled journal head and complete reconciled
+pin ownership, then invokes the native retained-continuation operation.
+The native result includes a fresh verification of the entire keyed history
+and an active aggregate for only the newest plan. The wrapper compares all
+persisted predecessor mapping projections to those fresh results before
+recording the newest aggregate with the prepared SQLite transaction. Earlier
+plans may have expired; they receive no new in-window verification documents.
+Current supplied key assessments and the actual signatures of every earlier
+batch still have to pass. The supported narrow key-rotation rules remain
+unchanged. Native waits remain outside SQL, and pins are reconciled again
+around the write without creating, repairing or deleting any ref.
+
+`reverify_persisted_mapping_history` performs a read-only full keyed-history
+recheck and returns the existing `StagedVerificationBatch` records in recipe
+order. It compares every persisted mapping projection and permits a retained
+recipe suffix whose aggregate evidence has not yet been recorded; it neither
+fills that suffix nor treats it as evidenced. The original verification
+documents, profile artifacts, public exports and observation times are
+unchanged. The supplied current recheck time must not precede any returned
+record's original verification time; a clock regression is refused rather
+than reported as current revalidation. Expired plans remain eligible for this
+historical diagnostic, subject to the same present-time key assessment and
+native checks. The existing `reverify_persisted_initial_mapping` also uses this full-history
+recheck after recipes are appended and returns the original first record.
+The initial-only write continues to refuse a multi-plan history.
+
+This extension changes no migration bytes, stored aggregate representation,
+checkpoint hash domains or external dependency versions. Existing v5 initial
+records remain readable. Earlier software that accepts only initial-plan
+evidence refuses a catalog containing continuation aggregates; it does not
+interpret them as initial records. The immutable record rule also means that
+a later native observation time is a different record, not an update or an
+exact replay. No live mapping, approval, signing, publication, cleanup or
+trusted admission capability follows from either returned result.
+
+The continuation regression must exercise a recorded initial aggregate,
+later active continuation with an expired predecessor, original-byte
+preservation, restart/revalidation and refusal of missing predecessor
+evidence, invalid current key assessment, missing pins and an expired
+newest plan. Read-only checks also cover an unevidenced continuation suffix,
+recipe order differing from plan-ID order, and a regressed supplied clock.
+Passing qualification is recorded separately for the exact
+implementation revision and hosted environment.

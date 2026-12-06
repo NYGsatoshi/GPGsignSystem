@@ -2,13 +2,13 @@
 //! Stable store identity, exclusive host custody and key admission are
 //! still supplied by the trusted host. Never release or delete a ref here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use gpgsign_domain::{BindingId, ContentDigest, UtcSeconds, UuidId};
 use gpgsign_git::{
     GitEngine, GitError, KeyedHistoryVerificationRequest, ManagedStore, NativeVerificationEvidence,
-    OpenPgpVerifier, RecoveryPin, RecoveryPurpose,
+    OpenPgpVerifier, RecoveryPin, RecoveryPurpose, ReverifiedPlanHistory,
 };
 use gpgsign_state::{
     ErrorCode, MappingReplayHistory, PreparedMappingStore, RecoveryPinClaim, RecoveryPinPurpose,
@@ -16,7 +16,7 @@ use gpgsign_state::{
 };
 
 use crate::{
-    HistoricalPublicKey, RetainedStagedHistory, candidate_pairs, keyed_batches,
+    HistoricalPublicKey, RetainedStagedHistory, candidate_pairs, check_transforms, keyed_batches,
     reverify_and_retain_keyed_staged_history, reverify_retained_keyed_staged_history,
 };
 
@@ -330,18 +330,88 @@ impl RecordedVerificationBatch {
     }
 }
 
-fn initial_evidence_snapshot(
+fn evidence_snapshot(
     state: &PreparedMappingStore,
     request: &PinOwnershipRequest<'_>,
 ) -> Result<MappingReplayHistory> {
     if state.head()?.state().evidence().is_none() {
         return Err(StateError::from(ErrorCode::UnsupportedSchema).into());
     }
-    let snapshot = snapshot(state, request)?;
+    snapshot(state, request)
+}
+
+fn initial_evidence_snapshot(
+    state: &PreparedMappingStore,
+    request: &PinOwnershipRequest<'_>,
+) -> Result<MappingReplayHistory> {
+    let snapshot = evidence_snapshot(state, request)?;
     if snapshot.records().len() != 1 {
         return Err(GitError::UnsupportedAdapter.into());
     }
     Ok(snapshot)
+}
+
+fn recorded_evidence_prefix(
+    state: &PreparedMappingStore,
+    snapshot: &MappingReplayHistory,
+    store_id: &UuidId,
+) -> Result<Vec<StagedVerificationBatch>> {
+    let mut catalog: BTreeMap<_, _> = state
+        .state()?
+        .staged_verification_batches()?
+        .into_iter()
+        .map(|record| (record.plan_id().clone(), record))
+        .collect();
+    let mut records = Vec::new();
+    let mut gap = false;
+    for recipe in snapshot.records() {
+        if let Some(record) = catalog.remove(&recipe.plan().document().plan_id) {
+            if gap {
+                return Err(StateError::from(ErrorCode::CorruptState).into());
+            }
+            if record.store_id() != store_id {
+                return Err(PinOwnershipError::StoreIdentityConflict);
+            }
+            records.push(record);
+        } else {
+            gap = true;
+        }
+    }
+    if records.is_empty() {
+        return Err(PinOwnershipError::UnrecordedVerification);
+    }
+    Ok(records)
+}
+
+fn compare_recorded_evidence(
+    history: &ReverifiedPlanHistory,
+    records: &[StagedVerificationBatch],
+) -> Result<()> {
+    if records.len() > history.batches().len() {
+        return Err(GitError::VerificationEvidenceMismatch.into());
+    }
+    for (batch, recorded) in history.batches().iter().zip(records) {
+        if batch.plan_digest() != &recorded.verification().document().signing_plan_digest
+            || batch.results().len() != recorded.mappings().len()
+        {
+            return Err(GitError::VerificationEvidenceMismatch.into());
+        }
+        if batch.verified_at() < recorded.verification().document().verified_at {
+            return Err(GitError::PlanWindowInvalid.into());
+        }
+        for (entry, mapping) in batch.results().iter().zip(recorded.mappings()) {
+            if &entry.transform().document().source_oid != mapping.source_oid()
+                || entry.transform().digest() != mapping.transform_digest()
+                || entry.commit().unsigned_oid() != mapping.unsigned_oid()
+                || entry.commit().signed_oid() != mapping.signed_oid()
+                || entry.commit().tree_oid() != mapping.tree_oid()
+                || entry.commit().parent_oid() != mapping.parent_oid()
+            {
+                return Err(GitError::VerificationEvidenceMismatch.into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn require_owned_history(
@@ -404,10 +474,80 @@ pub async fn verify_and_record_initial_mapping(
     })
 }
 
-/// Read-only revalidation of a persisted initial aggregate. An expired
-/// original plan may be rechecked but never yields a new successful wire
-/// verification document. The original public profile remains historical;
-/// no authorization or current profile equivalence is inferred.
+/// Record only the newest active continuation after rechecking the complete
+/// retained keyed history and every original predecessor projection. All
+/// predecessor aggregates must already exist; exact replay of the latest
+/// aggregate is permitted, but historical evidence is never rewritten.
+pub async fn verify_and_record_mapping_continuation(
+    engine: &GitEngine,
+    store: &ManagedStore,
+    verifier: &OpenPgpVerifier,
+    state: &mut PreparedMappingStore,
+    request: PinOwnershipRequest<'_>,
+) -> Result<RecordedVerificationBatch> {
+    let snapshot = evidence_snapshot(state, &request)?;
+    if snapshot.records().len() < 2 {
+        return Err(GitError::UnsupportedAdapter.into());
+    }
+    let recorded = recorded_evidence_prefix(state, &snapshot, request.store_id)?;
+    if recorded.len() < snapshot.records().len() - 1 {
+        return Err(PinOwnershipError::UnrecordedVerification);
+    }
+    let before = inspect_pin_ownership(engine, store, state, request.store_id).await?;
+    require_owned_history(&snapshot, &before)?;
+    let pairs = candidate_pairs(&snapshot);
+    let batches = keyed_batches(&snapshot, &pairs, request.keys)?;
+    let checked = engine
+        .verify_retained_continuation_evidence(
+            store,
+            verifier,
+            KeyedHistoryVerificationRequest {
+                batches: &batches,
+                now: request.now,
+            },
+        )
+        .await?;
+    check_transforms(&snapshot, checked.history())?;
+    compare_recorded_evidence(checked.history(), &recorded)?;
+    if inspect_pin_ownership(engine, store, state, request.store_id).await? != before {
+        return Err(GitError::RecoveryPinMismatch.into());
+    }
+    state.stage_native_verification(
+        request.expected_head,
+        request.store_id,
+        checked.evidence(),
+    )?;
+    let after = inspect_pin_ownership(engine, store, state, request.store_id).await?;
+    require_owned_history(&snapshot, &after)?;
+    if after.owned() != before.owned() {
+        return Err(GitError::RecoveryPinMismatch.into());
+    }
+    Ok(RecordedVerificationBatch {
+        checkpoint: state.head()?.clone(),
+        evidence: checked.evidence().clone(),
+    })
+}
+
+/// Read-only revalidation of the persisted evidence prefix against the whole
+/// retained history, including an unevidenced continuation tail. Expired
+/// plans may be rechecked but never yield new successful wire documents.
+/// Original public profiles and verification times remain historical.
+pub async fn reverify_persisted_mapping_history(
+    engine: &GitEngine,
+    store: &ManagedStore,
+    verifier: &OpenPgpVerifier,
+    state: &PreparedMappingStore,
+    request: PinOwnershipRequest<'_>,
+) -> Result<Vec<StagedVerificationBatch>> {
+    let snapshot = evidence_snapshot(state, &request)?;
+    let recorded = recorded_evidence_prefix(state, &snapshot, request.store_id)?;
+    let verified = reverify_recorded_keyed_history(engine, store, verifier, state, request).await?;
+    compare_recorded_evidence(verified.retained().retained().history(), &recorded)?;
+    Ok(recorded)
+}
+
+/// Return the original initial aggregate after full history revalidation,
+/// even when later continuation recipes or aggregate records now exist.
 pub async fn reverify_persisted_initial_mapping(
     engine: &GitEngine,
     store: &ManagedStore,
@@ -415,32 +555,9 @@ pub async fn reverify_persisted_initial_mapping(
     state: &PreparedMappingStore,
     request: PinOwnershipRequest<'_>,
 ) -> Result<StagedVerificationBatch> {
-    let snapshot = initial_evidence_snapshot(state, &request)?;
-    let plan_id = &snapshot.records()[0].plan().document().plan_id;
-    let recorded = state
-        .state()?
-        .staged_verification_batches()?
+    reverify_persisted_mapping_history(engine, store, verifier, state, request)
+        .await?
         .into_iter()
-        .find(|batch| batch.plan_id() == plan_id)
-        .ok_or(PinOwnershipError::UnrecordedVerification)?;
-    if recorded.store_id() != request.store_id {
-        return Err(PinOwnershipError::StoreIdentityConflict);
-    }
-    let verified = reverify_recorded_keyed_history(engine, store, verifier, state, request).await?;
-    let batches = verified.retained().retained().history().batches();
-    if batches.len() != 1 || batches[0].results().len() != recorded.mappings().len() {
-        return Err(GitError::VerificationEvidenceMismatch.into());
-    }
-    for (entry, mapping) in batches[0].results().iter().zip(recorded.mappings()) {
-        if &entry.transform().document().source_oid != mapping.source_oid()
-            || entry.transform().digest() != mapping.transform_digest()
-            || entry.commit().unsigned_oid() != mapping.unsigned_oid()
-            || entry.commit().signed_oid() != mapping.signed_oid()
-            || entry.commit().tree_oid() != mapping.tree_oid()
-            || entry.commit().parent_oid() != mapping.parent_oid()
-        {
-            return Err(GitError::VerificationEvidenceMismatch.into());
-        }
-    }
-    Ok(recorded)
+        .next()
+        .ok_or(PinOwnershipError::UnrecordedVerification)
 }

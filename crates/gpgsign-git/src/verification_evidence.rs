@@ -7,7 +7,10 @@ use gpgsign_domain::ContentDigest;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::{GitError, PlanVerificationRequest, PublicKeyring, Result, VerifiedPlanBatch};
+use crate::{
+    GitError, PlanVerificationRequest, PublicKeyring, Result, ReverifiedPlanHistory,
+    VerifiedPlanBatch,
+};
 
 pub(crate) struct ArtifactSnapshot {
     pub(crate) version: String,
@@ -90,6 +93,32 @@ pub struct NativeVerificationEvidence {
     profile: NativeVerifierProfile,
     verification: ValidatedVerificationDocument,
     batch: VerifiedPlanBatch,
+}
+
+/// One active continuation aggregate and its complete fresh historical recheck.
+/// Earlier batches remain diagnostics even when their original plans expired;
+/// no new canonical verification documents are issued for those predecessors.
+#[derive(Debug, Clone)]
+pub struct NativeContinuationEvidence {
+    evidence: NativeVerificationEvidence,
+    history: ReverifiedPlanHistory,
+}
+
+impl NativeContinuationEvidence {
+    pub(crate) fn new(
+        evidence: NativeVerificationEvidence,
+        history: ReverifiedPlanHistory,
+    ) -> Self {
+        Self { evidence, history }
+    }
+
+    pub fn evidence(&self) -> &NativeVerificationEvidence {
+        &self.evidence
+    }
+
+    pub fn history(&self) -> &ReverifiedPlanHistory {
+        &self.history
+    }
 }
 
 impl NativeVerificationEvidence {

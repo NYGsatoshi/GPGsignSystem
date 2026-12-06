@@ -37,4 +37,6 @@ pub use recovery_pins::{RecoveryPin, RecoveryPurpose, RetainedPlanHistory};
 pub use remote_heads::parse_remote_heads;
 pub use signed_commit::{CommitVerificationRequest, VerifiedCommit};
 pub use store::ManagedStore;
-pub use verification_evidence::{NativeVerificationEvidence, NativeVerifierProfile};
+pub use verification_evidence::{
+    NativeContinuationEvidence, NativeVerificationEvidence, NativeVerifierProfile,
+};

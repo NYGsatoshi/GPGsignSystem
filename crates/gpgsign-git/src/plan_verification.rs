@@ -232,6 +232,15 @@ pub(crate) fn check_initial_plan(
     check_initial_anchor(request.plan)
 }
 
+// The caller must establish the complete historical anchor chain separately.
+// This only adds the original active window for its newest selected batch.
+pub(crate) fn check_active_plan(
+    request: &PlanVerificationRequest<'_>,
+    limits: &GitLimits,
+) -> Result<()> {
+    check_plan(request, limits, PlanWindow::Active)
+}
+
 fn check_initial_anchor(plan: &ValidatedSigningPlan) -> Result<()> {
     let plan = plan.document();
     if plan.base_oid != plan.source_anchor_oid
