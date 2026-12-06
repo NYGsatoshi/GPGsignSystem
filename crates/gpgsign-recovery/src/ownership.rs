@@ -512,11 +512,7 @@ pub async fn verify_and_record_mapping_continuation(
     if inspect_pin_ownership(engine, store, state, request.store_id).await? != before {
         return Err(GitError::RecoveryPinMismatch.into());
     }
-    state.stage_native_verification(
-        request.expected_head,
-        request.store_id,
-        checked.evidence(),
-    )?;
+    state.stage_native_verification(request.expected_head, request.store_id, checked.evidence())?;
     let after = inspect_pin_ownership(engine, store, state, request.store_id).await?;
     require_owned_history(&snapshot, &after)?;
     if after.owned() != before.owned() {

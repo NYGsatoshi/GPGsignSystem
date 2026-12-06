@@ -172,9 +172,7 @@ fn projections(
     // The complete mapping catalog has already reconstructed every anchor
     // and transform from the fixed base, including permitted key rotations.
     // A continuation uses those checked transforms, never a free parent OID.
-    if results.len() != recipe.candidates().len()
-        || results.len() != recipe.transforms().len()
-    {
+    if results.len() != recipe.candidates().len() || results.len() != recipe.transforms().len() {
         return Err(ErrorCode::InvalidInput.into());
     }
     let mut mappings = Vec::with_capacity(results.len());
@@ -350,7 +348,10 @@ pub(crate) fn load(
             if gaps.contains(&plan.binding_id) {
                 return Err(ErrorCode::CorruptState.into());
             }
-            let current = (record.store_id(), record.verification.document().verified_at);
+            let current = (
+                record.store_id(),
+                record.verification.document().verified_at,
+            );
             if previous
                 .insert(&plan.binding_id, current)
                 .is_some_and(|prior| prior.0 != current.0 || prior.1 > current.1)

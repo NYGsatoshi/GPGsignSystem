@@ -16,8 +16,8 @@ use crate::{
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
-        VerifiedPlanEntry, check_active_plan, check_continuation, check_history, check_initial_plan,
-        check_keyed_history, check_output, check_source,
+        VerifiedPlanEntry, check_active_plan, check_continuation, check_history,
+        check_initial_plan, check_keyed_history, check_output, check_source,
     },
     process::{Runner, args},
     recovery_pins::{RECOVERY_PREFIX, create_transaction, expected_pins, missing_pins},

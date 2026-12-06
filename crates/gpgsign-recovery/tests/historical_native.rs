@@ -19,13 +19,15 @@ use gpgsign_recovery::{
     HistoricalPublicKey, PinOwnershipError, PinOwnershipRequest, inspect_pin_ownership,
     retain_and_record_keyed_history, reverify_and_retain_keyed_staged_history,
     reverify_and_retain_staged_history, reverify_keyed_staged_history,
-    reverify_persisted_initial_mapping, reverify_recorded_keyed_history,
+    reverify_persisted_initial_mapping, reverify_persisted_mapping_history,
+    reverify_recorded_keyed_history,
     reverify_retained_keyed_staged_history, reverify_retained_staged_history,
     reverify_staged_history, verify_and_record_initial_mapping,
+    verify_and_record_mapping_continuation,
 };
 use gpgsign_state::{
     ErrorCode, MappingCandidate, MappingCheckpoint, MappingReplayHistory, PreparedMappingStore,
-    StateStore,
+    StagedVerificationBatch, StateStore, TransactionCheckpoint,
 };
 use serde_json::{Value, json};
 
@@ -1705,4 +1707,444 @@ async fn native_persisted_aggregate_mapping() {
         ErrorCode::CorruptState
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
+
+struct ContinuationEvidenceFixture {
+    history: HistoryFixture,
+    rotation: RotatedFixture,
+    initial: ValidatedSigningPlan,
+    next: ValidatedSigningPlan,
+    configuration: ValidatedConfiguration,
+    context: ValidatedResolutionContext,
+    store_id: UuidId,
+    journal_id: UuidId,
+    now: UtcSeconds,
+}
+
+impl ContinuationEvidenceFixture {
+    fn new(history: HistoryFixture) -> Self {
+        let mut rotation = prepare_rotation(&history);
+        let mut initial: Value = serde_json::from_slice(history.initial.canonical_bytes()).unwrap();
+        initial["authorization"]["created_at"] = json!(history.now.as_u64() - 60);
+        initial["authorization"]["expires_at"] = json!(history.now.as_u64() + 1);
+        let initial = ValidatedSigningPlan::from_value(initial).unwrap();
+        let recipe = &rotation.snapshot.records()[1];
+        let context = rotation
+            .snapshot
+            .policy_for(&recipe.plan().document().plan_id)
+            .unwrap()
+            .context()
+            .clone();
+        let mut next: Value = serde_json::from_slice(recipe.plan().canonical_bytes()).unwrap();
+        // Evidence output must follow recipe order, not lexical plan-ID order.
+        next["plan_id"] = json!("00000000-0000-4000-8000-000000000008");
+        next["authorization"]["created_at"] = json!(history.now.as_u64());
+        next["authorization"]["expires_at"] = json!(history.now.as_u64() + 600);
+        let next = ValidatedSigningPlan::from_value(next).unwrap();
+        let mut configuration = history.config.document().clone();
+        configuration["signingProfiles"][0]["fingerprint"] =
+            json!(next.document().signing.primary_fingerprint);
+        configuration["signingProfiles"][0]["signingSubkeyFingerprint"] =
+            json!(next.document().signing.signing_fingerprint);
+        let configuration =
+            ValidatedConfiguration::from_json(&serde_json::to_vec(&configuration).unwrap()).unwrap();
+        assert_eq!(configuration.digest(), context.configuration_digest());
+        let now = UtcSeconds::new(history.now.as_u64() + 2).unwrap();
+        rotation.old_key.observed_at = now;
+        rotation.new_key.observed_at = now;
+        Self {
+            history,
+            rotation,
+            initial,
+            next,
+            configuration,
+            context,
+            store_id: UuidId::parse("00000000-0000-4000-8000-0000000000d1").unwrap(),
+            journal_id: UuidId::parse("00000000-0000-4000-8000-0000000000d2").unwrap(),
+            now,
+        }
+    }
+
+    fn paths(&self, label: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        (
+            self.history.directory.path().join(format!("{label}-state")),
+            self.history.directory.path().join(format!("{label}-journal")),
+        )
+    }
+
+    fn create_state(&self, label: &str) -> PreparedMappingStore {
+        let (root, journal) = self.paths(label);
+        let mut state =
+            PreparedMappingStore::create_evidence_staging(root, journal, &self.journal_id).unwrap();
+        state.stage_configuration(&self.history.config, self.history.now).unwrap();
+        state.stage_resolution(&self.history.context, self.history.now).unwrap();
+        state
+            .stage_mapping_recipe(&self.initial, &self.history.candidates[..1], self.history.now)
+            .unwrap();
+        state
+    }
+
+    fn append(&self, state: &mut PreparedMappingStore) {
+        state.stage_configuration(&self.configuration, self.now).unwrap();
+        state.stage_resolution(&self.context, self.now).unwrap();
+        let candidate = MappingCandidate {
+            unsigned_oid: self.history.candidates[1].unsigned_oid.clone(),
+            signed_oid: self.rotation.signed_oid.clone(),
+        };
+        state.stage_mapping_recipe(&self.next, &[candidate], self.now).unwrap();
+    }
+
+    fn keys(&self) -> [HistoricalPublicKey<'_>; 2] {
+        [
+            HistoricalPublicKey {
+                assessment: &self.rotation.old_key,
+                keyring: &self.history.ring,
+            },
+            HistoricalPublicKey {
+                assessment: &self.rotation.new_key,
+                keyring: &self.rotation.new_ring,
+            },
+        ]
+    }
+
+    fn request<'a>(
+        &'a self,
+        head: &'a ContentDigest,
+        keys: &'a [HistoricalPublicKey<'a>],
+        now: UtcSeconds,
+    ) -> PinOwnershipRequest<'a> {
+        PinOwnershipRequest {
+            expected_head: head,
+            binding: &self.initial.document().binding_id,
+            store_id: &self.store_id,
+            keys,
+            now,
+        }
+    }
+}
+
+fn assert_same_staged_batch(actual: &StagedVerificationBatch, expected: &StagedVerificationBatch) {
+    assert_eq!(actual.plan_id(), expected.plan_id());
+    assert_eq!(actual.store_id(), expected.store_id());
+    assert_eq!(actual.verification().canonical_bytes(), expected.verification().canonical_bytes());
+    assert_eq!(actual.profile().canonical_bytes(), expected.profile().canonical_bytes());
+    assert_eq!(actual.git_config_bytes(), expected.git_config_bytes());
+    assert_eq!(actual.gpg_config_bytes(), expected.gpg_config_bytes());
+    assert_eq!(actual.public_keyring_bytes(), expected.public_keyring_bytes());
+    assert_eq!(actual.mappings(), expected.mappings());
+}
+
+async fn continuation_key_denials(
+    fixture: &ContinuationEvidenceFixture,
+    state: &mut PreparedMappingStore,
+    head: &TransactionCheckpoint,
+) {
+    for (bad, expected) in [
+        (
+            HistoricalKeyAssessment {
+                disposition: HistoricalKeyDisposition::Revoked,
+                ..fixture.rotation.old_key.clone()
+            },
+            GitError::KeyRevoked,
+        ),
+        (
+            HistoricalKeyAssessment {
+                disposition: HistoricalKeyDisposition::Unknown,
+                ..fixture.rotation.old_key.clone()
+            },
+            GitError::KeyAssessmentInvalid,
+        ),
+        (
+            HistoricalKeyAssessment {
+                observed_at: fixture.now.checked_sub(1).unwrap(),
+                ..fixture.rotation.old_key.clone()
+            },
+            GitError::KeyAssessmentInvalid,
+        ),
+    ] {
+        let keys = [
+            HistoricalPublicKey { assessment: &bad, keyring: &fixture.history.ring },
+            HistoricalPublicKey {
+                assessment: &fixture.rotation.new_key,
+                keyring: &fixture.rotation.new_ring,
+            },
+        ];
+        assert_eq!(
+            verify_and_record_mapping_continuation(
+                &fixture.history.engine,
+                &fixture.history.store,
+                &fixture.history.verifier,
+                state,
+                fixture.request(head.digest(), &keys, fixture.now),
+            ).await.unwrap_err(),
+            PinOwnershipError::Git(expected)
+        );
+        assert_eq!(state.head().unwrap(), head);
+    }
+}
+
+async fn continuation_pin_denial(
+    fixture: &ContinuationEvidenceFixture,
+    state: &mut PreparedMappingStore,
+    head: &TransactionCheckpoint,
+) {
+    let pins = inspect_pin_ownership(
+        &fixture.history.engine, &fixture.history.store, state, &fixture.store_id,
+    ).await.unwrap();
+    let pin = pins.owned().iter().find(|pin| {
+        pin.plan_id() == &fixture.initial.document().plan_id
+            && pin.purpose() == gpgsign_state::RecoveryPinPurpose::Signed
+    }).unwrap();
+    let reference = pin.reference();
+    fixture_command(&fixture.history.git, &fixture.history.control, &["update-ref", "-d", &reference]);
+    let keys = fixture.keys();
+    assert_eq!(
+        verify_and_record_mapping_continuation(
+            &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, state,
+            fixture.request(head.digest(), &keys, fixture.now),
+        ).await.unwrap_err(),
+        PinOwnershipError::MissingRecordedPins
+    );
+    assert_eq!(state.head().unwrap(), head);
+    assert!(!fixture.history.store.git_dir().join(&reference).exists());
+    // Only this disposable test restores the exact deliberately removed ref.
+    fixture_command(
+        &fixture.history.git, &fixture.history.control,
+        &["update-ref", &reference, pin.oid().hex()],
+    );
+}
+
+async fn continuation_time_denial(
+    fixture: &ContinuationEvidenceFixture,
+    state: &PreparedMappingStore,
+    head: &TransactionCheckpoint,
+) {
+    let before_recording = fixture.now.checked_sub(1).unwrap();
+    let old_key = evidence_key(&fixture.initial, &fixture.history.ring, before_recording);
+    let new_key = evidence_key(&fixture.next, &fixture.rotation.new_ring, before_recording);
+    let keys = [
+        HistoricalPublicKey { assessment: &old_key, keyring: &fixture.history.ring },
+        HistoricalPublicKey { assessment: &new_key, keyring: &fixture.rotation.new_ring },
+    ];
+    assert_eq!(
+        reverify_persisted_mapping_history(
+            &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, state,
+            fixture.request(head.digest(), &keys, before_recording),
+        ).await.unwrap_err(),
+        PinOwnershipError::Git(GitError::PlanWindowInvalid)
+    );
+    assert_eq!(state.head().unwrap(), head);
+}
+
+fn corrupt_remove_initial_evidence(root: &std::path::Path, plan: &ValidatedSigningPlan) {
+    let db = rusqlite::Connection::open(root.join(gpgsign_state::DATABASE_FILE_NAME)).unwrap();
+    db.pragma_update(None, "recursive_triggers", true).unwrap();
+    assert!(db.execute(
+        "DELETE FROM staged_verification_batch WHERE plan_id=?1",
+        [plan.document().plan_id.as_str()],
+    ).is_err());
+    let trigger: String = db.query_row(
+        "SELECT sql FROM sqlite_schema WHERE name='staged_verification_batch_delete'",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    db.execute_batch("DROP TRIGGER staged_verification_batch_delete").unwrap();
+    assert_eq!(db.execute(
+        "DELETE FROM staged_verification_batch WHERE plan_id=?1",
+        [plan.document().plan_id.as_str()],
+    ).unwrap(), 1);
+    db.execute_batch(&trigger).unwrap();
+}
+
+async fn finish_continuation_evidence(
+    fixture: ContinuationEvidenceFixture,
+    state: PreparedMappingStore,
+    initial_record: StagedVerificationBatch,
+    next_record: StagedVerificationBatch,
+) {
+    let (root, journal) = fixture.paths("continuation");
+    let after = state.head().unwrap().clone();
+    drop(state);
+    let ContinuationEvidenceFixture {
+        history: HistoryFixture {
+            engine, store, git, control, verifier, ring, scratch,
+            directory: _directory, now, candidates, ..
+        },
+        rotation, initial, next, store_id, journal_id, ..
+    } = fixture;
+    drop(store);
+    fixture_command(&git, &control, &["prune", "--expire=2099-01-01"]);
+    let store = engine.open_store(&control).await.unwrap();
+    // The competing old-key second output had no recovery pin.
+    assert_eq!(
+        engine.read_commit(&store, &candidates[1].signed_oid).await.unwrap_err(),
+        GitError::MissingObject
+    );
+    let mut state = PreparedMappingStore::open_evidence_staging(
+        &root, &journal, &journal_id, after.digest(),
+    ).unwrap();
+    let later = UtcSeconds::new(now.as_u64() + 601).unwrap();
+    let old_key = evidence_key(&initial, &ring, later);
+    let new_key = evidence_key(&next, &rotation.new_ring, later);
+    let keys = [
+        HistoricalPublicKey { assessment: &old_key, keyring: &ring },
+        HistoricalPublicKey { assessment: &new_key, keyring: &rotation.new_ring },
+    ];
+    let request = || PinOwnershipRequest {
+        expected_head: after.digest(),
+        binding: &initial.document().binding_id,
+        store_id: &store_id,
+        keys: &keys,
+        now: later,
+    };
+    assert_eq!(
+        verify_and_record_mapping_continuation(&engine, &store, &verifier, &mut state, request())
+            .await.unwrap_err(),
+        PinOwnershipError::Git(GitError::PlanWindowInvalid)
+    );
+    let recovered = reverify_persisted_mapping_history(
+        &engine, &store, &verifier, &state, request(),
+    ).await.unwrap();
+    assert_eq!(recovered.len(), 2);
+    assert_same_staged_batch(&recovered[0], &initial_record);
+    assert_same_staged_batch(&recovered[1], &next_record);
+    assert_eq!(state.head().unwrap(), &after);
+    let pins = inspect_pin_ownership(&engine, &store, &state, &store_id).await.unwrap();
+    assert!(pins.is_consistent());
+    let missing = pins.owned().iter().find(|pin| {
+        pin.plan_id() == &initial.document().plan_id
+            && pin.purpose() == gpgsign_state::RecoveryPinPurpose::Signed
+    }).unwrap();
+    let reference = missing.reference();
+    fixture_command(&git, &control, &["update-ref", "-d", &reference]);
+    assert_eq!(
+        reverify_persisted_mapping_history(&engine, &store, &verifier, &state, request())
+            .await.unwrap_err(),
+        PinOwnershipError::MissingRecordedPins
+    );
+    assert!(!store.git_dir().join(&reference).exists());
+    assert_eq!(state.head().unwrap(), &after);
+    assert!(state.state().unwrap().control().unwrap().paused());
+    drop(state);
+    // Restore the schema after offline tampering. A missing predecessor
+    // must fail catalog reconstruction, not only checkpoint comparison.
+    corrupt_remove_initial_evidence(&root, &initial);
+    assert_eq!(
+        PreparedMappingStore::open_evidence_staging(&root, &journal, &journal_id, after.digest())
+            .unwrap_err().code(),
+        ErrorCode::CorruptState
+    );
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_persisted_continuation_mapping() {
+    let fixture = ContinuationEvidenceFixture::new(Box::pin(prepare_history()).await);
+    let mut state = fixture.create_state("continuation");
+    let initial_key = evidence_key(&fixture.initial, &fixture.history.ring, fixture.history.now);
+    let initial_keys = [HistoricalPublicKey {
+        assessment: &initial_key,
+        keyring: &fixture.history.ring,
+    }];
+    let before_pins = state.head().unwrap().clone();
+    retain_and_record_keyed_history(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut state,
+        fixture.request(before_pins.digest(), &initial_keys, fixture.history.now),
+    ).await.unwrap();
+    let before_initial = state.head().unwrap().clone();
+    verify_and_record_initial_mapping(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut state,
+        fixture.request(before_initial.digest(), &initial_keys, fixture.history.now),
+    ).await.unwrap();
+    let initial_record = state.state().unwrap().staged_verification_batches().unwrap().remove(0);
+    fixture.append(&mut state);
+    let keys = fixture.keys();
+    let before_retention = state.head().unwrap().clone();
+    retain_and_record_keyed_history(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut state,
+        fixture.request(before_retention.digest(), &keys, fixture.now),
+    ).await.unwrap();
+    let before = state.head().unwrap().clone();
+    assert_eq!(
+        verify_and_record_mapping_continuation(
+            &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut state,
+            fixture.request(before_retention.digest(), &keys, fixture.now),
+        ).await.unwrap_err(),
+        PinOwnershipError::State(ErrorCode::CheckpointMismatch.into())
+    );
+    // Appending an unverified tip must preserve read-only access to the
+    // exact old record while rechecking the complete rotated history.
+    let prefix = reverify_persisted_mapping_history(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &state,
+        fixture.request(before.digest(), &keys, fixture.now),
+    ).await.unwrap();
+    assert_eq!(prefix.len(), 1);
+    assert_same_staged_batch(&prefix[0], &initial_record);
+    let first = reverify_persisted_initial_mapping(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &state,
+        fixture.request(before.digest(), &keys, fixture.now),
+    ).await.unwrap();
+    assert_same_staged_batch(&first, &initial_record);
+    assert_eq!(state.head().unwrap(), &before);
+    Box::pin(continuation_key_denials(&fixture, &mut state, &before)).await;
+    Box::pin(continuation_pin_denial(&fixture, &mut state, &before)).await;
+
+    let mut gap = fixture.create_state("continuation-gap");
+    fixture.append(&mut gap);
+    let gap_head = gap.head().unwrap().clone();
+    retain_and_record_keyed_history(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut gap,
+        fixture.request(gap_head.digest(), &keys, fixture.now),
+    ).await.unwrap();
+    let gap_head = gap.head().unwrap().clone();
+    assert_eq!(
+        verify_and_record_mapping_continuation(
+            &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut gap,
+            fixture.request(gap_head.digest(), &keys, fixture.now),
+        ).await.unwrap_err(),
+        PinOwnershipError::UnrecordedVerification
+    );
+    assert_eq!(gap.head().unwrap(), &gap_head);
+    let recorded = verify_and_record_mapping_continuation(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut state,
+        fixture.request(before.digest(), &keys, fixture.now),
+    ).await.unwrap();
+    let after = recorded.checkpoint().clone();
+    assert_eq!(after.sequence(), before.sequence() + 2);
+    assert_eq!(after.state().audit(), before.state().audit());
+    assert_eq!(after.state().mapping(), before.state().mapping());
+    assert_eq!(after.state().pins(), before.state().pins());
+    assert_ne!(after.state().evidence(), before.state().evidence());
+    assert_eq!(recorded.evidence().verification().document().verified_at, fixture.now);
+    assert_eq!(
+        recorded.evidence().batch().results()[0].commit().signature().signer(),
+        &fixture.rotation.new_key.signer
+    );
+    // A real native continuation token cannot bypass the state writer's
+    // requirement for a complete predecessor evidence prefix.
+    assert!(gap.stage_native_verification(
+        gap_head.digest(), &fixture.store_id, recorded.evidence(),
+    ).is_err());
+    assert_eq!(gap.head().unwrap(), &gap_head);
+    drop(gap);
+    let replay = verify_and_record_mapping_continuation(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &mut state,
+        fixture.request(after.digest(), &keys, fixture.now),
+    ).await.unwrap();
+    assert_eq!(replay.checkpoint(), &after);
+    let records = reverify_persisted_mapping_history(
+        &fixture.history.engine, &fixture.history.store, &fixture.history.verifier, &state,
+        fixture.request(after.digest(), &keys, fixture.now),
+    ).await.unwrap();
+    assert_eq!(records.len(), 2);
+    assert_same_staged_batch(&records[0], &initial_record);
+    assert_eq!(records[1].plan_id(), &fixture.next.document().plan_id);
+    assert_eq!(records[1].mappings()[0].parent_oid(), &fixture.history.candidates[0].signed_oid);
+    assert_eq!(records[1].mappings()[0].signed_oid(), &fixture.rotation.signed_oid);
+    assert_eq!(state.head().unwrap(), &after);
+    Box::pin(continuation_time_denial(&fixture, &state, &after)).await;
+    Box::pin(finish_continuation_evidence(
+        fixture, state, initial_record, records[1].clone(),
+    )).await;
 }
