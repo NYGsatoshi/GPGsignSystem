@@ -132,3 +132,47 @@ mapping/admission and recovery, remote destination observation,
 publication reconciliation, authorization, real signing and dispatch
 are still separate prerequisites. Existing migration bytes and
 external dependency versions are unchanged.
+
+## Native-derived aggregate verification evidence
+
+The active initial-plan diagnostic now has a separate
+`GitEngine::verify_plan_batch_evidence` entry point. Under the same managed
+store operation lock and cumulative deadline, it captures the actual
+admitted Git and GnuPG executable digests and version strings, the public
+keyring export, and exact canonical public configuration snapshots before
+and after the native batch. The snapshots contain the actual compiled
+fixed environment and option arrays shared with subprocess construction,
+the exact validated Git local config, empty-config and hooks/exec controls,
+and platform and logical path roles rather than machine-specific paths.
+GnuPG version is probed with the same public-only command profile in a fresh
+private home. The public snapshots deliberately exclude private credentials,
+installation paths and machine secrets. They describe the isolated adapter
+configuration, not an authenticated OS/helper/DLL installation or live
+trusted registry. Rules version remains one; the accepted wire contracts,
+digest domains, and existing migration bytes are unchanged.
+
+The opaque `NativeVerifierProfile` retains the exact configuration bytes,
+binary public export, and canonical `ValidatedVerifierProfile`. Each
+artifact digest is ordinary SHA-256 over the returned bytes. Profile capture
+must agree before/after the complete actual batch, including the pinned
+executables. `NativeVerificationEvidence` derives the ordered results
+from the actual verified transforms, signed objects, tree and parent
+OIDs, primary and subkey fingerprints and native signature evidence. It
+checks the candidate pairs, resolved transform, policy/context linkage,
+GnuPG executable and public export against the profile and constructs the
+accepted `ValidatedVerificationDocument`. No caller-supplied successful
+result strings or verifier-profile document enter this API. Only the
+supplied current host time within the original plan interval is admitted;
+historical rechecks after expiry cannot manufacture an in-window record.
+This does not establish trusted time, approval, prior publication,
+registration, or durable live mapping promotion. There is no publication
+or signing dispatch, SQLite write or ref mutation in this API.
+
+A separately mandatory native fixture test checks the actual executable
+hash/version and public snapshot hashes, exact result linkage, canonical
+roundtrip, substituted profile rejection and expired-plan rejection. Both
+existing native tests and all original contract/acceptance gates remain.
+A later durable aggregate-mapping transaction must retain the profile and
+verification artifacts under an independently admitted registry and current
+policy/authorization conditions; a syntactically valid record on its own
+cannot grant authority.

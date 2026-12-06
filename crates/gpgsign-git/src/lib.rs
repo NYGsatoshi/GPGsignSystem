@@ -19,6 +19,7 @@ mod recovery_pins;
 mod remote_heads;
 mod signed_commit;
 mod store;
+mod verification_evidence;
 
 pub use engine::{GitEngine, RefObservation, Snapshot};
 pub use error::{GitError, Result};
@@ -36,3 +37,4 @@ pub use recovery_pins::{RecoveryPin, RecoveryPurpose, RetainedPlanHistory};
 pub use remote_heads::parse_remote_heads;
 pub use signed_commit::{CommitVerificationRequest, VerifiedCommit};
 pub use store::ManagedStore;
+pub use verification_evidence::{NativeVerificationEvidence, NativeVerifierProfile};

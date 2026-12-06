@@ -203,6 +203,40 @@ pub(crate) fn reject_link(metadata: &fs::Metadata) -> Result<()> {
 }
 
 #[derive(Clone)]
+const GIT_ENVIRONMENT: &[(&str, &str)] = &[
+    ("LC_ALL", "C"),
+    ("LANG", "C"),
+    ("TZ", "UTC"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_ATTR_NOSYSTEM", "1"),
+    ("GIT_NO_REPLACE_OBJECTS", "1"),
+    ("GIT_NO_LAZY_FETCH", "1"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GCM_INTERACTIVE", "Never"),
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_ALLOW_PROTOCOL", ""),
+    ("GIT_PAGER", ""),
+    ("GIT_DEFAULT_HASH", "sha1"),
+];
+const GIT_SETTINGS: &[&str] = &[
+    "core.fsmonitor=false",
+    "gc.auto=0",
+    "maintenance.auto=false",
+    "color.ui=false",
+    "credential.helper=",
+    "protocol.allow=never",
+    "commit.gpgsign=false",
+    "tag.gpgsign=false",
+    "push.default=nothing",
+    "push.followTags=false",
+    "push.recurseSubmodules=no",
+    "fetch.fsckObjects=true",
+    "transfer.fsckObjects=true",
+    "uploadpack.packObjectsHook=",
+];
+const GIT_HOME_KEYS: &[&str] = &["HOME", "USERPROFILE", "XDG_CONFIG_HOME"];
+const GIT_TEMP_KEYS: &[&str] = &["TMPDIR", "TMP", "TEMP"];
+
 pub(crate) struct Runner {
     git: TrustedGit,
     limits: GitLimits,
@@ -238,6 +272,42 @@ impl Runner {
         }
     }
 
+    pub(crate) fn verification_artifact(
+        &self,
+        version: String,
+    ) -> Result<crate::verification_evidence::ArtifactSnapshot> {
+        self.git.revalidate()?;
+        let digest = gpgsign_domain::ContentDigest::parse(&format!("sha256:{}", self.git.sha256()))
+            .map_err(|_| GitError::UntrustedExecutable)?;
+        // The store's exact local config and empty control files are
+        // validated before each native command. Physical path values are
+        // deliberately represented as roles in this public snapshot.
+        let config = gpgsign_contracts::canonicalize(&serde_json::json!({
+            "snapshot_version": 1,
+            "adapter": "managed-git-sha1-read",
+            "platform": std::env::consts::OS,
+            "architecture": std::env::consts::ARCH,
+            "local_config": std::str::from_utf8(crate::store::CONFIG)
+                .map_err(|_| GitError::InvalidConfig)?,
+            "empty_global_system_config": "",
+            "empty_hooks_and_exec_directory": true,
+            "environment_cleared": true,
+            "fixed_environment": GIT_ENVIRONMENT,
+            "home_environment_keys": GIT_HOME_KEYS,
+            "temporary_environment_keys": GIT_TEMP_KEYS,
+            "path_role": "admitted executable parent",
+            "windows_systemroot_role": "host OS installation only",
+            "working_directory_role": "managed store root",
+            "repository_role": "managed bare objects.git",
+            "global_and_system_config_role": "managed empty-config",
+            "exec_path_and_hooks_role": "managed empty directory",
+            "fixed_prefix": ["--no-pager", "--git-dir=<managed repository>", "-c", "core.hooksPath=<managed empty directory>"],
+            "fixed_settings": GIT_SETTINGS,
+            "verification_rules_version": 1,
+        })).map_err(|_| GitError::VerificationEvidenceMismatch)?;
+        Ok(crate::verification_evidence::ArtifactSnapshot { version, digest, config })
+    }
+
     pub async fn git(
         &self,
         control: &Path,
@@ -270,28 +340,14 @@ impl Runner {
                 .ok_or(GitError::UntrustedExecutable)?;
             command.env("PATH", git_path(path)?);
             let control_argument = git_path(control)?;
-            for key in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"] {
+            for &key in GIT_HOME_KEYS {
                 command.env(key, &control_argument);
             }
             let temporary_argument = git_path(&control.join("temp"))?;
-            for key in ["TMPDIR", "TMP", "TEMP"] {
+            for &key in GIT_TEMP_KEYS {
                 command.env(key, &temporary_argument);
             }
-            for (key, value) in [
-                ("LC_ALL", "C"),
-                ("LANG", "C"),
-                ("TZ", "UTC"),
-                ("GIT_CONFIG_NOSYSTEM", "1"),
-                ("GIT_ATTR_NOSYSTEM", "1"),
-                ("GIT_NO_REPLACE_OBJECTS", "1"),
-                ("GIT_NO_LAZY_FETCH", "1"),
-                ("GIT_TERMINAL_PROMPT", "0"),
-                ("GCM_INTERACTIVE", "Never"),
-                ("GIT_OPTIONAL_LOCKS", "0"),
-                ("GIT_ALLOW_PROTOCOL", ""),
-                ("GIT_PAGER", ""),
-                ("GIT_DEFAULT_HASH", "sha1"),
-            ] {
+            for &(key, value) in GIT_ENVIRONMENT {
                 command.env(key, value);
             }
             let configuration_argument = git_path(&control.join("empty-config"))?;
@@ -306,22 +362,7 @@ impl Runner {
             command
                 .arg("-c")
                 .arg(format!("core.hooksPath={}", empty_argument));
-            for setting in [
-                "core.fsmonitor=false",
-                "gc.auto=0",
-                "maintenance.auto=false",
-                "color.ui=false",
-                "credential.helper=",
-                "protocol.allow=never",
-                "commit.gpgsign=false",
-                "tag.gpgsign=false",
-                "push.default=nothing",
-                "push.followTags=false",
-                "push.recurseSubmodules=no",
-                "fetch.fsckObjects=true",
-                "transfer.fsckObjects=true",
-                "uploadpack.packObjectsHook=",
-            ] {
+            for &setting in GIT_SETTINGS {
                 command.arg("-c").arg(setting);
             }
             command.args(arguments);

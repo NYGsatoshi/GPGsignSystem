@@ -9,7 +9,7 @@ use tokio::time::timeout;
 
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
-    KeyedHistoryVerificationRequest, LinearRange, ManagedStore, OpenPgpVerifier,
+    KeyedHistoryVerificationRequest, LinearRange, ManagedStore, NativeVerificationEvidence, NativeVerifierProfile, OpenPgpVerifier,
     PlanContinuationRequest, PlanVerificationRequest, RecoveryPin, Result, RetainedPlanHistory,
     ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
@@ -129,6 +129,10 @@ impl GitEngine {
             .operation
             .try_lock()
             .map_err(|_| GitError::StoreBusy)?;
+        self.version_internal(store).await
+    }
+
+    async fn version_internal(&self, store: &ManagedStore) -> Result<String> {
         let bytes = self
             .command(store, &args(&["--version"]), None, 256)
             .await?;
@@ -299,6 +303,43 @@ impl GitEngine {
         })
         .await
         .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Generate the Phase 0 aggregate verification document from actual
+    /// native results, not caller-supplied profile or success strings.
+    /// Only the active initial-plan profile is admitted. A past-plan
+    /// diagnostic is deliberately not converted to an in-window record.
+    pub async fn verify_plan_batch_evidence(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: PlanVerificationRequest<'_>,
+    ) -> Result<NativeVerificationEvidence> {
+        check_initial_plan(&request, &self.limits)?;
+        let _operation = store.operation.try_lock().map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&request)?, async {
+            store.validate(&self.limits)?;
+            let before = self.capture_verifier_profile(store, verifier, request.keyring).await?;
+            let mut budget = ObjectBudget::default();
+            let batch = self.verify_batch_internal(store, verifier, &request, &mut budget).await?;
+            store.validate(&self.limits)?;
+            let after = self.capture_verifier_profile(store, verifier, request.keyring).await?;
+            if !before.same_snapshot(&after) {
+                return Err(GitError::VerificationEvidenceMismatch);
+            }
+            NativeVerificationEvidence::from_batch(&request, before, batch)
+        }).await.map_err(|_| GitError::Timeout)?
+    }
+
+    async fn capture_verifier_profile(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        keyring: &crate::PublicKeyring,
+    ) -> Result<NativeVerifierProfile> {
+        let git = self.runner.verification_artifact(self.version_internal(store).await?)?;
+        let gpg = verifier.verification_artifact().await?;
+        NativeVerifierProfile::new(git, gpg, keyring)
     }
 
     /// Recheck an initial batch and its immediate append-only continuation.

@@ -1165,3 +1165,137 @@ async fn native_plan_continuation_verification() {
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
+
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_aggregate_verification_evidence() {
+    use gpgsign_contracts::ValidatedSigningPlan;
+    use gpgsign_git::{CommitCandidate, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit};
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/openpgp-git-commit-v1.json")).unwrap();
+    let resolved = batch_policy(&fixture, true);
+    let ring = PublicKeyring::from_export(
+        &decode_field(&fixture, "public_export_b64"),
+        &digest(&fixture, "public_export_sha256"),
+    )
+    .unwrap();
+    let executable = std::env::var_os("GPGSIGN_TEST_GPG").expect("explicit diagnostic GnuPG");
+    let pin = ContentDigest::parse(&std::env::var("GPGSIGN_TEST_GPG_SHA256").unwrap()).unwrap();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("gpgsign plan verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().unwrap();
+    let verifier = OpenPgpVerifier::new(executable, &pin, scratch.path()).unwrap();
+    let git = fixture_git();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = engine.create_store(&control).await.unwrap();
+    let tree = write_object(&git, &control, "tree", b"");
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
+    let first = &fixture["cases"][0];
+    let unsigned = decode_field(first, "unsigned_b64");
+    let signed = decode_field(first, "signed_b64");
+    let unsigned_oid = write_object(&git, &control, "commit", &unsigned);
+    let signed_oid = write_object(&git, &control, "commit", &signed);
+    // The source differs in its committer. Only the planned output matches
+    // the public fixture's real signature, so this is a genuine transformation.
+    let source_bytes = String::from_utf8(unsigned.clone()).unwrap().replace(
+        "committer Synthetic Committer",
+        "committer Source Committer",
+    );
+    let source = write_object(&git, &control, "commit", source_bytes.as_bytes());
+    assert_ne!(source, unsigned_oid);
+    let suffix_bytes = source_bytes
+        .replace(
+            &format!("parent {}", base.hex()),
+            &format!("parent {}", source.hex()),
+        )
+        .replace("no final newline", "unselected suffix");
+    let suffix = write_object(&git, &control, "commit", suffix_bytes.as_bytes());
+    let now = UtcSeconds::new(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let data = batch_plan(
+        &resolved,
+        &base,
+        &source,
+        &suffix,
+        &tree,
+        b"no final newline",
+        now,
+    );
+    let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
+    let candidates = [CommitCandidate {
+        unsigned_oid,
+        signed_oid,
+    }];
+    let request = PlanVerificationRequest {
+        plan: &plan,
+        policy: &resolved,
+        keyring: &ring,
+        candidates: &candidates,
+        now,
+    };
+
+    use gpgsign_contracts::{ValidatedVerificationDocument, ValidatedVerifierProfile};
+    use sha2::{Digest, Sha256};
+    let evidence = engine.verify_plan_batch_evidence(&store, &verifier, request).await.unwrap();
+    let profile = evidence.profile();
+    let measured = profile.document().document();
+    assert_eq!(measured.git.executable_digest.as_str(), format!("sha256:{}", TrustedGit::new(&git).unwrap().sha256()));
+    assert_eq!(measured.git.version, engine.version(&store).await.unwrap());
+    assert_eq!(measured.gpg.executable_digest, pin);
+    assert!(measured.gpg.version.starts_with("gpg (GnuPG) "));
+    let hash = |bytes: &[u8]| ContentDigest::from_sha256(Sha256::digest(bytes).into());
+    assert_eq!(measured.git_config_digest, hash(profile.git_config_bytes()));
+    assert_eq!(measured.gpg_config_digest, hash(profile.gpg_config_bytes()));
+    assert_eq!(measured.public_keyring_digest, hash(profile.public_keyring_bytes()));
+    assert_eq!(profile.public_keyring_bytes(), decode_field(&fixture, "public_export_b64"));
+    let git_config: Value = serde_json::from_slice(profile.git_config_bytes()).unwrap();
+    assert_eq!(git_config["environment_cleared"], true);
+    assert!(git_config["fixed_settings"].as_array().unwrap().contains(&json!("protocol.allow=never")));
+    let gpg_config: Value = serde_json::from_slice(profile.gpg_config_bytes()).unwrap();
+    assert!(gpg_config["fixed_options"].as_array().unwrap().contains(&json!("--no-auto-key-retrieve")));
+    assert!(gpg_config["fixed_options"].as_array().unwrap().contains(&json!("--no-options")));
+    let verified = evidence.verification();
+    let result = &verified.document().results[0];
+    assert_eq!(verified.document().verified_at, now);
+    assert_eq!(verified.document().signing_plan_digest, *plan.digest());
+    assert_eq!(verified.document().verifier_profile_digest, *profile.document().digest());
+    assert_eq!(result.source_oid, source);
+    assert_eq!(result.signed_oid, candidates[0].signed_oid);
+    assert_eq!(result.signed_parent_oid, base);
+    assert_eq!(result.tree_oid, tree);
+    assert_eq!(result.signing_fingerprint, *evidence.batch().results()[0].commit().signature().signer());
+    let decoded_profile = ValidatedVerifierProfile::from_json(profile.document().canonical_bytes()).unwrap();
+    let decoded = ValidatedVerificationDocument::from_json(verified.canonical_bytes(), &plan, &decoded_profile).unwrap();
+    assert_eq!(decoded.digest(), verified.digest());
+    let mut substituted = serde_json::to_value(measured).unwrap();
+    substituted["public_keyring_digest"] = json!(hash(b"wrong export"));
+    let substituted = ValidatedVerifierProfile::from_value(substituted).unwrap();
+    assert!(ValidatedVerificationDocument::from_json(verified.canonical_bytes(), &plan, &substituted).is_err());
+    let mut expired = data;
+    expired["authorization"]["expires_at"] = json!(now);
+    let expired = ValidatedSigningPlan::from_value(expired).unwrap();
+    assert_eq!(engine.verify_plan_batch_evidence(
+        &store, &verifier, PlanVerificationRequest { plan: &expired, policy: &resolved, keyring: &ring, candidates: &candidates, now }
+    ).await.unwrap_err(), gpgsign_git::GitError::PlanWindowInvalid);
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+    assert!(engine.list_heads(&store).await.unwrap().is_empty());
+}
