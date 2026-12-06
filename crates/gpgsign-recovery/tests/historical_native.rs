@@ -1205,7 +1205,7 @@ async fn native_rotated_history_retention() {
     assert_eq!(restored.retained().created_count(), 1);
     assert_eq!(restored.retained().pins(), pins);
     let state = StateStore::open_mapping_staging_checked(
-        &directory.path().join("rotated-state"),
+        directory.path().join("rotated-state"),
         None,
         &rotated_checkpoint,
     )
