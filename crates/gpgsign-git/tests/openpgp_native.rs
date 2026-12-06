@@ -1170,10 +1170,12 @@ async fn native_plan_continuation_verification() {
 #[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
 async fn native_aggregate_verification_evidence() {
     use gpgsign_contracts::ValidatedSigningPlan;
-    use gpgsign_git::{CommitCandidate, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit};
+    use gpgsign_git::{
+        CommitCandidate, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit,
+    };
 
     let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/openpgp-git-commit-v1.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/openpgp-git-batch-v1.json")).unwrap();
     let resolved = batch_policy(&fixture, true);
     let ring = PublicKeyring::from_export(
         &decode_field(&fixture, "public_export_b64"),
@@ -1203,25 +1205,53 @@ async fn native_aggregate_verification_evidence() {
         "commit",
         &decode_field(&fixture, "parent_b64"),
     );
-    let first = &fixture["cases"][0];
-    let unsigned = decode_field(first, "unsigned_b64");
-    let signed = decode_field(first, "signed_b64");
-    let unsigned_oid = write_object(&git, &control, "commit", &unsigned);
-    let signed_oid = write_object(&git, &control, "commit", &signed);
-    // The source differs in its committer. Only the planned output matches
-    // the public fixture's real signature, so this is a genuine transformation.
-    let source_bytes = String::from_utf8(unsigned.clone()).unwrap().replace(
-        "committer Synthetic Committer",
-        "committer Source Committer",
-    );
-    let source = write_object(&git, &control, "commit", source_bytes.as_bytes());
-    assert_ne!(source, unsigned_oid);
-    let suffix_bytes = source_bytes
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    assert_eq!(base.hex(), fixture["parent_oid"].as_str().unwrap());
+    let candidates: Vec<_> = cases
+        .iter()
+        .map(|case| {
+            let unsigned_oid = write_object(
+                &git,
+                &control,
+                "commit",
+                &decode_field(case, "unsigned_b64"),
+            );
+            let signed_oid =
+                write_object(&git, &control, "commit", &decode_field(case, "signed_b64"));
+            assert_eq!(unsigned_oid.hex(), case["unsigned_oid"].as_str().unwrap());
+            assert_eq!(signed_oid.hex(), case["signed_oid"].as_str().unwrap());
+            CommitCandidate {
+                unsigned_oid,
+                signed_oid,
+            }
+        })
+        .collect();
+
+    let first_bytes = String::from_utf8(decode_field(&cases[0], "unsigned_b64"))
+        .unwrap()
         .replace(
-            &format!("parent {}", base.hex()),
-            &format!("parent {}", source.hex()),
+            "committer Synthetic Committer",
+            "committer Source Committer",
+        );
+    let first_source = write_object(&git, &control, "commit", first_bytes.as_bytes());
+    let second_bytes = String::from_utf8(decode_field(&cases[1], "unsigned_b64"))
+        .unwrap()
+        .replace(
+            "committer Synthetic Committer",
+            "committer Source Committer",
         )
-        .replace("no final newline", "unselected suffix");
+        .replace(
+            &format!("parent {}", candidates[0].signed_oid.hex()),
+            &format!("parent {}", first_source.hex()),
+        );
+    let second_source = write_object(&git, &control, "commit", second_bytes.as_bytes());
+    let suffix_bytes = second_bytes
+        .replace(
+            &format!("parent {}", first_source.hex()),
+            &format!("parent {}", second_source.hex()),
+        )
+        .replace("second batch entry", "unselected suffix");
     let suffix = write_object(&git, &control, "commit", suffix_bytes.as_bytes());
     let now = UtcSeconds::new(
         SystemTime::now()
@@ -1230,25 +1260,31 @@ async fn native_aggregate_verification_evidence() {
             .as_secs(),
     )
     .unwrap();
-    let data = batch_plan(
+    let mut data = batch_plan(
         &resolved,
         &base,
-        &source,
+        &first_source,
         &suffix,
         &tree,
-        b"no final newline",
+        b"first batch entry\n",
         now,
     );
+    data["selected_source_head_oid"] = json!(second_source);
+    data["eligible_source_oids"] = json!([first_source, second_source, suffix]);
+    let mut second_entry = data["commits"][0].clone();
+    second_entry["source_oid"] = json!(second_source);
+    second_entry["source_parent_oid"] = json!(first_source);
+    second_entry["destination_parent"] = json!({"kind": "prior", "source_oid": first_source});
+    second_entry["source_message_b64"] = json!(STANDARD.encode(b"second batch entry\n"));
+    second_entry["output_message_b64"] = second_entry["source_message_b64"].clone();
+    data["commits"].as_array_mut().unwrap().push(second_entry);
     let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
-    let candidates = [CommitCandidate {
-        unsigned_oid,
-        signed_oid,
-    }];
+    let selected = &candidates[..2];
     let request = PlanVerificationRequest {
         plan: &plan,
         policy: &resolved,
         keyring: &ring,
-        candidates: &candidates,
+        candidates: selected,
         now,
     };
 
@@ -1300,21 +1336,28 @@ async fn native_aggregate_verification_evidence() {
             .contains(&json!("--no-options"))
     );
     let verified = evidence.verification();
-    let result = &verified.document().results[0];
     assert_eq!(verified.document().verified_at, now);
     assert_eq!(verified.document().signing_plan_digest, *plan.digest());
     assert_eq!(
         verified.document().verifier_profile_digest,
         *profile.document().digest()
     );
-    assert_eq!(result.source_oid, source);
-    assert_eq!(result.signed_oid, candidates[0].signed_oid);
-    assert_eq!(result.signed_parent_oid, base);
-    assert_eq!(result.tree_oid, tree);
-    assert_eq!(
-        result.signing_fingerprint,
-        *evidence.batch().results()[0].commit().signature().signer()
-    );
+    assert_eq!(verified.document().results.len(), 2);
+    for (index, result) in verified.document().results.iter().enumerate() {
+        let parent = if index == 0 {
+            &base
+        } else {
+            &selected[index - 1].signed_oid
+        };
+        let source = if index == 0 { &first_source } else { &second_source };
+        let entry = &evidence.batch().results()[index];
+        assert_eq!(&result.source_oid, source);
+        assert_eq!(result.signed_oid, selected[index].signed_oid);
+        assert_eq!(&result.signed_parent_oid, parent);
+        assert_eq!(result.tree_oid, tree);
+        assert_eq!(result.signing_fingerprint, *entry.commit().signature().signer());
+        assert_eq!(entry.commit().signature().payload_digest(), &digest(&cases[index], "payload_sha256"));
+    }
     let decoded_profile =
         ValidatedVerifierProfile::from_json(profile.document().canonical_bytes()).unwrap();
     let decoded = ValidatedVerificationDocument::from_json(
@@ -1331,6 +1374,24 @@ async fn native_aggregate_verification_evidence() {
         ValidatedVerificationDocument::from_json(verified.canonical_bytes(), &plan, &substituted)
             .is_err()
     );
+    let wrong_parent = [selected[0].clone(), candidates[2].clone()];
+    assert_eq!(
+        engine
+            .verify_plan_batch_evidence(
+                &store,
+                &verifier,
+                PlanVerificationRequest {
+                    plan: &plan,
+                    policy: &resolved,
+                    keyring: &ring,
+                    candidates: &wrong_parent,
+                    now,
+                },
+            )
+            .await
+            .unwrap_err(),
+        GitError::CommitMetadataMismatch
+    );
     let mut expired = data;
     expired["authorization"]["expires_at"] = json!(now);
     let expired = ValidatedSigningPlan::from_value(expired).unwrap();
@@ -1343,7 +1404,7 @@ async fn native_aggregate_verification_evidence() {
                     plan: &expired,
                     policy: &resolved,
                     keyring: &ring,
-                    candidates: &candidates,
+                    candidates: selected,
                     now
                 }
             )
