@@ -2,6 +2,10 @@
 //! The host must protect the separate root. This is not trusted enrollment,
 //! a monotonic hardware counter, power-loss qualification or authorization.
 
+mod transaction;
+
+pub use transaction::{CheckpointPhase, PreparedMappingStore, TransactionCheckpoint};
+
 use std::{
     collections::BTreeSet,
     fs::{self, File},
@@ -147,19 +151,28 @@ fn check_transition(prior: &CheckpointHead, next: &CheckpointHead) -> Result<()>
     if next.id != prior.id
         || next.generation != prior.generation + 1
         || next.previous != prior.digest
-        || next.state == prior.state
     {
         return Err(ErrorCode::CorruptState.into());
     }
-    let old_audit = prior.state.audit();
-    let new_audit = next.state.audit();
+    check_state_transition(&prior.state, &next.state)
+}
+
+fn check_state_transition(
+    prior: &MappingStateCheckpoint,
+    next: &MappingStateCheckpoint,
+) -> Result<()> {
+    if next == prior {
+        return Err(ErrorCode::CorruptState.into());
+    }
+    let old_audit = prior.audit();
+    let new_audit = next.audit();
     if new_audit.sequence() == old_audit.sequence() {
         if new_audit != old_audit {
             return Err(ErrorCode::CorruptState.into());
         }
     } else if new_audit.sequence() != old_audit.sequence() + 1
         || new_audit.event_hash() == old_audit.event_hash()
-        || next.state.mapping() != prior.state.mapping()
+        || next.mapping() != prior.mapping()
     {
         return Err(ErrorCode::CorruptState.into());
     }
@@ -193,6 +206,23 @@ fn sync_directory(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = path;
+    Ok(())
+}
+
+fn check_journal_lock(root: &Path, lock: &File) -> Result<()> {
+    filesystem::check_ancestors(root)?;
+    filesystem::check_private_dir(root)?;
+    let held = lock.metadata()?;
+    let named = fs::symlink_metadata(root.join(LOCK_FILE_NAME))?;
+    filesystem::check_file_metadata(&held, 0)?;
+    filesystem::check_file_metadata(&named, 0)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if held.dev() != named.dev() || held.ino() != named.ino() {
+            return Err(ErrorCode::UnsafePath.into());
+        }
+    }
     Ok(())
 }
 
@@ -245,19 +275,7 @@ impl Journal {
     }
 
     fn read(root: &Path, lock: &File, id: &UuidId) -> Result<CheckpointHead> {
-        filesystem::check_ancestors(root)?;
-        filesystem::check_private_dir(root)?;
-        let held = lock.metadata()?;
-        let named = fs::symlink_metadata(root.join(LOCK_FILE_NAME))?;
-        filesystem::check_file_metadata(&held, 0)?;
-        filesystem::check_file_metadata(&named, 0)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if held.dev() != named.dev() || held.ino() != named.ino() {
-                return Err(ErrorCode::UnsafePath.into());
-            }
-        }
+        check_journal_lock(root, lock)?;
         let mut generations = BTreeSet::new();
         for entry in fs::read_dir(root)? {
             let entry = entry?;

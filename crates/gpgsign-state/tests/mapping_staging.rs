@@ -4,8 +4,8 @@ use gpgsign_config::{ValidatedConfiguration, ValidatedResolutionContext, resolve
 use gpgsign_contracts::ValidatedSigningPlan;
 use gpgsign_domain::{GitOid, OperationId, RowVersion, UtcSeconds, UuidId};
 use gpgsign_state::{
-    ActorId, AnchoredMappingStore, DATABASE_FILE_NAME, ErrorCode, MappingCandidate, PauseRequest,
-    StateStore,
+    ActorId, AnchoredMappingStore, CheckpointPhase, DATABASE_FILE_NAME, ErrorCode,
+    MappingCandidate, PauseRequest, PreparedMappingStore, StateStore,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -473,5 +473,80 @@ fn independent_checkpoint_blocks_after_process_exits_in_commit_gap() {
             .unwrap_err()
             .code(),
         ErrorCode::AlreadyExists
+    );
+}
+
+#[test]
+fn prepared_journal_supports_all_scoped_mutations_and_noop_replay() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("state");
+    let anchor = directory.path().join("prepared");
+    let id = journal_id();
+    let (config, context, data) = fixture();
+    let mut store = PreparedMappingStore::create(&root, &anchor, &id).unwrap();
+    let genesis = store.head().unwrap().clone();
+    assert_eq!(genesis.phase(), CheckpointPhase::Genesis);
+    assert_eq!(
+        store
+            .stage_resolution(&context, time(1))
+            .unwrap_err()
+            .code(),
+        ErrorCode::NotFound
+    );
+    assert_eq!(store.head().unwrap(), &genesis);
+    assert!(store.stage_configuration(&config, time(2)).unwrap());
+    let configured = store.head().unwrap().clone();
+    assert_eq!(configured.sequence(), 3);
+    assert!(!store.stage_configuration(&config, time(3)).unwrap());
+    assert_eq!(store.head().unwrap(), &configured);
+    assert!(store.stage_resolution(&context, time(4)).unwrap());
+    let proposal = plan(data);
+    let candidates = [pair(800), pair(810)];
+    assert!(
+        store
+            .stage_mapping_recipe(&proposal, &candidates, time(5))
+            .unwrap()
+    );
+    assert!(
+        !store
+            .stage_mapping_recipe(&proposal, &candidates, time(6))
+            .unwrap()
+    );
+    let actor = ActorId::new("synthetic-owner").unwrap();
+    let request = pause_request(1, 0);
+    let receipt = store.pause(&actor, &request, time(7)).unwrap();
+    assert_eq!(store.pause(&actor, &request, time(8)).unwrap(), receipt);
+    let head = store.head().unwrap().clone();
+    assert_eq!(head.phase(), CheckpointPhase::Committed);
+    assert_eq!(head.sequence(), 9);
+    assert_eq!(head.state().audit().sequence(), 1);
+    assert_eq!(std::fs::read_dir(&anchor).unwrap().count(), 10);
+    assert_eq!(
+        store.state().unwrap().mapping_state_checkpoint().unwrap(),
+        *head.state()
+    );
+    assert!(store.state().unwrap().control().unwrap().paused());
+    drop(store);
+    assert_eq!(
+        PreparedMappingStore::recover(&root, &anchor, &id, genesis.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    assert_eq!(
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
+        ErrorCode::UnsafePath
+    );
+    let store = PreparedMappingStore::open(&root, &anchor, &id, Some(head.digest())).unwrap();
+    assert_eq!(store.head().unwrap(), &head);
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .staged_mapping_recipe(&proposal.document().plan_id)
+            .unwrap()
+            .is_some()
     );
 }

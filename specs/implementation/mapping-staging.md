@@ -255,3 +255,56 @@ No signing, approval, activation, publication or live mapping is enabled.
 Tests exercise exact paired checkpoints, replays, wrong journal identity,
 torn/missing/substituted records and a real child process exiting after a
 SQLite commit without a journal update.
+
+## Prepared checkpoint transactions (fresh-only, paused metadata)
+
+The new `PreparedMappingStore` uses a distinct journal format and fresh
+state/journal roots. The original `AnchoredMappingStore` and existing
+journal bytes are unchanged; neither reader adopts the other format.
+Each file `NNNNNNNN.tx-checkpoint` is the exact marker
+`GPGsignSystem prepared checkpoint journal v1` plus LF, journal UUID,
+decimal record sequence, prior digest, phase, decimal audit sequence,
+audit digest, mapping digest (each LF-terminated), then the SHA-256 digest
+of the domain `GPGsignSystem\0prepared-checkpoint\0v1\0` and the preceding
+payload bytes, plus LF. The phases are genesis, prepared, committed,
+aborted. Genesis is record one with zero previous digest and genesis audit.
+A prepared record must follow a settled record and contain the exact
+different proposed state. Its result must link that prepared digest and
+contain exactly its target (committed) or the preceding settled state
+(aborted). No record is overwritten, deleted or reused. At most 4095
+records (2047 attempts plus genesis) of at most 1024 bytes are admitted;
+both slots are reserved before mutation. The format has no signing-plan
+digest-domain changes.
+
+Under the independent journal and database instance locks, an immediate
+SQLite transaction checks the old pair, runs one supported local metadata
+mutation, validates the entire uncommitted catalog/audit and calculates the
+exact target pair. No Git, GPG, network, or human wait occurs inside this
+transaction. Persist and synchronize the prepared record and verify readback
+BEFORE SQLite commit. After commit, reread the exact target and append and
+synchronize the committed result before returning success. Exact replay
+does not create a record; rejected mutations roll back. Ambiguous writes
+block the handle. Existing unprepared legacy opens remain diagnostics,
+not admission for this wrapper.
+
+Ordinary open refuses any pending attempt. Explicit recovery requires the
+independently retained previous settled journal digest and can settle only
+the directly following attempt. With one state instance lock held across
+read-only preflight and writer admission, require the fully validated DB to
+match exactly the prepared target or its preceding settled pair; never
+derive a new target from the observed DB or replay the SQL mutation.
+Append committed or aborted accordingly. A third state, stale external
+anchor, or torn/missing/interleaved record blocks without repair. If the
+result itself was already durably recorded, explicit recovery can recognize
+that same one attempt and exact resulting DB idempotently without writes.
+No arbitrary re-anchor, truncation or cleanup API exists.
+
+Tests terminate a real child process inside the actual mutation path at
+four boundaries (before prepare, after durable prepare, after DB commit,
+after durable result). They check unchanged state, aborted attempt,
+committed attempt, already-recorded result, exact replay, torn intent
+and a different internally valid DB state. File sync and Unix directory
+sync are requested; physical power-loss and Windows directory/DACL
+qualification, externally protected identity and latest head, live
+operation intents, pin ownership, signing and publishing remain separate
+gates. No existing SQLite schema or dependency changes.
