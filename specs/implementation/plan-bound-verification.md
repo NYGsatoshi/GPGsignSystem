@@ -1,4 +1,4 @@
-# CORE-02 — plan-bound initial-batch diagnostic verification
+# CORE-02 — plan-bound native diagnostic verification
 
 Status: implementation increment, not activation, authorization or release
 qualification. See the [signed-object verifier](git-signed-commit-verification.md)
@@ -172,7 +172,51 @@ A separately mandatory native fixture test checks the actual executable
 hash/version and public snapshot hashes, exact result linkage, canonical
 roundtrip, substituted profile rejection and expired-plan rejection. Both
 existing native tests and all original contract/acceptance gates remain.
-A later durable aggregate-mapping transaction must retain the profile and
-verification artifacts under an independently admitted registry and current
-policy/authorization conditions; a syntactically valid record on its own
-cannot grant authority.
+The [v5 staging profile](mapping-staging.md) retains these public profile and
+verification artifacts under an exact prepared checkpoint. Trusted registry
+admission and current policy/authorization conditions remain prerequisites
+for live use; a syntactically valid record on its own cannot grant authority.
+
+## Retained continuation aggregate evidence
+
+`GitEngine::verify_retained_continuation_evidence` accepts a
+`KeyedHistoryVerificationRequest` with at least two plans. It checks the
+complete retained chain using the existing keyed historical profile:
+initial fixed-base anchors, exact prior source and signed-output anchors,
+preserved observed suffixes, distinct plan and output identities, supported
+policy/key transitions, and a current supplied assessment plus exact public
+export for every signing-profile revision. Existing history, plan-byte,
+commit-count and policy limits apply to the aggregate operation. This does
+not broaden the original two-plan `verify_plan_continuation` API, whose
+single-policy and active-both-plans constraints remain unchanged.
+
+The newest plan must be active at the supplied current time. Earlier plans
+may have expired, but must still pass the historical time checks and fresh
+native verification under their own retained policies and selected keys.
+Prior success, persisted evidence and retained refs cannot substitute for
+the current assessment or actual signature checks. Unsupported transitions
+and unavailable, stale or denied key assessments fail the whole operation.
+
+All required recovery refs must already exist. Under one managed-store
+operation lock, cumulative object/tree budget and whole-history deadline,
+the engine observes the full ref inventory, captures the newest plan's
+actual public verifier profile, and rechecks every source/output batch in
+order. It compares that profile and the full ref inventory again after the
+complete native work. It never creates or repairs missing refs and returns
+no partial result on failure.
+
+The opaque `NativeContinuationEvidence` exposes `history()` for the complete
+fresh historical result and `evidence()` for the newest active aggregate.
+Only that newest batch receives a new canonical verification document with
+the supplied current observation time and captured profile. Earlier batches
+remain historical results and cannot be promoted into new in-window wire
+documents. The state/recovery layer separately compares those fresh results
+to immutable prior aggregates before extending the persisted evidence prefix.
+
+Accepted wire contracts, existing hash domains and the narrow supported
+history/rotation profiles are unchanged. Time, key-status observations and
+store identity still require trusted host admission; the diagnostic neither
+proves prior approval/publication nor authorizes a future signing or publish
+operation. No SQLite transaction, private-key access, signing or publication
+occurs in this Git API. Exact-revision hosted qualification remains a
+separate gate from this implementation description.

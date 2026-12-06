@@ -9,15 +9,15 @@ use tokio::time::timeout;
 
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
-    KeyedHistoryVerificationRequest, LinearRange, ManagedStore, NativeVerificationEvidence,
-    NativeVerifierProfile, OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest,
-    RecoveryPin, Result, RetainedPlanHistory, ReverifiedPlanHistory, TrustedGit, VerifiedCommit,
-    VerifiedPlanBatch, VerifiedPlanContinuation,
+    KeyedHistoryVerificationRequest, LinearRange, ManagedStore, NativeContinuationEvidence,
+    NativeVerificationEvidence, NativeVerifierProfile, OpenPgpVerifier, PlanContinuationRequest,
+    PlanVerificationRequest, RecoveryPin, Result, RetainedPlanHistory, ReverifiedPlanHistory,
+    TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
-        VerifiedPlanEntry, check_continuation, check_history, check_initial_plan,
-        check_keyed_history, check_output, check_source,
+        VerifiedPlanEntry, check_active_plan, check_continuation, check_history,
+        check_initial_plan, check_keyed_history, check_output, check_source,
     },
     process::{Runner, args},
     recovery_pins::{RECOVERY_PREFIX, create_transaction, expected_pins, missing_pins},
@@ -338,6 +338,63 @@ impl GitEngine {
         check_initial_plan(batch, &self.limits)?;
         self.verify_evidence_internal(store, verifier, batch, true)
             .await
+    }
+
+    /// Generate only the active newest aggregate after rechecking the complete
+    /// retained keyed history. Expired predecessors remain historical results;
+    /// their original wire records are neither recreated nor renewed. No pin
+    /// is created, and host key/time inputs do not establish authorization.
+    pub async fn verify_retained_continuation_evidence(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: KeyedHistoryVerificationRequest<'_>,
+    ) -> Result<NativeContinuationEvidence> {
+        if request.batches.len() < 2 {
+            return Err(GitError::UnsupportedAdapter);
+        }
+        let batches = check_keyed_history(&request, &self.limits)?;
+        let first = batches.first().ok_or(GitError::InvalidSelection)?;
+        let last = batches.last().ok_or(GitError::InvalidSelection)?;
+        check_active_plan(last, &self.limits)?;
+        let pins = expected_pins(&batches, self.limits.max_refs)?;
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        // The accepted rotation profile preserves effective operation limits.
+        timeout(self.batch_deadline(first)?, async {
+            store.validate(&self.limits)?;
+            let inventory = self.refs_internal(store).await?;
+            if !missing_pins(&pins, &inventory)?.is_empty() {
+                return Err(GitError::RecoveryPinMissing);
+            }
+            let before = self
+                .capture_verifier_profile(store, verifier, last.keyring)
+                .await?;
+            let history = self
+                .verify_history_internal(store, verifier, &batches)
+                .await?;
+            store.validate(&self.limits)?;
+            let after = self
+                .capture_verifier_profile(store, verifier, last.keyring)
+                .await?;
+            if !before.same_snapshot(&after) {
+                return Err(GitError::VerificationEvidenceMismatch);
+            }
+            if self.refs_internal(store).await? != inventory {
+                return Err(GitError::SourceChanged);
+            }
+            let batch = history
+                .batches()
+                .last()
+                .ok_or(GitError::InvalidSelection)?
+                .clone();
+            let evidence = NativeVerificationEvidence::from_batch(last, before, batch)?;
+            Ok(NativeContinuationEvidence::new(evidence, history))
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
     }
 
     async fn verify_evidence_internal(

@@ -2,7 +2,7 @@
 //! Only a native-produced result may enter the write API. On disk, records
 //! are still claims bound to the independent checkpoint, never dispatch rights.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gpgsign_contracts::{
     ValidatedVerificationDocument, ValidatedVerifierProfile, canonicalize, parse_strict,
@@ -168,14 +168,11 @@ fn projections(
     recipe: &MappingRecipe,
     verification: &ValidatedVerificationDocument,
 ) -> Result<Vec<StagedVerifiedMapping>> {
-    let plan = recipe.plan().document();
     let results = &verification.document().results;
-    if plan.base_oid != plan.source_anchor_oid
-        || plan.base_oid != plan.destination_anchor_oid
-        || !plan.destination.expected.is_absent()
-        || results.len() != recipe.candidates().len()
-        || results.len() != recipe.transforms().len()
-    {
+    // The complete mapping catalog has already reconstructed every anchor
+    // and transform from the fixed base, including permitted key rotations.
+    // A continuation uses those checked transforms, never a free parent OID.
+    if results.len() != recipe.candidates().len() || results.len() != recipe.transforms().len() {
         return Err(ErrorCode::InvalidInput.into());
     }
     let mut mappings = Vec::with_capacity(results.len());
@@ -335,6 +332,35 @@ pub(crate) fn load(
             hash(&record.artifacts.mappings)
         ]));
         records.push(record);
+    }
+    // Evidence follows each binding's exact recipe order, not the lexical
+    // plan-ID order used by the catalog digest. An unevidenced tail is valid;
+    // skipping a predecessor or backdating a successor is not.
+    let by_plan: BTreeMap<_, _> = records
+        .iter()
+        .map(|record| (record.plan_id(), record))
+        .collect();
+    let mut previous = BTreeMap::new();
+    let mut gaps = BTreeSet::new();
+    for recipe in &mapped.records {
+        let plan = recipe.plan().document();
+        if let Some(record) = by_plan.get(&plan.plan_id) {
+            if gaps.contains(&plan.binding_id) {
+                return Err(ErrorCode::CorruptState.into());
+            }
+            let current = (
+                record.store_id(),
+                record.verification.document().verified_at,
+            );
+            if previous
+                .insert(&plan.binding_id, current)
+                .is_some_and(|prior| prior.0 != current.0 || prior.1 > current.1)
+            {
+                return Err(ErrorCode::CorruptState.into());
+            }
+        } else {
+            gaps.insert(&plan.binding_id);
+        }
     }
     let canonical = canonicalize(&json!({"contract_version": 1, "batches": manifest}))?;
     let mut digest = Sha256::new();
