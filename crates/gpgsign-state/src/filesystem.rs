@@ -121,7 +121,7 @@ impl Files {
     }
 }
 
-fn validate_spelling(path: &Path) -> Result<()> {
+pub(crate) fn validate_spelling(path: &Path) -> Result<()> {
     let value = path.to_str().ok_or(ErrorCode::InvalidInput)?;
     if !path.is_absolute()
         || path.file_name().is_none()
@@ -178,7 +178,7 @@ fn validate_spelling(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn check_ancestors(path: &Path) -> Result<()> {
+pub(crate) fn check_ancestors(path: &Path) -> Result<()> {
     for ancestor in path.ancestors() {
         let metadata = fs::symlink_metadata(ancestor)?;
         reject_link(&metadata)?;
@@ -225,7 +225,7 @@ fn check_private(metadata: &fs::Metadata) -> Result<()> {
     Ok(())
 }
 
-fn check_private_dir(path: &Path) -> Result<()> {
+pub(crate) fn check_private_dir(path: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     check_private(&metadata)?;
     if !metadata.is_dir() {
@@ -234,7 +234,7 @@ fn check_private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn check_file_metadata(metadata: &fs::Metadata, maximum: u64) -> Result<()> {
+pub(crate) fn check_file_metadata(metadata: &fs::Metadata, maximum: u64) -> Result<()> {
     check_private(metadata)?;
     if !metadata.is_file() {
         return Err(ErrorCode::UnsafePath.into());
@@ -252,7 +252,7 @@ fn check_file_metadata(metadata: &fs::Metadata, maximum: u64) -> Result<()> {
     Ok(())
 }
 
-fn private_new_file(path: &Path) -> Result<File> {
+pub(crate) fn private_new_file(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]
@@ -265,7 +265,7 @@ fn private_new_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn open_lock(root: &Path, allow_create: bool) -> Result<File> {
+pub(crate) fn open_lock(root: &Path, allow_create: bool) -> Result<File> {
     let path = root.join(LOCK_FILE_NAME);
     let lock = match fs::symlink_metadata(&path) {
         Ok(metadata) => {

@@ -6,6 +6,7 @@
 //! CLI and GUI clients must not open the live state for writes.
 
 mod audit;
+mod checkpoint;
 mod database;
 mod error;
 mod filesystem;
@@ -13,6 +14,7 @@ mod mapping;
 mod model;
 mod staging;
 
+pub use checkpoint::{AnchoredMappingStore, CheckpointHead, MappingStateCheckpoint};
 pub use error::{ErrorCode, Result, StateError};
 pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingReplayHistory};
 pub use model::{
@@ -103,7 +105,7 @@ impl StateStore {
     /// `None` verifies internal consistency only. A nonzero checkpoint must be
     /// retained independently to detect loss/replacement of its audited prefix.
     pub fn open(root: impl AsRef<Path>, checkpoint: Option<&AuditCheckpoint>) -> Result<Self> {
-        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1, None, None)
+        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1, None, None, false)
     }
 
     /// Explicit v2 open, with full staging reconstruction before writer admission.
@@ -118,6 +120,7 @@ impl StateStore {
             StorageProfile::StagingV2,
             None,
             None,
+            false,
         )
     }
 
@@ -134,6 +137,7 @@ impl StateStore {
             StorageProfile::StagingV2,
             Some(staging_checkpoint),
             None,
+            false,
         )
     }
 
@@ -150,6 +154,23 @@ impl StateStore {
             StorageProfile::MappingStagingV3,
             None,
             Some(checkpoint),
+            false,
+        )
+    }
+
+    /// Require the exact audit head as well as the exact mapping catalog.
+    /// Unlike the legacy audit-prefix check, an unexpected later event fails.
+    pub fn open_mapping_staging_exact(
+        root: impl AsRef<Path>,
+        checkpoint: &MappingStateCheckpoint,
+    ) -> Result<Self> {
+        Self::open_profile(
+            root.as_ref(),
+            Some(checkpoint.audit()),
+            StorageProfile::MappingStagingV3,
+            None,
+            Some(checkpoint.mapping()),
+            true,
         )
     }
 
@@ -180,6 +201,7 @@ impl StateStore {
         profile: StorageProfile,
         staging_checkpoint: Option<&StagingCheckpoint>,
         mapping_checkpoint: Option<&MappingCheckpoint>,
+        exact_audit: bool,
     ) -> Result<Self> {
         database::check_build()?;
         let files = filesystem::Files::open(root)?;
@@ -187,13 +209,19 @@ impl StateStore {
             let reader = database::open_reader(&files.database_path())?;
             database::validate_database(&reader, profile)?;
             Self::check_catalogs(&reader, profile, staging_checkpoint, mapping_checkpoint)?;
-            audit::verify(&reader, checkpoint)?;
+            let head = audit::verify(&reader, checkpoint)?;
+            if exact_audit && checkpoint != Some(&head) {
+                return Err(ErrorCode::CheckpointMismatch.into());
+            }
         }
         files.validate()?;
         let connection = database::open_writer(&files.database_path())?;
         let runtime = database::validate_database(&connection, profile)?;
         Self::check_catalogs(&connection, profile, staging_checkpoint, mapping_checkpoint)?;
-        audit::verify(&connection, checkpoint)?;
+        let head = audit::verify(&connection, checkpoint)?;
+        if exact_audit && checkpoint != Some(&head) {
+            return Err(ErrorCode::CheckpointMismatch.into());
+        }
         database::bound_writes(&connection)?;
         files.validate()?;
         Ok(Self {
@@ -388,6 +416,19 @@ impl StateStore {
     /// Keep this independently. It covers the entire v2 and v3 catalog.
     pub fn mapping_checkpoint(&self) -> Result<MappingCheckpoint> {
         Ok(self.read_mapping()?.checkpoint)
+    }
+
+    /// Read the paired catalog and audit head from one SQLite read transaction.
+    /// These bytes alone do not authenticate a restored database.
+    pub fn mapping_state_checkpoint(&self) -> Result<MappingStateCheckpoint> {
+        self.require_mapping()?;
+        let transaction = self.connection.unchecked_transaction()?;
+        database::validate_database(&transaction, self.profile)?;
+        let audit = audit::verify(&transaction, None)?;
+        let staged = staging::load(&transaction)?;
+        let mapping = mapping::load(&transaction, &staged)?.checkpoint;
+        transaction.rollback()?;
+        Ok(MappingStateCheckpoint::new(audit, mapping))
     }
 
     fn require_mapping(&self) -> Result<()> {
