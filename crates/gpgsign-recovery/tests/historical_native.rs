@@ -18,9 +18,12 @@ use gpgsign_git::{
 use gpgsign_recovery::{
     HistoricalPublicKey, reverify_and_retain_keyed_staged_history,
     reverify_and_retain_staged_history, reverify_keyed_staged_history,
-    reverify_retained_keyed_staged_history, reverify_retained_staged_history, reverify_staged_history,
+    reverify_retained_keyed_staged_history, reverify_retained_staged_history,
+    reverify_staged_history,
 };
-use gpgsign_state::{ErrorCode, MappingCandidate, MappingCheckpoint, MappingReplayHistory, StateStore};
+use gpgsign_state::{
+    ErrorCode, MappingCandidate, MappingCheckpoint, MappingReplayHistory, StateStore,
+};
 use serde_json::{Value, json};
 
 fn policy_inputs(
@@ -1031,7 +1034,12 @@ async fn native_rotated_history_retention() {
     ];
     assert_eq!(
         reverify_and_retain_keyed_staged_history(
-            &engine, &store, &verifier, &rotated_snapshot, &denied, now,
+            &engine,
+            &store,
+            &verifier,
+            &rotated_snapshot,
+            &denied,
+            now,
         )
         .await
         .unwrap_err(),
@@ -1040,14 +1048,24 @@ async fn native_rotated_history_retention() {
     assert!(fixture_command(&git, &control, &["for-each-ref"]).is_empty());
     assert_eq!(
         reverify_retained_keyed_staged_history(
-            &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+            &engine,
+            &store,
+            &verifier,
+            &rotated_snapshot,
+            &keys,
+            now,
         )
         .await
         .unwrap_err(),
         GitError::RecoveryPinMissing
     );
     let retained = reverify_and_retain_keyed_staged_history(
-        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+        &engine,
+        &store,
+        &verifier,
+        &rotated_snapshot,
+        &keys,
+        now,
     )
     .await
     .unwrap();
@@ -1055,18 +1073,29 @@ async fn native_rotated_history_retention() {
     assert_eq!(retained.retained().created_count(), 8);
     let pins = retained.retained().pins();
     assert_eq!(pins.len(), 8);
-    assert!(pins.iter().any(|pin| {
-        pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &rotated_signed
-    }));
+    assert!(
+        pins.iter().any(|pin| {
+            pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &rotated_signed
+        })
+    );
     assert!(pins.iter().any(|pin| {
         pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &candidates[0].signed_oid
     }));
-    assert!(!pins.iter().any(|pin| pin.oid() == &candidates[1].signed_oid));
+    assert!(
+        !pins
+            .iter()
+            .any(|pin| pin.oid() == &candidates[1].signed_oid)
+    );
     assert!(engine.list_heads(&store).await.unwrap().is_empty());
 
     // Explicit replay of the same history is idempotent.
     let replay = reverify_and_retain_keyed_staged_history(
-        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+        &engine,
+        &store,
+        &verifier,
+        &rotated_snapshot,
+        &keys,
+        now,
     )
     .await
     .unwrap();
@@ -1080,12 +1109,20 @@ async fn native_rotated_history_retention() {
     let store = engine.open_store(&control).await.unwrap();
     for candidate in &candidates[1..] {
         assert_eq!(
-            engine.read_commit(&store, &candidate.signed_oid).await.unwrap_err(),
+            engine
+                .read_commit(&store, &candidate.signed_oid)
+                .await
+                .unwrap_err(),
             GitError::MissingObject
         );
     }
     let recovered = reverify_retained_keyed_staged_history(
-        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+        &engine,
+        &store,
+        &verifier,
+        &rotated_snapshot,
+        &keys,
+        now,
     )
     .await
     .unwrap();
@@ -1093,28 +1130,48 @@ async fn native_rotated_history_retention() {
     assert_eq!(recovered.retained().created_count(), 0);
     assert_eq!(recovered.retained().pins(), pins);
     let batches = recovered.retained().history().batches();
-    assert_eq!(batches[0].results()[0].commit().signature().signer(), &old_key.signer);
-    assert_eq!(batches[1].results()[0].commit().signature().signer(), &new_key.signer);
-    assert_eq!(batches[1].results()[0].commit().signed_oid(), &rotated_signed);
+    assert_eq!(
+        batches[0].results()[0].commit().signature().signer(),
+        &old_key.signer
+    );
+    assert_eq!(
+        batches[1].results()[0].commit().signature().signer(),
+        &new_key.signer
+    );
+    assert_eq!(
+        batches[1].results()[0].commit().signed_oid(),
+        &rotated_signed
+    );
 
     // Prior successful recovery and existing pins cannot bypass current
     // denial, and missing pins are never silently restored by recovery.
     assert_eq!(
         reverify_retained_keyed_staged_history(
-            &engine, &store, &verifier, &rotated_snapshot, &denied, now,
+            &engine,
+            &store,
+            &verifier,
+            &rotated_snapshot,
+            &denied,
+            now,
         )
         .await
         .unwrap_err(),
         GitError::KeyRevoked
     );
-    let pin = pins.iter().find(|pin| {
-        pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &rotated_signed
-    }).unwrap();
+    let pin = pins
+        .iter()
+        .find(|pin| pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &rotated_signed)
+        .unwrap();
     let path = store.git_dir().join(pin.reference());
     fixture_command(&git, &control, &["update-ref", "-d", pin.reference()]);
     assert_eq!(
         reverify_retained_keyed_staged_history(
-            &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+            &engine,
+            &store,
+            &verifier,
+            &rotated_snapshot,
+            &keys,
+            now,
         )
         .await
         .unwrap_err(),
@@ -1123,7 +1180,12 @@ async fn native_rotated_history_retention() {
     assert!(!path.exists());
     assert_eq!(
         reverify_and_retain_keyed_staged_history(
-            &engine, &store, &verifier, &rotated_snapshot, &denied, now,
+            &engine,
+            &store,
+            &verifier,
+            &rotated_snapshot,
+            &denied,
+            now,
         )
         .await
         .unwrap_err(),
@@ -1131,15 +1193,23 @@ async fn native_rotated_history_retention() {
     );
     assert!(!path.exists());
     let restored = reverify_and_retain_keyed_staged_history(
-        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+        &engine,
+        &store,
+        &verifier,
+        &rotated_snapshot,
+        &keys,
+        now,
     )
     .await
     .unwrap();
     assert_eq!(restored.retained().created_count(), 1);
     assert_eq!(restored.retained().pins(), pins);
     let state = StateStore::open_mapping_staging_checked(
-        &directory.path().join("rotated-state"), None, &rotated_checkpoint,
-    ).unwrap();
+        &directory.path().join("rotated-state"),
+        None,
+        &rotated_checkpoint,
+    )
+    .unwrap();
     assert!(state.control().unwrap().paused());
     assert_eq!(state.mapping_checkpoint().unwrap(), rotated_checkpoint);
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);

@@ -400,7 +400,8 @@ impl GitEngine {
         request: KeyedHistoryVerificationRequest<'_>,
     ) -> Result<RetainedPlanHistory> {
         let batches = check_keyed_history(&request, &self.limits)?;
-        self.history_with_pins(store, verifier, &batches, true).await
+        self.history_with_pins(store, verifier, &batches, true)
+            .await
     }
 
     /// Read-only recovery of a retained rotated history. The supplied current
@@ -412,7 +413,8 @@ impl GitEngine {
         request: KeyedHistoryVerificationRequest<'_>,
     ) -> Result<RetainedPlanHistory> {
         let batches = check_keyed_history(&request, &self.limits)?;
-        self.history_with_pins(store, verifier, &batches, false).await
+        self.history_with_pins(store, verifier, &batches, false)
+            .await
     }
 
     // All callers must validate the complete historical profile first.
