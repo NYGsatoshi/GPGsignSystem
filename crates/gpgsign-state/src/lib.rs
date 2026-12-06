@@ -14,7 +14,10 @@ mod mapping;
 mod model;
 mod staging;
 
-pub use checkpoint::{AnchoredMappingStore, CheckpointHead, MappingStateCheckpoint};
+pub use checkpoint::{
+    AnchoredMappingStore, CheckpointHead, CheckpointPhase, MappingStateCheckpoint,
+    PreparedMappingStore, TransactionCheckpoint,
+};
 pub use error::{ErrorCode, Result, StateError};
 pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingReplayHistory};
 pub use model::{
@@ -287,35 +290,7 @@ impl StateStore {
                 database::validate_database(&transaction, self.profile)?;
                 Self::check_catalogs(&transaction, self.profile, None, None)?;
             }
-            let head = audit::verify(&transaction, None)?;
-            let request_digest = audit::request_digest(request)?;
-            if let Some(receipt) = audit::receipt(&transaction, actor, request.operation_id())? {
-                if receipt.request_digest != request_digest {
-                    return Err(ErrorCode::IdempotencyConflict.into());
-                }
-                return Ok((receipt, false));
-            }
-            let control = audit::control(&transaction)?;
-            if control.state_revision != request.expected_revision() {
-                return Err(ErrorCode::StaleRevision.into());
-            }
-            let revision = control
-                .state_revision
-                .next()
-                .map_err(|_| ErrorCode::RevisionExhausted)?;
-            if head.sequence() >= audit::MAX_AUDIT_EVENTS {
-                return Err(ErrorCode::BudgetExceeded.into());
-            }
-            let receipt = audit::append_pause(
-                &transaction,
-                actor,
-                request,
-                now,
-                revision,
-                &head,
-                request_digest,
-            )?;
-            Ok((receipt, true))
+            Self::pause_operation(&transaction, actor, request, now)
         })();
         match outcome {
             Ok((receipt, true)) => {
@@ -336,6 +311,45 @@ impl StateStore {
                 other.map(|(receipt, _)| receipt)
             }
         }
+    }
+
+    // Shared by ordinary pause and prepared-checkpoint transactions. The
+    // caller owns an immediate transaction and validates the supported state.
+    fn pause_operation(
+        connection: &Connection,
+        actor: &ActorId,
+        request: &PauseRequest,
+        now: UtcSeconds,
+    ) -> Result<(MutationReceipt, bool)> {
+        let head = audit::verify(connection, None)?;
+        let request_digest = audit::request_digest(request)?;
+        if let Some(receipt) = audit::receipt(connection, actor, request.operation_id())? {
+            if receipt.request_digest != request_digest {
+                return Err(ErrorCode::IdempotencyConflict.into());
+            }
+            return Ok((receipt, false));
+        }
+        let control = audit::control(connection)?;
+        if control.state_revision != request.expected_revision() {
+            return Err(ErrorCode::StaleRevision.into());
+        }
+        let revision = control
+            .state_revision
+            .next()
+            .map_err(|_| ErrorCode::RevisionExhausted)?;
+        if head.sequence() >= audit::MAX_AUDIT_EVENTS {
+            return Err(ErrorCode::BudgetExceeded.into());
+        }
+        let receipt = audit::append_pause(
+            connection,
+            actor,
+            request,
+            now,
+            revision,
+            &head,
+            request_digest,
+        )?;
+        Ok((receipt, true))
     }
 
     /// Store normalized configuration as inert, content-addressed data.
@@ -430,11 +444,16 @@ impl StateStore {
     pub fn mapping_state_checkpoint(&self) -> Result<MappingStateCheckpoint> {
         self.require_mapping()?;
         let transaction = self.connection.unchecked_transaction()?;
-        database::validate_database(&transaction, self.profile)?;
-        let audit = audit::verify(&transaction, None)?;
-        let staged = staging::load(&transaction)?;
-        let mapping = mapping::load(&transaction, &staged)?.checkpoint;
+        let checkpoint = Self::read_mapping_state(&transaction)?;
         transaction.rollback()?;
+        Ok(checkpoint)
+    }
+
+    fn read_mapping_state(connection: &Connection) -> Result<MappingStateCheckpoint> {
+        database::validate_database(connection, StorageProfile::MappingStagingV3)?;
+        let audit = audit::verify(connection, None)?;
+        let staged = staging::load(connection)?;
+        let mapping = mapping::load(connection, &staged)?.checkpoint;
         Ok(MappingStateCheckpoint::new(audit, mapping))
     }
 
