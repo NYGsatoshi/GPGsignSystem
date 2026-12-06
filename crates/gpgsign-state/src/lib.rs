@@ -12,6 +12,7 @@ mod error;
 mod filesystem;
 mod mapping;
 mod model;
+mod pin_staging;
 mod staging;
 
 pub use checkpoint::{
@@ -23,6 +24,11 @@ pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingRep
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
     StagingCheckpoint,
+};
+
+pub use pin_staging::{
+    PinOwnershipClaim, RecoveryPinCheckpoint, RecoveryPinClaim, RecoveryPinPurpose,
+    expected_recovery_pin_claims,
 };
 
 pub const DATABASE_FILE_NAME: &str = "state.sqlite3";
@@ -85,6 +91,9 @@ impl StateStore {
         }
         if profile.has_mapping() {
             database::initialize_mapping(&connection)?;
+        }
+        if profile.has_pins() {
+            database::initialize_pins(&connection)?;
         }
         let runtime = database::validate_database(&connection, profile)?;
         Self::check_catalogs(&connection, profile, None, None)?;
@@ -174,6 +183,9 @@ impl StateStore {
         root: impl AsRef<Path>,
         checkpoint: &MappingStateCheckpoint,
     ) -> Result<Self> {
+        if checkpoint.pins().is_some() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
         Self::open_profile(
             root.as_ref(),
             Some(checkpoint.audit()),
@@ -199,6 +211,9 @@ impl StateStore {
                 let mapped = mapping::load(connection, &catalog)?;
                 if mapping_checkpoint.is_some_and(|expected| expected != &mapped.checkpoint) {
                     return Err(ErrorCode::CheckpointMismatch.into());
+                }
+                if profile.has_pins() {
+                    pin_staging::load(connection, &mapped)?;
                 }
             }
         }
@@ -431,6 +446,9 @@ impl StateStore {
         audit::verify(&self.connection, None)?;
         let staged = staging::load(&self.connection)?;
         let catalog = mapping::load(&self.connection, &staged)?;
+        if self.profile.has_pins() {
+            pin_staging::load(&self.connection, &catalog)?;
+        }
         mapping::history(catalog, staged, binding, checkpoint)
     }
 
@@ -444,17 +462,41 @@ impl StateStore {
     pub fn mapping_state_checkpoint(&self) -> Result<MappingStateCheckpoint> {
         self.require_mapping()?;
         let transaction = self.connection.unchecked_transaction()?;
-        let checkpoint = Self::read_mapping_state(&transaction)?;
+        let checkpoint = Self::read_mapping_state(&transaction, self.profile)?;
         transaction.rollback()?;
         Ok(checkpoint)
     }
 
-    fn read_mapping_state(connection: &Connection) -> Result<MappingStateCheckpoint> {
-        database::validate_database(connection, StorageProfile::MappingStagingV3)?;
+    fn read_mapping_state(
+        connection: &Connection,
+        profile: StorageProfile,
+    ) -> Result<MappingStateCheckpoint> {
+        if !profile.has_mapping() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        database::validate_database(connection, profile)?;
         let audit = audit::verify(connection, None)?;
         let staged = staging::load(connection)?;
-        let mapping = mapping::load(connection, &staged)?.checkpoint;
-        Ok(MappingStateCheckpoint::new(audit, mapping))
+        let mapped = mapping::load(connection, &staged)?;
+        let pins = if profile.has_pins() {
+            Some(pin_staging::load(connection, &mapped)?.checkpoint)
+        } else {
+            None
+        };
+        Ok(MappingStateCheckpoint::new(audit, mapped.checkpoint).with_pins(pins))
+    }
+
+    /// All persisted non-authorizing pin claims in one checked v4 catalog.
+    pub fn staged_pin_ownership(&self) -> Result<Vec<PinOwnershipClaim>> {
+        self.require_mapping()?;
+        if !self.profile.has_pins() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        database::validate_database(&self.connection, self.profile)?;
+        audit::verify(&self.connection, None)?;
+        let staged = staging::load(&self.connection)?;
+        let mapped = mapping::load(&self.connection, &staged)?;
+        Ok(pin_staging::load(&self.connection, &mapped)?.records)
     }
 
     fn require_mapping(&self) -> Result<()> {
@@ -470,7 +512,11 @@ impl StateStore {
         database::validate_database(&self.connection, self.profile)?;
         audit::verify(&self.connection, None)?;
         let staged = staging::load(&self.connection)?;
-        mapping::load(&self.connection, &staged)
+        let mapped = mapping::load(&self.connection, &staged)?;
+        if self.profile.has_pins() {
+            pin_staging::load(&self.connection, &mapped)?;
+        }
+        Ok(mapped)
     }
 
     fn require_staging(&self) -> Result<()> {
@@ -488,7 +534,10 @@ impl StateStore {
         audit::verify(&self.connection, None)?;
         let staged = staging::load(&self.connection)?;
         if self.profile.has_mapping() {
-            mapping::load(&self.connection, &staged)?;
+            let mapped = mapping::load(&self.connection, &staged)?;
+            if self.profile.has_pins() {
+                pin_staging::load(&self.connection, &mapped)?;
+            }
         }
         Ok(staged)
     }

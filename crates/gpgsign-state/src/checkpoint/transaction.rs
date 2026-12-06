@@ -11,14 +11,15 @@ use std::{
 
 use gpgsign_config::{ValidatedConfiguration, ValidatedResolutionContext};
 use gpgsign_contracts::ValidatedSigningPlan;
-use gpgsign_domain::{AuditDigest, ContentDigest, UtcSeconds, UuidId};
+use gpgsign_domain::{AuditDigest, BindingId, ContentDigest, UtcSeconds, UuidId};
 use rusqlite::{Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, AuditCheckpoint, ErrorCode, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
-    MappingStateCheckpoint, MutationReceipt, PauseRequest, Result, StateStore, database,
-    database::StorageProfile, filesystem, mapping, staging,
+    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint, RecoveryPinClaim,
+    Result, StateStore, database, database::StorageProfile, filesystem, mapping, pin_staging,
+    staging,
 };
 
 use super::{
@@ -29,6 +30,7 @@ use super::{
 // Genesis plus 2047 two-record attempts. Always reserve the result slot.
 const MAX_TX_RECORDS: u64 = 4095;
 const MARKER: &str = "GPGsignSystem prepared checkpoint journal v1";
+const PIN_MARKER: &str = "GPGsignSystem prepared checkpoint journal v2";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckpointPhase {
@@ -108,15 +110,24 @@ impl TransactionCheckpoint {
             digest: zero(),
         };
         let mut hash = Sha256::new();
-        hash.update(b"GPGsignSystem\0prepared-checkpoint\0v1\0");
+        if record.state.pins().is_some() {
+            hash.update(b"GPGsignSystem\0prepared-checkpoint\0v2\0");
+        } else {
+            hash.update(b"GPGsignSystem\0prepared-checkpoint\0v1\0");
+        }
         hash.update(record.payload().as_bytes());
         record.digest = ContentDigest::from_sha256(hash.finalize().into());
         record
     }
 
     fn payload(&self) -> String {
-        format!(
-            "{MARKER}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+        let marker = if self.state.pins().is_some() {
+            PIN_MARKER
+        } else {
+            MARKER
+        };
+        let mut payload = format!(
+            "{marker}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
             self.id,
             self.sequence,
             self.previous,
@@ -124,7 +135,12 @@ impl TransactionCheckpoint {
             self.state.audit().sequence(),
             self.state.audit().event_hash(),
             self.state.mapping().digest(),
-        )
+        );
+        if let Some(pins) = self.state.pins() {
+            payload.push_str(pins.digest().as_str());
+            payload.push('\n');
+        }
+        payload
     }
 
     fn bytes(&self) -> Vec<u8> {
@@ -135,9 +151,11 @@ impl TransactionCheckpoint {
         let text = std::str::from_utf8(bytes).map_err(|_| ErrorCode::CorruptState)?;
         let mut fields = text.split_terminator('\n');
         let mut field = || fields.next().ok_or(ErrorCode::CorruptState);
-        if field()? != MARKER {
-            return Err(ErrorCode::CorruptState.into());
-        }
+        let has_pins = match field()? {
+            MARKER => false,
+            PIN_MARKER => true,
+            _ => return Err(ErrorCode::CorruptState.into()),
+        };
         let id = UuidId::parse(field()?).map_err(|_| ErrorCode::CorruptState)?;
         let sequence = field()?.parse().map_err(|_| ErrorCode::CorruptState)?;
         let previous = ContentDigest::parse(field()?).map_err(|_| ErrorCode::CorruptState)?;
@@ -147,12 +165,17 @@ impl TransactionCheckpoint {
         let audit = AuditCheckpoint::new(audit_sequence, audit_digest)
             .map_err(|_| ErrorCode::CorruptState)?;
         let mapping = MappingCheckpoint::parse(field()?).map_err(|_| ErrorCode::CorruptState)?;
+        let pins = if has_pins {
+            Some(RecoveryPinCheckpoint::parse(field()?).map_err(|_| ErrorCode::CorruptState)?)
+        } else {
+            None
+        };
         let record = Self::new(
             &id,
             sequence,
             previous,
             phase,
-            MappingStateCheckpoint::new(audit, mapping),
+            MappingStateCheckpoint::new(audit, mapping).with_pins(pins),
         );
         // Re-encode the complete payload AND checksum; no trailing or
         // alternate representations can be admitted.
@@ -383,13 +406,14 @@ impl StateStore {
         root: &Path,
         before: &MappingStateCheckpoint,
         after: Option<&MappingStateCheckpoint>,
+        profile: StorageProfile,
     ) -> Result<(Self, MappingStateCheckpoint)> {
         database::check_build()?;
         let files = filesystem::Files::open(root)?;
         let observed = {
             let reader = database::open_reader(&files.database_path())?;
             let transaction = reader.unchecked_transaction()?;
-            let observed = Self::read_mapping_state(&transaction)?;
+            let observed = Self::read_mapping_state(&transaction, profile)?;
             if &observed != before && after != Some(&observed) {
                 return Err(ErrorCode::CheckpointMismatch.into());
             }
@@ -398,11 +422,10 @@ impl StateStore {
         };
         files.validate()?;
         let connection = database::open_writer(&files.database_path())?;
-        let profile = StorageProfile::MappingStagingV3;
         let runtime = database::validate_database(&connection, profile)?;
         {
             let transaction = connection.unchecked_transaction()?;
-            if Self::read_mapping_state(&transaction)? != observed {
+            if Self::read_mapping_state(&transaction, profile)? != observed {
                 return Err(ErrorCode::CheckpointMismatch.into());
             }
             transaction.rollback()?;
@@ -467,12 +490,40 @@ impl PreparedMappingStore {
         journal_root: impl AsRef<Path>,
         id: &UuidId,
     ) -> Result<Self> {
-        let state_root = candidate_root(state_root.as_ref())?;
-        let journal_root = candidate_root(journal_root.as_ref())?;
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::MappingStagingV3,
+        )
+    }
+
+    /// Fresh-only v4 paused catalog. The original v3 entry points never adopt it.
+    pub fn create_pin_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+    ) -> Result<Self> {
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::PinStagingV4,
+        )
+    }
+
+    fn create_profile(
+        state_root: &Path,
+        journal_root: &Path,
+        id: &UuidId,
+        profile: StorageProfile,
+    ) -> Result<Self> {
+        let state_root = candidate_root(state_root)?;
+        let journal_root = candidate_root(journal_root)?;
         separate(&state_root, &journal_root)?;
         absent(&state_root)?;
         absent(&journal_root)?;
-        let state = StateStore::create_mapping_staging(&state_root)?;
+        let state = StateStore::create_profile(&state_root, profile)?;
         let journal =
             TransactionJournal::create(&journal_root, id, state.mapping_state_checkpoint()?)?;
         Ok(Self {
@@ -489,9 +540,42 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected: Option<&ContentDigest>,
     ) -> Result<Self> {
-        let (state_root, journal_root) =
-            existing_roots(state_root.as_ref(), journal_root.as_ref())?;
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected,
+            StorageProfile::MappingStagingV3,
+        )
+    }
+
+    pub fn open_pin_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected: &ContentDigest,
+    ) -> Result<Self> {
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            Some(expected),
+            StorageProfile::PinStagingV4,
+        )
+    }
+
+    fn open_profile(
+        state_root: &Path,
+        journal_root: &Path,
+        id: &UuidId,
+        expected: Option<&ContentDigest>,
+        profile: StorageProfile,
+    ) -> Result<Self> {
+        let (state_root, journal_root) = existing_roots(state_root, journal_root)?;
         let journal = TransactionJournal::open(&journal_root, id)?;
+        if journal.last().state().pins().is_some() != profile.has_pins() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
         if journal.pending() {
             return Err(ErrorCode::RecoveryRequired.into());
         }
@@ -499,7 +583,7 @@ impl PreparedMappingStore {
             return Err(ErrorCode::CheckpointMismatch.into());
         }
         let (state, _) =
-            StateStore::open_prepared_mapping(&state_root, journal.last().state(), None)?;
+            StateStore::open_prepared_mapping(&state_root, journal.last().state(), None, profile)?;
         let store = Self {
             state,
             journal,
@@ -519,9 +603,42 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected_before: &ContentDigest,
     ) -> Result<(Self, CheckpointPhase)> {
-        let (state_root, journal_root) =
-            existing_roots(state_root.as_ref(), journal_root.as_ref())?;
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::MappingStagingV3,
+        )
+    }
+
+    pub fn recover_pin_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected_before: &ContentDigest,
+    ) -> Result<(Self, CheckpointPhase)> {
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::PinStagingV4,
+        )
+    }
+
+    fn recover_profile(
+        state_root: &Path,
+        journal_root: &Path,
+        id: &UuidId,
+        expected_before: &ContentDigest,
+        profile: StorageProfile,
+    ) -> Result<(Self, CheckpointPhase)> {
+        let (state_root, journal_root) = existing_roots(state_root, journal_root)?;
         let mut journal = TransactionJournal::open(&journal_root, id)?;
+        if journal.last().state().pins().is_some() != profile.has_pins() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
         let state;
         let phase;
         if journal.pending() {
@@ -533,6 +650,7 @@ impl PreparedMappingStore {
                 &state_root,
                 before.state(),
                 Some(journal.last().state()),
+                profile,
             )?;
             phase = journal
                 .settle(observed)
@@ -549,8 +667,12 @@ impl PreparedMappingStore {
                 return Err(ErrorCode::CheckpointMismatch.into());
             }
             phase = journal.last().phase();
-            (state, _) =
-                StateStore::open_prepared_mapping(&state_root, journal.last().state(), None)?;
+            (state, _) = StateStore::open_prepared_mapping(
+                &state_root,
+                journal.last().state(),
+                None,
+                profile,
+            )?;
         }
         let store = Self {
             state,
@@ -595,16 +717,17 @@ impl PreparedMappingStore {
         self.journal.require_slots()?;
         self.state.require_mapping()?;
         let before = self.journal.last().state.clone();
+        let profile = self.state.profile;
         let transaction = self
             .state
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let outcome = (|| {
-            if StateStore::read_mapping_state(&transaction)? != before {
+            if StateStore::read_mapping_state(&transaction, profile)? != before {
                 return Err(ErrorCode::CheckpointMismatch.into());
             }
             let (value, changed) = operation(&transaction)?;
-            let target = StateStore::read_mapping_state(&transaction)?;
+            let target = StateStore::read_mapping_state(&transaction, profile)?;
             if changed {
                 check_state_transition(&before, &target)?;
             } else if target != before {
@@ -684,6 +807,29 @@ impl PreparedMappingStore {
     ) -> Result<bool> {
         self.apply(|connection| {
             let changed = mapping::insert(connection, plan, candidates, now)?;
+            Ok((changed, changed))
+        })
+    }
+
+    /// Record complete, exact staged ownership claims for a binding.
+    /// The caller-supplied inventory is not trusted Git evidence by itself.
+    /// Native recovery orchestration must observe actual refs first.
+    pub fn stage_pin_ownership(
+        &mut self,
+        expected_head: &ContentDigest,
+        binding: &BindingId,
+        store_id: &UuidId,
+        pins: &[RecoveryPinClaim],
+        now: UtcSeconds,
+    ) -> Result<bool> {
+        if !self.state.profile.has_pins() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        if self.head()?.digest() != expected_head {
+            return Err(ErrorCode::CheckpointMismatch.into());
+        }
+        self.apply(|connection| {
+            let changed = pin_staging::insert(connection, binding, store_id, pins, now)?;
             Ok((changed, changed))
         })
     }

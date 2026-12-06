@@ -17,6 +17,9 @@ const MIGRATION_V2_HASH: &str =
 const MIGRATION_V3: &str = include_str!("../../../contracts/sqlite/0003_mapping_staging.sql");
 const MIGRATION_V3_HASH: &str =
     "sha256:c868809b51f5b2d83270754fcc507a37de0a6743ecebb43948825fd7165dd312";
+const MIGRATION_V4: &str = include_str!("../../../contracts/sqlite/0004_pin_staging.sql");
+const MIGRATION_V4_HASH: &str =
+    "sha256:ae83880bd8b0c967793a5d5ad1f30bd92822403ea02e25374305daa7ec6d8854";
 const SQLITE_VERSION: i32 = 3_054_001;
 const SQLITE_SOURCE_ID: &str =
     "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76";
@@ -32,12 +35,14 @@ struct TrustedSchema {
 static TRUSTED_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 static TRUSTED_STAGING_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 static TRUSTED_MAPPING_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
+static TRUSTED_PIN_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StorageProfile {
     V1,
     StagingV2,
     MappingStagingV3,
+    PinStagingV4,
 }
 
 impl StorageProfile {
@@ -46,7 +51,11 @@ impl StorageProfile {
     }
 
     pub(crate) fn has_mapping(self) -> bool {
-        self == Self::MappingStagingV3
+        matches!(self, Self::MappingStagingV3 | Self::PinStagingV4)
+    }
+
+    pub(crate) fn has_pins(self) -> bool {
+        self == Self::PinStagingV4
     }
 
     fn version(self) -> i64 {
@@ -54,6 +63,7 @@ impl StorageProfile {
             Self::V1 => 1,
             Self::StagingV2 => 2,
             Self::MappingStagingV3 => 3,
+            Self::PinStagingV4 => 4,
         }
     }
 }
@@ -71,6 +81,14 @@ pub(crate) fn initialize_mapping(connection: &Connection) -> Result<()> {
         return Err(ErrorCode::SchemaMismatch.into());
     }
     connection.execute_batch(MIGRATION_V3)?;
+    Ok(())
+}
+
+pub(crate) fn initialize_pins(connection: &Connection) -> Result<()> {
+    if hash(MIGRATION_V4.as_bytes()).as_str() != MIGRATION_V4_HASH {
+        return Err(ErrorCode::SchemaMismatch.into());
+    }
+    connection.execute_batch(MIGRATION_V4)?;
     Ok(())
 }
 
@@ -302,6 +320,7 @@ fn trusted_schema(profile: StorageProfile) -> Result<&'static TrustedSchema> {
         StorageProfile::V1 => &TRUSTED_SCHEMA,
         StorageProfile::StagingV2 => &TRUSTED_STAGING_SCHEMA,
         StorageProfile::MappingStagingV3 => &TRUSTED_MAPPING_SCHEMA,
+        StorageProfile::PinStagingV4 => &TRUSTED_PIN_SCHEMA,
     };
     cache
         .get_or_init(|| {
@@ -314,6 +333,9 @@ fn trusted_schema(profile: StorageProfile) -> Result<&'static TrustedSchema> {
             }
             if profile.has_mapping() {
                 initialize_mapping(&memory)?;
+            }
+            if profile.has_pins() {
+                initialize_pins(&memory)?;
             }
             let schema = schema(&memory)?;
             let digest = hash(
@@ -344,7 +366,7 @@ pub(crate) fn validate_database(
         return Err(ErrorCode::SchemaMismatch.into());
     }
     let mut statement = connection.prepare(
-        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 4",
+        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 5",
     )?;
     let mut rows = statement.query([])?;
     for version in 1..=profile.version() {
@@ -354,6 +376,7 @@ pub(crate) fn validate_database(
             1 => "gpgsignsystem.storage.v1",
             2 => "gpgsignsystem.storage.v2-staging",
             3 => "gpgsignsystem.storage.v3-mapping-staging",
+            4 => "gpgsignsystem.storage.v4-pin-staging",
             _ => return Err(ErrorCode::SchemaMismatch.into()),
         };
         let applied =
@@ -405,6 +428,7 @@ pub(crate) fn validate_database(
         storage_version: profile.version() as u32,
         staging_migration_digest: profile.has_staging().then(|| hash(MIGRATION_V2.as_bytes())),
         mapping_migration_digest: profile.has_mapping().then(|| hash(MIGRATION_V3.as_bytes())),
+        pin_migration_digest: profile.has_pins().then(|| hash(MIGRATION_V4.as_bytes())),
         sqlite_version: rusqlite::version().to_owned(),
         sqlite_source_id,
         migration_digest: hash(MIGRATION.as_bytes()),

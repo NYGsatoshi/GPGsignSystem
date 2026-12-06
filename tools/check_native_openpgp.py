@@ -100,6 +100,7 @@ def main():
     cases.append(("gpgsign-recovery", "historical_native", "native_staged_history_revalidation"))
     cases.append(("gpgsign-recovery", "historical_native", "native_rotated_history_revalidation"))
     cases.append(("gpgsign-recovery", "historical_native", "native_rotated_history_retention"))
+    cases.append(("gpgsign-recovery", "historical_native", "native_persisted_recovery_pin_ownership"))
     for package, target, case in cases:
         # Cargo can exit zero when an exact filter matches zero tests.
         # Require evidence of the named test and exactly one active success.

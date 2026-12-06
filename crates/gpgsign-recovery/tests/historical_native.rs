@@ -9,20 +9,22 @@ use gpgsign_config::{
     ResolvedPolicy, ValidatedConfiguration, ValidatedResolutionContext, resolve_policy,
 };
 use gpgsign_contracts::ValidatedSigningPlan;
-use gpgsign_domain::{ContentDigest, UtcSeconds};
+use gpgsign_domain::{ContentDigest, UtcSeconds, UuidId};
 use gpgsign_git::{
     CommitCandidate, GitEngine, GitError, GitLimits, HistoricalKeyAssessment,
     HistoricalKeyDisposition, OpenPgpVerifier, PlanVerificationRequest, PublicKeyring,
     RecoveryPurpose, TrustedGit,
 };
 use gpgsign_recovery::{
-    HistoricalPublicKey, reverify_and_retain_keyed_staged_history,
+    HistoricalPublicKey, PinOwnershipError, PinOwnershipRequest, inspect_pin_ownership,
+    retain_and_record_keyed_history, reverify_and_retain_keyed_staged_history,
     reverify_and_retain_staged_history, reverify_keyed_staged_history,
-    reverify_retained_keyed_staged_history, reverify_retained_staged_history,
-    reverify_staged_history,
+    reverify_recorded_keyed_history, reverify_retained_keyed_staged_history,
+    reverify_retained_staged_history, reverify_staged_history,
 };
 use gpgsign_state::{
-    ErrorCode, MappingCandidate, MappingCheckpoint, MappingReplayHistory, StateStore,
+    ErrorCode, MappingCandidate, MappingCheckpoint, MappingReplayHistory, PreparedMappingStore,
+    StateStore,
 };
 use serde_json::{Value, json};
 
@@ -1212,5 +1214,208 @@ async fn native_rotated_history_retention() {
     .unwrap();
     assert!(state.control().unwrap().paused());
     assert_eq!(state.mapping_checkpoint().unwrap(), rotated_checkpoint);
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_persisted_recovery_pin_ownership() {
+    let HistoryFixture {
+        config,
+        context,
+        ring,
+        scratch,
+        verifier,
+        git,
+        directory,
+        control,
+        engine,
+        store,
+        base,
+        candidates,
+        now,
+        initial,
+        next,
+        ..
+    } = prepare_history().await;
+    let root = directory.path().join("pin-state");
+    let journal = directory.path().join("pin-journal");
+    let journal_id = UuidId::parse("00000000-0000-4000-8000-0000000000b1").unwrap();
+    let store_id = UuidId::parse("00000000-0000-4000-8000-0000000000b2").unwrap();
+    let wrong_id = UuidId::parse("00000000-0000-4000-8000-0000000000b3").unwrap();
+    let mut state = PreparedMappingStore::create_pin_staging(&root, &journal, &journal_id).unwrap();
+    state.stage_configuration(&config, now).unwrap();
+    state.stage_resolution(&context, now).unwrap();
+    state
+        .stage_mapping_recipe(&initial, &candidates[..1], now)
+        .unwrap();
+    state
+        .stage_mapping_recipe(&next, &candidates[1..2], now)
+        .unwrap();
+    let binding = &initial.document().binding_id;
+    let before = state.head().unwrap().clone();
+    let snapshot = state
+        .state()
+        .unwrap()
+        .mapping_replay_history(binding, before.state().mapping())
+        .unwrap();
+    let key = HistoricalKeyAssessment {
+        profile_revision_id: initial.document().signing.profile_revision_id.clone(),
+        primary: initial.document().signing.primary_fingerprint.clone(),
+        signer: initial.document().signing.signing_fingerprint.clone(),
+        public_export_digest: ring.digest().clone(),
+        observed_at: now,
+        disposition: HistoricalKeyDisposition::Usable,
+    };
+    let keys = [HistoricalPublicKey {
+        assessment: &key,
+        keyring: &ring,
+    }];
+    let request = |head| PinOwnershipRequest {
+        expected_head: head,
+        binding,
+        store_id: &store_id,
+        keys: &keys,
+        now,
+    };
+    assert_eq!(
+        reverify_recorded_keyed_history(
+            &engine,
+            &store,
+            &verifier,
+            &state,
+            request(before.digest())
+        )
+        .await
+        .unwrap_err(),
+        PinOwnershipError::UnrecordedHistory
+    );
+    // An unrelated orphan must never be silently adopted or deleted.
+    let orphan = format!(
+        "refs/gpgsignsystem/recovery/00000000-0000-4000-8000-0000000000b4/base/{}",
+        base.hex()
+    );
+    fixture_command(&git, &control, &["update-ref", &orphan, base.hex()]);
+    let report = inspect_pin_ownership(&engine, &store, &state, &store_id)
+        .await
+        .unwrap();
+    assert_eq!(report.orphans().len(), 1);
+    assert_eq!(
+        retain_and_record_keyed_history(
+            &engine,
+            &store,
+            &verifier,
+            &mut state,
+            request(before.digest())
+        )
+        .await
+        .unwrap_err(),
+        PinOwnershipError::UnexpectedPins
+    );
+    assert_eq!(state.head().unwrap(), &before);
+    assert_eq!(
+        fixture_command(&git, &control, &["rev-parse", &orphan]),
+        format!("{}\n", base.hex()).as_bytes()
+    );
+    fixture_command(&git, &control, &["update-ref", "-d", &orphan]);
+
+    // Simulate interruption after native refs exist but before SQL ownership.
+    // Recovery reports these exact refs as unowned. Only the explicit retain
+    // path with fresh native checks can record the complete planned set.
+    let retained =
+        reverify_and_retain_keyed_staged_history(&engine, &store, &verifier, &snapshot, &keys, now)
+            .await
+            .unwrap();
+    assert_eq!(retained.retained().created_count(), 8);
+    let report = inspect_pin_ownership(&engine, &store, &state, &store_id)
+        .await
+        .unwrap();
+    assert_eq!(report.orphans().len(), 8);
+    assert!(report.owned().is_empty());
+    let recorded = retain_and_record_keyed_history(
+        &engine,
+        &store,
+        &verifier,
+        &mut state,
+        request(before.digest()),
+    )
+    .await
+    .unwrap();
+    let after = recorded.checkpoint().clone();
+    assert_eq!(recorded.retained().retained().created_count(), 0);
+    assert_eq!(after.sequence(), before.sequence() + 2);
+    assert_eq!(after.state().mapping(), before.state().mapping());
+    assert_ne!(after.state().pins(), before.state().pins());
+    assert!(
+        inspect_pin_ownership(&engine, &store, &state, &store_id)
+            .await
+            .unwrap()
+            .is_consistent()
+    );
+    drop(state);
+    let state =
+        PreparedMappingStore::open_pin_staging(&root, &journal, &journal_id, after.digest())
+            .unwrap();
+    let report = inspect_pin_ownership(&engine, &store, &state, &store_id)
+        .await
+        .unwrap();
+    assert_eq!(report.owned().len(), 8);
+    assert!(report.is_consistent());
+    assert_eq!(
+        state.state().unwrap().staged_pin_ownership().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        reverify_recorded_keyed_history(
+            &engine,
+            &store,
+            &verifier,
+            &state,
+            PinOwnershipRequest {
+                store_id: &wrong_id,
+                ..request(after.digest())
+            }
+        )
+        .await
+        .unwrap_err(),
+        PinOwnershipError::StoreIdentityConflict
+    );
+    let recovered = reverify_recorded_keyed_history(
+        &engine,
+        &store,
+        &verifier,
+        &state,
+        request(after.digest()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(recovered.checkpoint(), &after);
+    let pin = report
+        .owned()
+        .iter()
+        .find(|pin| pin.purpose() == gpgsign_state::RecoveryPinPurpose::Signed)
+        .unwrap();
+    let reference = pin.reference();
+    fixture_command(&git, &control, &["update-ref", "-d", &reference]);
+    let mut state = state;
+    let report = inspect_pin_ownership(&engine, &store, &state, &store_id)
+        .await
+        .unwrap();
+    assert_eq!(report.missing(), std::slice::from_ref(pin));
+    assert_eq!(
+        retain_and_record_keyed_history(
+            &engine,
+            &store,
+            &verifier,
+            &mut state,
+            request(after.digest())
+        )
+        .await
+        .unwrap_err(),
+        PinOwnershipError::MissingRecordedPins
+    );
+    assert_eq!(state.head().unwrap(), &after);
+    assert!(!store.git_dir().join(&reference).exists());
+    assert!(state.state().unwrap().control().unwrap().paused());
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }

@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, AuditCheckpoint, ErrorCode, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
-    MutationReceipt, PauseRequest, Result, StateStore, filesystem,
+    MutationReceipt, PauseRequest, RecoveryPinCheckpoint, Result, StateStore, filesystem,
 };
 
 const MAX_RECORDS: u64 = 4096;
@@ -32,11 +32,25 @@ const MARKER: &str = "GPGsignSystem checkpoint journal v1";
 pub struct MappingStateCheckpoint {
     audit: AuditCheckpoint,
     mapping: MappingCheckpoint,
+    pins: Option<RecoveryPinCheckpoint>,
 }
 
 impl MappingStateCheckpoint {
     pub(crate) fn new(audit: AuditCheckpoint, mapping: MappingCheckpoint) -> Self {
-        Self { audit, mapping }
+        Self {
+            audit,
+            mapping,
+            pins: None,
+        }
+    }
+
+    pub(crate) fn with_pins(mut self, pins: Option<RecoveryPinCheckpoint>) -> Self {
+        self.pins = pins;
+        self
+    }
+
+    pub fn pins(&self) -> Option<&RecoveryPinCheckpoint> {
+        self.pins.as_ref()
     }
 
     pub fn audit(&self) -> &AuditCheckpoint {
@@ -161,18 +175,21 @@ fn check_state_transition(
     prior: &MappingStateCheckpoint,
     next: &MappingStateCheckpoint,
 ) -> Result<()> {
-    if next == prior {
+    if next == prior || next.pins().is_some() != prior.pins().is_some() {
         return Err(ErrorCode::CorruptState.into());
     }
     let old_audit = prior.audit();
     let new_audit = next.audit();
     if new_audit.sequence() == old_audit.sequence() {
-        if new_audit != old_audit {
+        if new_audit != old_audit
+            || (next.mapping() == prior.mapping()) == (next.pins() == prior.pins())
+        {
             return Err(ErrorCode::CorruptState.into());
         }
     } else if new_audit.sequence() != old_audit.sequence() + 1
         || new_audit.event_hash() == old_audit.event_hash()
         || next.mapping() != prior.mapping()
+        || next.pins() != prior.pins()
     {
         return Err(ErrorCode::CorruptState.into());
     }

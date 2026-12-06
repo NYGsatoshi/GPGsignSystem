@@ -59,6 +59,7 @@ jobs:
               'contracts/sqlite/0001_initial.sql',
               'contracts/sqlite/0002_staging.sql',
               'contracts/sqlite/0003_mapping_staging.sql',
+              'contracts/sqlite/0004_pin_staging.sql',
               'crates/gpgsign-state/tests/fixtures/pause-v1.json',
               'crates/gpgsign-config/tests/fixtures/configuration-policy-v1.json',
               'crates/gpgsign-config/tests/fixtures/policy-resolution-v1.json',
@@ -87,6 +88,8 @@ jobs:
                   raise SystemExit('Staging migration checksum mismatch')
               if name == paths[2] and actual_hash != 'c868809b51f5b2d83270754fcc507a37de0a6743ecebb43948825fd7165dd312':
                   raise SystemExit('Mapping staging migration checksum mismatch')
+              if name == paths[3] and actual_hash != 'ae83880bd8b0c967793a5d5ad1f30bd92822403ea02e25374305daa7ec6d8854':
+                  raise SystemExit('Pin staging migration checksum mismatch')
               print(f'Exact contract bytes: {name}; {len(checked_out)} bytes; sha256:{actual_hash}')
       - name: Probe Windows Git path compatibility
         if: runner.os == 'Windows'
