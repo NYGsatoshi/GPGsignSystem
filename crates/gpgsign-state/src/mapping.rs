@@ -93,8 +93,12 @@ impl MappingReplayHistory {
     }
 
     pub fn policy_for(&self, plan_id: &PlanId) -> Option<&ResolvedPolicy> {
-        let record = self.records.iter().find(|record| &record.plan.document().plan_id == plan_id)?;
-        self.policies.get(record.plan.document().policy.revision_id.as_str())
+        let record = self
+            .records
+            .iter()
+            .find(|record| &record.plan.document().plan_id == plan_id)?;
+        self.policies
+            .get(record.plan.document().policy.revision_id.as_str())
     }
 
     pub fn records(&self) -> &[MappingRecipe] {
@@ -119,13 +123,15 @@ pub(crate) fn history(
     if records.is_empty() {
         return Err(ErrorCode::NotFound.into());
     }
-    let revisions: BTreeSet<_> = records.iter()
+    let revisions: BTreeSet<_> = records
+        .iter()
         .map(|record| record.plan.document().policy.revision_id.as_str())
         .collect();
     let mut policies = BTreeMap::new();
     for policy in staged.resolutions {
         let revision = policy.context().document()["policy_revision_id"]
-            .as_str().ok_or(ErrorCode::CorruptState)?;
+            .as_str()
+            .ok_or(ErrorCode::CorruptState)?;
         if revisions.contains(revision) {
             policies.insert(revision.to_owned(), policy);
         }
@@ -325,9 +331,7 @@ fn check_append(
         if old.binding_id != data.binding_id {
             continue;
         }
-        if old.history_epoch_id != data.history_epoch_id
-            || old.base_oid != data.base_oid
-        {
+        if old.history_epoch_id != data.history_epoch_id || old.base_oid != data.base_oid {
             return Err(ErrorCode::IdempotencyConflict.into());
         }
         for entry in &old.commits {
@@ -341,20 +345,27 @@ fn check_append(
     if let Some(previous) = previous {
         let old = previous.plan.document();
         let find_policy = |id: &str| {
-            staged.resolutions.iter().find(|policy| {
-                policy.context().document()["policy_revision_id"].as_str() == Some(id)
-            }).ok_or(ErrorCode::CorruptState)
+            staged
+                .resolutions
+                .iter()
+                .find(|policy| {
+                    policy.context().document()["policy_revision_id"].as_str() == Some(id)
+                })
+                .ok_or(ErrorCode::CorruptState)
         };
         let changed = check_signing_rotation(
             find_policy(old.policy.revision_id.as_str())?,
             find_policy(data.policy.revision_id.as_str())?,
-        ).map_err(|_| ErrorCode::IdempotencyConflict)?;
-        if changed && records.iter().any(|record| {
-            let prior = record.plan.document();
-            prior.binding_id == data.binding_id
-                && prior.signing.primary_fingerprint == data.signing.primary_fingerprint
-                && prior.signing.signing_fingerprint == data.signing.signing_fingerprint
-        }) {
+        )
+        .map_err(|_| ErrorCode::IdempotencyConflict)?;
+        if changed
+            && records.iter().any(|record| {
+                let prior = record.plan.document();
+                prior.binding_id == data.binding_id
+                    && prior.signing.primary_fingerprint == data.signing.primary_fingerprint
+                    && prior.signing.signing_fingerprint == data.signing.signing_fingerprint
+            })
+        {
             return Err(ErrorCode::IdempotencyConflict.into());
         }
         let head = &previous

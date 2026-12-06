@@ -7,7 +7,8 @@ use gpgsign_domain::UtcSeconds;
 use gpgsign_git::{
     CommitCandidate, GitEngine, GitError, HistoricalKeyAssessment, HistoricalPlanBatch,
     HistoryVerificationRequest, KeyedHistoricalPlanBatch, KeyedHistoryVerificationRequest,
-    ManagedStore, OpenPgpVerifier, PublicKeyring, Result, RetainedPlanHistory, ReverifiedPlanHistory,
+    ManagedStore, OpenPgpVerifier, PublicKeyring, Result, RetainedPlanHistory,
+    ReverifiedPlanHistory,
 };
 use gpgsign_state::{MappingCheckpoint, MappingReplayHistory};
 
@@ -96,10 +97,13 @@ pub async fn reverify_keyed_staged_history(
     let mut batches = Vec::with_capacity(snapshot.records().len());
     for (record, candidates) in snapshot.records().iter().zip(&pairs) {
         let plan = record.plan();
-        let policy = snapshot.policy_for(&plan.document().plan_id)
+        let policy = snapshot
+            .policy_for(&plan.document().plan_id)
             .ok_or(GitError::PlanPolicyMismatch)?;
         let revision = &plan.document().signing.profile_revision_id;
-        let mut matches = keys.iter().filter(|key| &key.assessment.profile_revision_id == revision);
+        let mut matches = keys
+            .iter()
+            .filter(|key| &key.assessment.profile_revision_id == revision);
         let key = matches.next().ok_or(GitError::KeyAssessmentInvalid)?;
         if matches.next().is_some() {
             return Err(GitError::KeyAssessmentInvalid);
@@ -116,11 +120,16 @@ pub async fn reverify_keyed_staged_history(
     if used.len() != keys.len() {
         return Err(GitError::KeyAssessmentInvalid);
     }
-    let history = engine.reverify_keyed_plan_history(
-        store,
-        verifier,
-        KeyedHistoryVerificationRequest { batches: &batches, now },
-    ).await?;
+    let history = engine
+        .reverify_keyed_plan_history(
+            store,
+            verifier,
+            KeyedHistoryVerificationRequest {
+                batches: &batches,
+                now,
+            },
+        )
+        .await?;
     check_transforms(snapshot, &history)?;
     Ok(ReverifiedStagedHistory {
         checkpoint: snapshot.checkpoint().clone(),

@@ -327,7 +327,10 @@ pub(crate) fn check_history(
     check_history_requests(&request.requests(), limits)
 }
 
-fn check_history_requests(batches: &[PlanVerificationRequest<'_>], limits: &GitLimits) -> Result<()> {
+fn check_history_requests(
+    batches: &[PlanVerificationRequest<'_>],
+    limits: &GitLimits,
+) -> Result<()> {
     let first = batches.first().ok_or(GitError::InvalidSelection)?;
     if batches.len() > limits.max_commits {
         return Err(GitError::BudgetExceeded);

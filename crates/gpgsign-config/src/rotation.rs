@@ -10,13 +10,18 @@ fn same_except(left: &Value, right: &Value, ignored: &[&str]) -> bool {
     };
     left.iter()
         .all(|(key, value)| ignored.contains(&key.as_str()) || right.get(key) == Some(value))
-        && right.iter()
+        && right
+            .iter()
             .all(|(key, value)| ignored.contains(&key.as_str()) || left.get(key) == Some(value))
 }
 
 fn signer_pair(value: &Value) -> (&str, &str) {
-    let primary = value["fingerprint"].as_str().expect("validated fingerprint");
-    let signer = value["signingSubkeyFingerprint"].as_str().unwrap_or(primary);
+    let primary = value["fingerprint"]
+        .as_str()
+        .expect("validated fingerprint");
+    let signer = value["signingSubkeyFingerprint"]
+        .as_str()
+        .unwrap_or(primary);
     (primary, signer)
 }
 
@@ -42,7 +47,11 @@ pub fn check_signing_rotation(previous: &ResolvedPolicy, next: &ResolvedPolicy) 
         || !same_except(
             old,
             new,
-            &["policy_revision_id", "configuration_digest", "signing_profile"],
+            &[
+                "policy_revision_id",
+                "configuration_digest",
+                "signing_profile",
+            ],
         )
         || !same_except(old_signing, new_signing, &["revision_id", "value"])
         || !same_except(

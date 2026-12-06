@@ -10,14 +10,13 @@ use tokio::time::timeout;
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
     KeyedHistoryVerificationRequest, LinearRange, ManagedStore, OpenPgpVerifier,
-    PlanContinuationRequest, PlanVerificationRequest,
-    Result, RetainedPlanHistory, ReverifiedPlanHistory, TrustedGit, VerifiedCommit,
-    VerifiedPlanBatch, VerifiedPlanContinuation,
+    PlanContinuationRequest, PlanVerificationRequest, Result, RetainedPlanHistory,
+    ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
-        VerifiedPlanEntry, check_continuation, check_history, check_initial_plan, check_keyed_history,
-        check_output, check_source,
+        VerifiedPlanEntry, check_continuation, check_history, check_initial_plan,
+        check_keyed_history, check_output, check_source,
     },
     process::{Runner, args},
     recovery_pins::{create_transaction, expected_pins, missing_pins},
@@ -358,7 +357,8 @@ impl GitEngine {
         // The rotation boundary preserves effective operation limits.
         timeout(self.batch_deadline(&batches[0])?, async {
             store.validate(&self.limits)?;
-            self.verify_history_internal(store, verifier, &batches).await
+            self.verify_history_internal(store, verifier, &batches)
+                .await
         })
         .await
         .map_err(|_| GitError::Timeout)?
