@@ -119,6 +119,7 @@ impl NativeVerificationEvidence {
                 || commit.signed_oid() != &candidate.signed_oid
                 || commit.parent_oid() != parent
                 || commit.tree_oid() != &plan.commits[index].tree_oid
+                || commit.configuration_digest() != request.policy.configuration_digest()
                 || commit.policy_digest() != &plan.policy.digest
                 || commit.context_digest() != batch.context_digest()
                 || signature.primary() != &plan.signing.primary_fingerprint

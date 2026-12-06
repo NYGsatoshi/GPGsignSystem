@@ -202,7 +202,6 @@ pub(crate) fn reject_link(metadata: &fs::Metadata) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone)]
 const GIT_ENVIRONMENT: &[(&str, &str)] = &[
     ("LC_ALL", "C"),
     ("LANG", "C"),
@@ -237,6 +236,7 @@ const GIT_SETTINGS: &[&str] = &[
 const GIT_HOME_KEYS: &[&str] = &["HOME", "USERPROFILE", "XDG_CONFIG_HOME"];
 const GIT_TEMP_KEYS: &[&str] = &["TMPDIR", "TMP", "TEMP"];
 
+#[derive(Clone)]
 pub(crate) struct Runner {
     git: TrustedGit,
     limits: GitLimits,
