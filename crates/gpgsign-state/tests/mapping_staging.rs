@@ -6,6 +6,7 @@ use gpgsign_domain::{GitOid, OperationId, RowVersion, UtcSeconds, UuidId};
 use gpgsign_state::{
     ActorId, AnchoredMappingStore, CheckpointPhase, DATABASE_FILE_NAME, ErrorCode,
     MappingCandidate, PauseRequest, PreparedMappingStore, StateStore,
+    expected_recovery_pin_claims,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -548,5 +549,103 @@ fn prepared_journal_supports_all_scoped_mutations_and_noop_replay() {
             .staged_mapping_recipe(&proposal.document().plan_id)
             .unwrap()
             .is_some()
+    );
+}
+
+#[test]
+fn v4_pin_claims_bind_exact_recipes_and_prepared_checkpoint() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("state");
+    let anchor = directory.path().join("pins-journal");
+    let id = journal_id();
+    let store_id = UuidId::parse("00000000-0000-4000-8000-0000000000a1").unwrap();
+    let other_id = UuidId::parse("00000000-0000-4000-8000-0000000000a2").unwrap();
+    let (config, context, data) = fixture();
+    let mut store = PreparedMappingStore::create_pin_staging(&root, &anchor, &id).unwrap();
+    assert_eq!(store.state().unwrap().runtime().storage_version(), 4);
+    assert!(store.state().unwrap().runtime().pin_migration_digest().is_some());
+    let genesis = store.head().unwrap().clone();
+    assert!(genesis.state().pins().is_some());
+    store.stage_configuration(&config, time(1)).unwrap();
+    store.stage_resolution(&context, time(2)).unwrap();
+    let proposal = plan(data);
+    let candidates = [pair(800), pair(810)];
+    store.stage_mapping_recipe(&proposal, &candidates, time(3)).unwrap();
+    let before = store.head().unwrap().clone();
+    assert_eq!(before.state().pins(), genesis.state().pins());
+    let binding = &proposal.document().binding_id;
+    let snapshot = store.state().unwrap().mapping_replay_history(binding, before.state().mapping()).unwrap();
+    let pins = expected_recovery_pin_claims(&snapshot).unwrap();
+    assert_eq!(pins.len(), 6);
+    assert_eq!(
+        store.stage_pin_ownership(genesis.digest(), binding, &store_id, &pins, time(4)).unwrap_err().code(),
+        ErrorCode::CheckpointMismatch
+    );
+    assert_eq!(
+        store.stage_pin_ownership(before.digest(), binding, &store_id, &pins[..5], time(4)).unwrap_err().code(),
+        ErrorCode::InvalidInput
+    );
+    let mut duplicate = pins.clone();
+    duplicate.push(pins[0].clone());
+    assert_eq!(
+        store.stage_pin_ownership(before.digest(), binding, &store_id, &duplicate, time(4)).unwrap_err().code(),
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(store.head().unwrap(), &before);
+    assert!(store.stage_pin_ownership(before.digest(), binding, &store_id, &pins, time(5)).unwrap());
+    let after = store.head().unwrap().clone();
+    assert_eq!(after.sequence(), before.sequence() + 2);
+    assert_eq!(after.state().audit(), before.state().audit());
+    assert_eq!(after.state().mapping(), before.state().mapping());
+    assert_ne!(after.state().pins(), before.state().pins());
+    assert!(!store.stage_pin_ownership(after.digest(), binding, &store_id, &pins, time(6)).unwrap());
+    assert_eq!(
+        store.stage_pin_ownership(after.digest(), binding, &other_id, &pins, time(6)).unwrap_err().code(),
+        ErrorCode::IdempotencyConflict
+    );
+    assert_eq!(store.head().unwrap(), &after);
+    let owned = store.state().unwrap().staged_pin_ownership().unwrap();
+    assert_eq!(owned.len(), 1);
+    assert_eq!(owned[0].pins(), pins);
+    assert_eq!(owned[0].store_id(), &store_id);
+    assert_eq!(owned[0].created_at(), time(5));
+    drop(store);
+
+    assert_eq!(
+        PreparedMappingStore::open(&root, &anchor, &id, Some(after.digest())).unwrap_err().code(),
+        ErrorCode::UnsupportedSchema
+    );
+    assert_eq!(
+        StateStore::open_mapping_staging_exact(&root, before.state()).unwrap_err().code(),
+        ErrorCode::UnsupportedSchema
+    );
+    let (store, phase) = PreparedMappingStore::recover_pin_staging(&root, &anchor, &id, before.digest()).unwrap();
+    assert_eq!(phase, CheckpointPhase::Committed);
+    assert_eq!(store.head().unwrap(), &after);
+    assert_eq!(store.state().unwrap().staged_pin_ownership().unwrap(), owned);
+    drop(store);
+    let store = PreparedMappingStore::open_pin_staging(&root, &anchor, &id, after.digest()).unwrap();
+    assert!(store.state().unwrap().control().unwrap().paused());
+    drop(store);
+    let db = Connection::open(root.join(DATABASE_FILE_NAME)).unwrap();
+    db.pragma_update(None, "recursive_triggers", true).unwrap();
+    assert!(db.execute("UPDATE staged_recovery_pin_set SET created_at=9", []).is_err());
+    assert!(db.execute("DELETE FROM staged_recovery_pin_set", []).is_err());
+    assert!(db.execute("INSERT OR REPLACE INTO staged_recovery_pin_set SELECT * FROM staged_recovery_pin_set", []).is_err());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM recovery_pin", [], |row| row.get::<_, i64>(0)).unwrap(),
+        0
+    );
+    // Coherent schema restoration after a byte-level corruption must still
+    // fail full reconstruction before writer admission.
+    let sql: String = db.query_row(
+        "SELECT sql FROM sqlite_schema WHERE name='staged_recovery_pin_set_update'", [], |row| row.get(0),
+    ).unwrap();
+    db.execute_batch("DROP TRIGGER staged_recovery_pin_set_update; UPDATE staged_recovery_pin_set SET pin_bytes=x'5b5d';").unwrap();
+    db.execute_batch(&sql).unwrap();
+    drop(db);
+    assert_eq!(
+        PreparedMappingStore::open_pin_staging(&root, &anchor, &id, after.digest()).unwrap_err().code(),
+        ErrorCode::CorruptState
     );
 }

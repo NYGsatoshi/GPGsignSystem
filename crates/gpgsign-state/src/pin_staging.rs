@@ -13,6 +13,7 @@ use crate::{ErrorCode, MappingRecipe, MappingReplayHistory, Result, mapping, sta
 
 const MAX_SETS: usize = 128;
 const MAX_PINS: usize = 8448;
+const MAX_PINS_PER_STORE: usize = 1024;
 const MAX_RECORD_BYTES: usize = 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 
@@ -166,6 +167,7 @@ pub(crate) fn load(connection: &Connection, mapped: &mapping::Catalog) -> Result
     let mut records = Vec::new();
     let mut manifest = Vec::new();
     let mut count = 0;
+    let mut per_store = BTreeMap::new();
     let mut total_bytes = 0;
     while let Some(row) = rows.next()? {
         if records.len() >= MAX_SETS {
@@ -180,6 +182,11 @@ pub(crate) fn load(connection: &Connection, mapped: &mapping::Catalog) -> Result
         let recipe = recipes.get(&plan_id).ok_or(ErrorCode::CorruptState)?;
         let pins = recipe_pins(recipe)?;
         count += pins.len();
+        let store_count = per_store.entry(store_id.clone()).or_insert(0);
+        *store_count += pins.len();
+        if *store_count > MAX_PINS_PER_STORE {
+            return Err(ErrorCode::BudgetExceeded.into());
+        }
         total_bytes += bytes.len();
         if count > MAX_PINS || total_bytes > MAX_TOTAL_BYTES || bytes.len() > MAX_RECORD_BYTES {
             return Err(ErrorCode::BudgetExceeded.into());

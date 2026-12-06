@@ -11,7 +11,7 @@ use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
     KeyedHistoryVerificationRequest, LinearRange, ManagedStore, OpenPgpVerifier,
     PlanContinuationRequest, PlanVerificationRequest, Result, RetainedPlanHistory,
-    ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
+    RecoveryPin, ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
@@ -19,7 +19,7 @@ use crate::{
         check_keyed_history, check_output, check_source,
     },
     process::{Runner, args},
-    recovery_pins::{create_transaction, expected_pins, missing_pins},
+    recovery_pins::{RECOVERY_PREFIX, create_transaction, expected_pins, missing_pins},
     signed_commit::check_preflight,
     store::validate_ref_target,
 };
@@ -158,6 +158,27 @@ impl GitEngine {
                         .map(|reference| RefObservation { reference, oid })
                 })
                 .collect())
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Observe all private recovery refs under the managed-store operation
+    /// lock. The complete ref inventory is validated, including loose and
+    /// packed refs. No ref or object is changed, and no ownership is implied.
+    pub async fn list_recovery_pins(&self, store: &ManagedStore) -> Result<Vec<RecoveryPin>> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            self.refs_internal(store)
+                .await?
+                .into_keys()
+                .filter(|reference| reference.starts_with(RECOVERY_PREFIX))
+                .map(|reference| RecoveryPin::parse(&reference))
+                .collect()
         })
         .await
         .map_err(|_| GitError::Timeout)?

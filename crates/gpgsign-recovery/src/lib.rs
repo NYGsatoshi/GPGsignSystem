@@ -1,5 +1,13 @@
 //! Recheck owned, checkpoint-matched replay inputs against actual Git objects.
-//! No database mutation, approval, publication or signing capability exists.
+//! Staged pin claims may be recorded after native checks; no live mapping,
+//! approval, publication or signing capability exists.
+
+mod ownership;
+
+pub use ownership::{
+    PinOwnershipError, PinOwnershipRequest, PinReconciliation, RecordedRecoveryHistory,
+    inspect_pin_ownership, retain_and_record_keyed_history, reverify_recorded_keyed_history,
+};
 
 use std::collections::BTreeSet;
 

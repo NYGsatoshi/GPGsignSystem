@@ -308,3 +308,61 @@ sync are requested; physical power-loss and Windows directory/DACL
 qualification, externally protected identity and latest head, live
 operation intents, pin ownership, signing and publishing remain separate
 gates. No existing SQLite schema or dependency changes.
+
+## Prepared v4 staged recovery pin ownership
+
+A fresh-only storage-v4 profile adds `staged_recovery_pin_set`, leaving
+the live `recovery_pin`, `commit_mapping`, and operation-intent tables
+empty. The exact migration is pinned; v1-v3 migration bytes are unchanged.
+No existing database or journal is upgraded or adopted. Each immutable
+row references a retained recipe's plan ID, a host-selected non-nil
+managed-store UUID, exact canonical pin bytes and original UTC creation
+time. Pin bytes are the ordered JSON array of [purpose, SHA-1 hex OID]
+pairs, ordered by base/source/signed/evidence enum and then OID.
+The plan ID and purpose generate the exact existing recovery namespace.
+The complete set is rederived from the recipe (base, observed source
+head, every signed output and every unsigned preflight). Partial,
+duplicate, substituted and conflicting-store claims are rejected.
+Claims for each binding form a contiguous prefix under a single stable
+store ID. Bounds: 128 sets, 8448 total pins, 1024 pins per store, 1 MiB
+per record and 4 MiB total bytes. The pin checkpoint hashes canonical
+JSON with contract_version 1 and pin_sets ordered by plan ID, containing
+[plan ID, store ID, raw pin-bytes SHA-256 digest, original creation
+time], under `GPGsignSystem\0pin-staging-checkpoint\0v1\0`.
+
+Prepared checkpoint journal v2 uses marker
+`GPGsignSystem prepared checkpoint journal v2` and an extra pin-catalog
+digest line after the mapping digest, using the
+`GPGsignSystem\0prepared-checkpoint\0v2\0` hash domain. Existing v1
+journal records remain byte-identical. Every transition changes exactly
+one of audit head, mapping catalog or pin catalog; the complete triple
+is checked inside the immediate transaction before and after mutation.
+Fresh v4 creation and explicit exact-head open/recovery are separate
+entry points. All precommit/commit/result safety rules still apply.
+The mapping digest itself retains its v3 meaning.
+
+Native orchestration first reconciles all recorded and actual direct
+private recovery refs for the host-selected store ID. Missing recorded
+pins block and are never implicitly recreated. Unrelated orphan refs
+block retention; orphans in the exact selected history can be explicitly
+recorded only after fresh complete keyed native verification and actual
+ref readback. The database records only the fully observed set, using
+the independently prepared checkpoint transaction and exact prior head.
+No database transaction spans a native process await. A failure after
+Git retention but before ownership recording leaves protective refs for
+investigation. Checked reopen requires both-direction reconciliation,
+full recorded coverage and fresh native verification; it does not
+write or repair anything. The store UUID remains a host assertion,
+not authenticated filesystem identity. Native observations do not prove
+past publication, approval or physical power-loss durability. The raw
+state staging API accepts only structurally exact claims, not trusted
+native evidence. There is no cleanup/release, GC automation, trusted
+mapping promotion or live authorization.
+
+Tests use synthetic OIDs for catalog shape, exact replay, stale anchor,
+store conflicts, old-reader refusal, SQL immutability, byte corruption,
+and v4 prepared-result recovery. A mandatory native integration retains
+actual signed objects, detects an unrelated orphan, simulates the
+Git-ref/DB-record gap, explicitly records a freshly verified exact
+orphan set, reopens checked state, reconciles both directions, and
+blocks a missing recorded pin without repairing it.
