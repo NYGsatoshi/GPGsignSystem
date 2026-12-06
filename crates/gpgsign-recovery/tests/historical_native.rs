@@ -801,7 +801,10 @@ async fn native_rotated_history_revalidation() {
             .code(),
         ErrorCode::IdempotencyConflict
     );
-    assert_eq!(rotated_state.mapping_checkpoint().unwrap(), rotated_checkpoint);
+    assert_eq!(
+        rotated_state.mapping_checkpoint().unwrap(),
+        rotated_checkpoint
+    );
     drop(rotated_state);
     let rotated_state =
         StateStore::open_mapping_staging_checked(&rotated_root, None, &rotated_checkpoint).unwrap();
