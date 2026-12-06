@@ -10,8 +10,8 @@ use tokio::time::timeout;
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
     KeyedHistoryVerificationRequest, LinearRange, ManagedStore, OpenPgpVerifier,
-    PlanContinuationRequest, PlanVerificationRequest, Result, RetainedPlanHistory,
-    RecoveryPin, ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
+    PlanContinuationRequest, PlanVerificationRequest, RecoveryPin, Result, RetainedPlanHistory,
+    ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{

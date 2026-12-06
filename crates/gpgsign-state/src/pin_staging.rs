@@ -47,7 +47,11 @@ pub struct RecoveryPinClaim {
 impl RecoveryPinClaim {
     pub fn new(plan_id: PlanId, purpose: RecoveryPinPurpose, oid: GitOid) -> Result<Self> {
         oid.require_v1().map_err(|_| ErrorCode::InvalidInput)?;
-        Ok(Self { plan_id, purpose, oid })
+        Ok(Self {
+            plan_id,
+            purpose,
+            oid,
+        })
     }
 
     pub fn plan_id(&self) -> &PlanId {
@@ -63,7 +67,12 @@ impl RecoveryPinClaim {
     }
 
     pub fn reference(&self) -> String {
-        format!("refs/gpgsignsystem/recovery/{}/{}/{}", self.plan_id, self.purpose.as_str(), self.oid.hex())
+        format!(
+            "refs/gpgsignsystem/recovery/{}/{}/{}",
+            self.plan_id,
+            self.purpose.as_str(),
+            self.oid.hex()
+        )
     }
 }
 
@@ -72,7 +81,9 @@ pub struct RecoveryPinCheckpoint(ContentDigest);
 
 impl RecoveryPinCheckpoint {
     pub fn parse(value: &str) -> Result<Self> {
-        ContentDigest::parse(value).map(Self).map_err(|_| ErrorCode::InvalidInput.into())
+        ContentDigest::parse(value)
+            .map(Self)
+            .map_err(|_| ErrorCode::InvalidInput.into())
     }
 
     pub fn digest(&self) -> &ContentDigest {
@@ -131,7 +142,9 @@ fn recipe_pins(recipe: &MappingRecipe) -> Result<Vec<RecoveryPinClaim>> {
     Ok(pins.into_iter().collect())
 }
 
-pub fn expected_recovery_pin_claims(snapshot: &MappingReplayHistory) -> Result<Vec<RecoveryPinClaim>> {
+pub fn expected_recovery_pin_claims(
+    snapshot: &MappingReplayHistory,
+) -> Result<Vec<RecoveryPinClaim>> {
     let mut pins = BTreeSet::new();
     for recipe in snapshot.records() {
         pins.extend(recipe_pins(recipe)?);
@@ -143,7 +156,10 @@ pub fn expected_recovery_pin_claims(snapshot: &MappingReplayHistory) -> Result<V
 }
 
 fn canonical_pins(pins: &[RecoveryPinClaim]) -> Result<Vec<u8>> {
-    let value = pins.iter().map(|pin| json!([pin.purpose.as_str(), pin.oid.hex()])).collect::<Vec<_>>();
+    let value = pins
+        .iter()
+        .map(|pin| json!([pin.purpose.as_str(), pin.oid.hex()]))
+        .collect::<Vec<_>>();
     let bytes = canonicalize(&json!(value))?;
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(ErrorCode::BudgetExceeded.into());
@@ -157,7 +173,9 @@ pub(crate) struct Catalog {
 }
 
 pub(crate) fn load(connection: &Connection, mapped: &mapping::Catalog) -> Result<Catalog> {
-    let recipes: BTreeMap<_, _> = mapped.records.iter()
+    let recipes: BTreeMap<_, _> = mapped
+        .records
+        .iter()
         .map(|recipe| (&recipe.plan().document().plan_id, recipe))
         .collect();
     let mut statement = connection.prepare(
@@ -173,8 +191,10 @@ pub(crate) fn load(connection: &Connection, mapped: &mapping::Catalog) -> Result
         if records.len() >= MAX_SETS {
             return Err(ErrorCode::BudgetExceeded.into());
         }
-        let plan_id = PlanId::parse(&row.get::<_, String>(0)?).map_err(|_| ErrorCode::CorruptState)?;
-        let store_id = UuidId::parse(&row.get::<_, String>(1)?).map_err(|_| ErrorCode::CorruptState)?;
+        let plan_id =
+            PlanId::parse(&row.get::<_, String>(0)?).map_err(|_| ErrorCode::CorruptState)?;
+        let store_id =
+            UuidId::parse(&row.get::<_, String>(1)?).map_err(|_| ErrorCode::CorruptState)?;
         let bytes: Vec<u8> = row.get(2)?;
         let time: i64 = row.get(3)?;
         let created_at = UtcSeconds::new(u64::try_from(time).map_err(|_| ErrorCode::CorruptState)?)
@@ -194,7 +214,12 @@ pub(crate) fn load(connection: &Connection, mapped: &mapping::Catalog) -> Result
         if bytes != canonical_pins(&pins)? {
             return Err(ErrorCode::CorruptState.into());
         }
-        manifest.push(json!([plan_id, store_id, ContentDigest::from_sha256(Sha256::digest(&bytes).into()), time]));
+        manifest.push(json!([
+            plan_id,
+            store_id,
+            ContentDigest::from_sha256(Sha256::digest(&bytes).into()),
+            time
+        ]));
         records.push(PinOwnershipClaim {
             plan_id,
             binding_id: recipe.plan().document().binding_id.clone(),
@@ -205,7 +230,10 @@ pub(crate) fn load(connection: &Connection, mapped: &mapping::Catalog) -> Result
     }
     // For each binding, claims must be a contiguous owned prefix and use
     // exactly one stable store ID. A newer unretained recipe is permitted.
-    let by_plan: BTreeMap<_, _> = records.iter().map(|record| (&record.plan_id, record)).collect();
+    let by_plan: BTreeMap<_, _> = records
+        .iter()
+        .map(|record| (&record.plan_id, record))
+        .collect();
     let mut store_by_binding = BTreeMap::new();
     let mut gap = BTreeSet::new();
     for recipe in &mapped.records {
@@ -214,7 +242,8 @@ pub(crate) fn load(connection: &Connection, mapped: &mapping::Catalog) -> Result
             if gap.contains(&plan.binding_id) {
                 return Err(ErrorCode::CorruptState.into());
             }
-            if store_by_binding.insert(&plan.binding_id, &record.store_id)
+            if store_by_binding
+                .insert(&plan.binding_id, &record.store_id)
                 .is_some_and(|previous| previous != &record.store_id)
             {
                 return Err(ErrorCode::CorruptState.into());
@@ -248,11 +277,19 @@ pub(crate) fn insert(
     let catalog = load(connection, &mapped)?;
     let mut required = BTreeSet::new();
     let mut pending = Vec::new();
-    for recipe in mapped.records.iter().filter(|recipe| &recipe.plan().document().binding_id == binding) {
+    for recipe in mapped
+        .records
+        .iter()
+        .filter(|recipe| &recipe.plan().document().binding_id == binding)
+    {
         let plan_id = &recipe.plan().document().plan_id;
         let pins = recipe_pins(recipe)?;
         required.extend(pins.iter().cloned());
-        if let Some(existing) = catalog.records.iter().find(|record| &record.plan_id == plan_id) {
+        if let Some(existing) = catalog
+            .records
+            .iter()
+            .find(|record| &record.plan_id == plan_id)
+        {
             if &existing.store_id != store_id {
                 return Err(ErrorCode::IdempotencyConflict.into());
             }

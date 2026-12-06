@@ -37,7 +37,11 @@ pub struct MappingStateCheckpoint {
 
 impl MappingStateCheckpoint {
     pub(crate) fn new(audit: AuditCheckpoint, mapping: MappingCheckpoint) -> Self {
-        Self { audit, mapping, pins: None }
+        Self {
+            audit,
+            mapping,
+            pins: None,
+        }
     }
 
     pub(crate) fn with_pins(mut self, pins: Option<RecoveryPinCheckpoint>) -> Self {

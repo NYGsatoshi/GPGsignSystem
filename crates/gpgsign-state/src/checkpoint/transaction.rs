@@ -17,9 +17,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, AuditCheckpoint, ErrorCode, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
-    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint,
-    RecoveryPinClaim, Result, StateStore, database, database::StorageProfile, filesystem,
-    mapping, pin_staging, staging,
+    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint, RecoveryPinClaim,
+    Result, StateStore, database, database::StorageProfile, filesystem, mapping, pin_staging,
+    staging,
 };
 
 use super::{
@@ -121,7 +121,11 @@ impl TransactionCheckpoint {
     }
 
     fn payload(&self) -> String {
-        let marker = if self.state.pins().is_some() { PIN_MARKER } else { MARKER };
+        let marker = if self.state.pins().is_some() {
+            PIN_MARKER
+        } else {
+            MARKER
+        };
         let mut payload = format!(
             "{marker}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
             self.id,
@@ -486,7 +490,12 @@ impl PreparedMappingStore {
         journal_root: impl AsRef<Path>,
         id: &UuidId,
     ) -> Result<Self> {
-        Self::create_profile(state_root.as_ref(), journal_root.as_ref(), id, StorageProfile::MappingStagingV3)
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::MappingStagingV3,
+        )
     }
 
     /// Fresh-only v4 paused catalog. The original v3 entry points never adopt it.
@@ -495,7 +504,12 @@ impl PreparedMappingStore {
         journal_root: impl AsRef<Path>,
         id: &UuidId,
     ) -> Result<Self> {
-        Self::create_profile(state_root.as_ref(), journal_root.as_ref(), id, StorageProfile::PinStagingV4)
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::PinStagingV4,
+        )
     }
 
     fn create_profile(
@@ -526,7 +540,13 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected: Option<&ContentDigest>,
     ) -> Result<Self> {
-        Self::open_profile(state_root.as_ref(), journal_root.as_ref(), id, expected, StorageProfile::MappingStagingV3)
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected,
+            StorageProfile::MappingStagingV3,
+        )
     }
 
     pub fn open_pin_staging(
@@ -535,7 +555,13 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected: &ContentDigest,
     ) -> Result<Self> {
-        Self::open_profile(state_root.as_ref(), journal_root.as_ref(), id, Some(expected), StorageProfile::PinStagingV4)
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            Some(expected),
+            StorageProfile::PinStagingV4,
+        )
     }
 
     fn open_profile(
@@ -577,7 +603,13 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected_before: &ContentDigest,
     ) -> Result<(Self, CheckpointPhase)> {
-        Self::recover_profile(state_root.as_ref(), journal_root.as_ref(), id, expected_before, StorageProfile::MappingStagingV3)
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::MappingStagingV3,
+        )
     }
 
     pub fn recover_pin_staging(
@@ -586,7 +618,13 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected_before: &ContentDigest,
     ) -> Result<(Self, CheckpointPhase)> {
-        Self::recover_profile(state_root.as_ref(), journal_root.as_ref(), id, expected_before, StorageProfile::PinStagingV4)
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::PinStagingV4,
+        )
     }
 
     fn recover_profile(
@@ -629,8 +667,12 @@ impl PreparedMappingStore {
                 return Err(ErrorCode::CheckpointMismatch.into());
             }
             phase = journal.last().phase();
-            (state, _) =
-                StateStore::open_prepared_mapping(&state_root, journal.last().state(), None, profile)?;
+            (state, _) = StateStore::open_prepared_mapping(
+                &state_root,
+                journal.last().state(),
+                None,
+                profile,
+            )?;
         }
         let store = Self {
             state,

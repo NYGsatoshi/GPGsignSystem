@@ -134,17 +134,17 @@ fn pin_claim(pin: &RecoveryPin) -> Result<RecoveryPinClaim> {
 }
 
 fn claim_set(pins: &[RecoveryPin]) -> Result<BTreeSet<RecoveryPinClaim>> {
-    let set = pins.iter().map(pin_claim).collect::<Result<BTreeSet<_>>>()?;
+    let set = pins
+        .iter()
+        .map(pin_claim)
+        .collect::<Result<BTreeSet<_>>>()?;
     if set.len() != pins.len() {
         return Err(GitError::RecoveryPinMismatch.into());
     }
     Ok(set)
 }
 
-async fn observe(
-    engine: &GitEngine,
-    store: &ManagedStore,
-) -> Result<BTreeSet<RecoveryPinClaim>> {
+async fn observe(engine: &GitEngine, store: &ManagedStore) -> Result<BTreeSet<RecoveryPinClaim>> {
     claim_set(&engine.list_recovery_pins(store).await?)
 }
 
@@ -157,7 +157,9 @@ pub async fn inspect_pin_ownership(
     store_id: &UuidId,
 ) -> Result<PinReconciliation> {
     let checkpoint = state.head()?.digest().clone();
-    let owned: BTreeSet<_> = state.state()?.staged_pin_ownership()?
+    let owned: BTreeSet<_> = state
+        .state()?
+        .staged_pin_ownership()?
         .into_iter()
         .filter(|record| record.store_id() == store_id)
         .flat_map(|record| record.pins().to_vec())
@@ -218,15 +220,23 @@ pub async fn retain_and_record_keyed_history(
     request: PinOwnershipRequest<'_>,
 ) -> Result<RecordedRecoveryHistory> {
     let snapshot = snapshot(state, &request)?;
-    let planned: BTreeSet<_> = expected_recovery_pin_claims(&snapshot)?.into_iter().collect();
+    let planned: BTreeSet<_> = expected_recovery_pin_claims(&snapshot)?
+        .into_iter()
+        .collect();
     let before = inspect_pin_ownership(engine, store, state, request.store_id).await?;
     require_no_missing(&before)?;
     if before.orphans().iter().any(|pin| !planned.contains(pin)) {
         return Err(PinOwnershipError::UnexpectedPins);
     }
     let retained = reverify_and_retain_keyed_staged_history(
-        engine, store, verifier, &snapshot, request.keys, request.now,
-    ).await?;
+        engine,
+        store,
+        verifier,
+        &snapshot,
+        request.keys,
+        request.now,
+    )
+    .await?;
     let checked = claim_set(retained.retained().pins())?;
     if checked != planned {
         return Err(GitError::RecoveryPinMismatch.into());
@@ -238,14 +248,21 @@ pub async fn retain_and_record_keyed_history(
     }
     let pins: Vec<_> = checked.into_iter().collect();
     state.stage_pin_ownership(
-        request.expected_head, request.binding, request.store_id, &pins, request.now,
+        request.expected_head,
+        request.binding,
+        request.store_id,
+        &pins,
+        request.now,
     )?;
     let report = inspect_pin_ownership(engine, store, state, request.store_id).await?;
     require_no_missing(&report)?;
     if !report.orphans().is_empty() {
         return Err(PinOwnershipError::UnexpectedPins);
     }
-    Ok(RecordedRecoveryHistory { checkpoint: state.head()?.clone(), retained })
+    Ok(RecordedRecoveryHistory {
+        checkpoint: state.head()?.clone(),
+        retained,
+    })
 }
 
 /// Reopen-side diagnostic: no missing or unowned refs, complete recorded
@@ -259,7 +276,9 @@ pub async fn reverify_recorded_keyed_history(
     request: PinOwnershipRequest<'_>,
 ) -> Result<RecordedRecoveryHistory> {
     let snapshot = snapshot(state, &request)?;
-    let planned: BTreeSet<_> = expected_recovery_pin_claims(&snapshot)?.into_iter().collect();
+    let planned: BTreeSet<_> = expected_recovery_pin_claims(&snapshot)?
+        .into_iter()
+        .collect();
     let before = inspect_pin_ownership(engine, store, state, request.store_id).await?;
     require_no_missing(&before)?;
     if !before.orphans().is_empty() {
@@ -270,13 +289,22 @@ pub async fn reverify_recorded_keyed_history(
         return Err(PinOwnershipError::UnrecordedHistory);
     }
     let retained = reverify_retained_keyed_staged_history(
-        engine, store, verifier, &snapshot, request.keys, request.now,
-    ).await?;
+        engine,
+        store,
+        verifier,
+        &snapshot,
+        request.keys,
+        request.now,
+    )
+    .await?;
     if claim_set(retained.retained().pins())? != planned
         || observe(engine, store).await? != owned
         || state.head()?.digest() != request.expected_head
     {
         return Err(GitError::RecoveryPinMismatch.into());
     }
-    Ok(RecordedRecoveryHistory { checkpoint: state.head()?.clone(), retained })
+    Ok(RecordedRecoveryHistory {
+        checkpoint: state.head()?.clone(),
+        retained,
+    })
 }
