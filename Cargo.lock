@@ -303,6 +303,7 @@ dependencies = [
  "gpgsign-config",
  "gpgsign-contracts",
  "gpgsign-domain",
+ "gpgsign-git",
  "rusqlite",
  "rustix",
  "serde_json",

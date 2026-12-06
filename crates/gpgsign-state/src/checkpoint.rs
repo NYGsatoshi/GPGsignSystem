@@ -19,7 +19,7 @@ use gpgsign_domain::{AuditDigest, ContentDigest, UtcSeconds, UuidId};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ActorId, AuditCheckpoint, ErrorCode, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
+    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
     MutationReceipt, PauseRequest, RecoveryPinCheckpoint, Result, StateStore, filesystem,
 };
 
@@ -33,6 +33,7 @@ pub struct MappingStateCheckpoint {
     audit: AuditCheckpoint,
     mapping: MappingCheckpoint,
     pins: Option<RecoveryPinCheckpoint>,
+    evidence: Option<EvidenceCatalogCheckpoint>,
 }
 
 impl MappingStateCheckpoint {
@@ -41,12 +42,22 @@ impl MappingStateCheckpoint {
             audit,
             mapping,
             pins: None,
+            evidence: None,
         }
     }
 
     pub(crate) fn with_pins(mut self, pins: Option<RecoveryPinCheckpoint>) -> Self {
         self.pins = pins;
         self
+    }
+
+    pub(crate) fn with_evidence(mut self, evidence: Option<EvidenceCatalogCheckpoint>) -> Self {
+        self.evidence = evidence;
+        self
+    }
+
+    pub fn evidence(&self) -> Option<&EvidenceCatalogCheckpoint> {
+        self.evidence.as_ref()
     }
 
     pub fn pins(&self) -> Option<&RecoveryPinCheckpoint> {
@@ -175,21 +186,23 @@ fn check_state_transition(
     prior: &MappingStateCheckpoint,
     next: &MappingStateCheckpoint,
 ) -> Result<()> {
-    if next == prior || next.pins().is_some() != prior.pins().is_some() {
+    if next.pins().is_some() != prior.pins().is_some()
+        || next.evidence().is_some() != prior.evidence().is_some()
+    {
         return Err(ErrorCode::CorruptState.into());
     }
     let old_audit = prior.audit();
     let new_audit = next.audit();
+    let changes = usize::from(next.mapping() != prior.mapping())
+        + usize::from(next.pins() != prior.pins())
+        + usize::from(next.evidence() != prior.evidence());
     if new_audit.sequence() == old_audit.sequence() {
-        if new_audit != old_audit
-            || (next.mapping() == prior.mapping()) == (next.pins() == prior.pins())
-        {
+        if new_audit != old_audit || changes != 1 {
             return Err(ErrorCode::CorruptState.into());
         }
     } else if new_audit.sequence() != old_audit.sequence() + 1
         || new_audit.event_hash() == old_audit.event_hash()
-        || next.mapping() != prior.mapping()
-        || next.pins() != prior.pins()
+        || changes != 0
     {
         return Err(ErrorCode::CorruptState.into());
     }
