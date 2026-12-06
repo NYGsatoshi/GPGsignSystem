@@ -181,6 +181,7 @@ pub struct RuntimeReport {
     pub(crate) storage_version: u32,
     pub(crate) staging_migration_digest: Option<ContentDigest>,
     pub(crate) mapping_migration_digest: Option<ContentDigest>,
+    pub(crate) pin_migration_digest: Option<ContentDigest>,
     pub(crate) sqlite_version: String,
     pub(crate) sqlite_source_id: String,
     pub(crate) migration_digest: ContentDigest,
@@ -205,6 +206,9 @@ impl RuntimeReport {
     }
     pub fn mapping_migration_digest(&self) -> Option<&ContentDigest> {
         self.mapping_migration_digest.as_ref()
+    }
+    pub fn pin_migration_digest(&self) -> Option<&ContentDigest> {
+        self.pin_migration_digest.as_ref()
     }
     pub fn sqlite_version(&self) -> &str {
         &self.sqlite_version
