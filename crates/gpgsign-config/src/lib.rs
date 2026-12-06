@@ -16,6 +16,7 @@ mod public_key;
 mod registry_history;
 mod resolution;
 mod revision_history;
+mod rotation;
 mod shape;
 
 pub use endpoint_observation::{EndpointObservation, EndpointRole, check_endpoint_observation};
@@ -26,6 +27,8 @@ pub use resolution::{ResolvedPolicy, ValidatedResolutionContext, resolve_policy}
 pub use revision_history::{
     MAX_REVISION_HISTORY_BYTES, MAX_REVISION_HISTORY_POLICIES, validate_revision_history,
 };
+
+pub use rotation::check_signing_rotation;
 
 use std::fmt;
 

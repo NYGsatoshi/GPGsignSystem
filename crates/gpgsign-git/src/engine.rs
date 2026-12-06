@@ -9,14 +9,14 @@ use tokio::time::timeout;
 
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
-    LinearRange, ManagedStore, OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest,
-    Result, RetainedPlanHistory, ReverifiedPlanHistory, TrustedGit, VerifiedCommit,
-    VerifiedPlanBatch, VerifiedPlanContinuation,
+    KeyedHistoryVerificationRequest, LinearRange, ManagedStore, OpenPgpVerifier,
+    PlanContinuationRequest, PlanVerificationRequest, Result, RetainedPlanHistory,
+    ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
-        VerifiedPlanEntry, check_continuation, check_history, check_initial_plan, check_output,
-        check_source,
+        VerifiedPlanEntry, check_continuation, check_history, check_initial_plan,
+        check_keyed_history, check_output, check_source,
     },
     process::{Runner, args},
     recovery_pins::{create_transaction, expected_pins, missing_pins},
@@ -333,7 +333,31 @@ impl GitEngine {
             .map_err(|_| GitError::StoreBusy)?;
         timeout(self.batch_deadline(&first)?, async {
             store.validate(&self.limits)?;
-            self.verify_history_internal(store, verifier, &request)
+            self.verify_history_internal(store, verifier, &request.requests())
+                .await
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Recheck a key-rotated historical chain using explicit, same-time
+    /// assessments and the exact public export for each immutable revision.
+    /// This separate read-only API does not admit trusted key status or consent.
+    pub async fn reverify_keyed_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: KeyedHistoryVerificationRequest<'_>,
+    ) -> Result<ReverifiedPlanHistory> {
+        let batches = check_keyed_history(&request, &self.limits)?;
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        // The rotation boundary preserves effective operation limits.
+        timeout(self.batch_deadline(&batches[0])?, async {
+            store.validate(&self.limits)?;
+            self.verify_history_internal(store, verifier, &batches)
                 .await
         })
         .await
@@ -389,7 +413,7 @@ impl GitEngine {
                 return Err(GitError::BudgetExceeded);
             }
             let history = self
-                .verify_history_internal(store, verifier, &request)
+                .verify_history_internal(store, verifier, &request.requests())
                 .await?;
             // Do not derive writes from a changed inventory or accept a
             // substituted pin that appeared during native verification.
@@ -439,12 +463,11 @@ impl GitEngine {
         &self,
         store: &ManagedStore,
         verifier: &OpenPgpVerifier,
-        request: &HistoryVerificationRequest<'_>,
+        batches: &[PlanVerificationRequest<'_>],
     ) -> Result<ReverifiedPlanHistory> {
         let mut budget = ObjectBudget::default();
-        let mut results: Vec<VerifiedPlanBatch> = Vec::with_capacity(request.batches.len());
-        for batch in request.batches {
-            let current = request.batch(batch);
+        let mut results: Vec<VerifiedPlanBatch> = Vec::with_capacity(batches.len());
+        for batch in batches {
             if let Some(prior) = results.last() {
                 let last = prior.results().last().ok_or(GitError::InvalidSelection)?;
                 if last.commit().signed_oid() != &batch.plan.document().destination_anchor_oid {
@@ -452,7 +475,7 @@ impl GitEngine {
                 }
             }
             results.push(
-                self.verify_batch_internal(store, verifier, &current, &mut budget)
+                self.verify_batch_internal(store, verifier, batch, &mut budget)
                     .await?,
             );
         }

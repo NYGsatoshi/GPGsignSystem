@@ -18,9 +18,10 @@ are linked to the retained v2 resolution. The supported staging profile is
 rebuild-only, message-preserving, DCO Disabled/Preserve, credential-free and
 sign-and-publish scope. The first recipe for each binding uses absent
 destination and fixed base anchors. Subsequent recipes must use the same
-epoch, base and policy, exact prior head mapping, and preserve the prior
-observed suffix. Source and signed OIDs cannot collide across this chain.
-Key rotation, adoption, rewrite and original-object reuse are deferred.
+epoch and base, exact prior head mapping, and preserve the prior observed
+suffix. Policy transitions are limited to the signing-key rotation profile
+below. Source and signed OIDs cannot collide across this chain.
+Adoption, rewrite and original-object reuse are deferred.
 No Git objects or signatures are checked in this storage API; native
 verification and the complete runtime policy checks remain mandatory.
 
@@ -134,3 +135,53 @@ explicit successful restoration while the objects still exist. Separate
 ordinary Git integration covers loose/packed refs, a conflicting target,
 invalid purpose/UUID and symbolic refs. No external dependencies or
 migration bytes change.
+
+## Narrow signing-key rotation and current-status diagnostics
+
+A new resolved policy may extend the same staged binding only when the
+selected context changes exactly its configuration digest, policy revision
+and signing profile revision/key fingerprints. The stable profile identity,
+route, identity snapshot, all selected scopes and all effective policy
+fields other than the two revision identities stay unchanged. New key
+pairs must differ, and returning to a previously used pair in this retained
+history is rejected. Exact repetition remains allowed. This is checked
+during append and full SQLite reconstruction, with existing staged
+registry revision consistency still enforced. The v3 schema, digest domain
+and existing stored recipe bytes do not change. The old reader rejects
+newly rotated histories rather than misinterpreting them.
+
+The owned replay snapshot now resolves every recipe to its exact retained
+policy. The new read-only keyed replay API takes a current explicit
+assessment and exact public export per used signing-profile revision.
+It checks full fingerprints, public export digest, and equality of the
+host-supplied observation and verification time. Unknown, missing, stale,
+ambiguous or explicitly revoked assessments fail closed. Every actual
+signature still undergoes native GPG verification using its own original
+policy and selected public export at the supplied current time. A usable
+claim is not authenticated key status; the host must supply current public
+material and independent status admission. No online revocation retrieval
+or trusted status registry is implemented. Existing single-policy and
+retention APIs remain closed to rotated histories. No automatic fallback,
+historic-signing-time inference, approval or publication is introduced.
+
+All batches retain the original fixed base and parent relationships,
+observed suffixes, unique identifiers and shared object budget. The
+aggregate plan and commit limits remain bounded by every retained policy.
+The recovery wrapper compares the exact reconstructed transforms and
+binds evidence to the snapshot checkpoint.
+
+A public-only rotation fixture signs the already existing exact second
+unsigned payload with a different disposable Ed25519 signing subkey and
+preserves the first signed parent. Independent Git 2.47.3 and GnuPG 2.4.7
+public-only verification checked the exact payload and full fingerprints;
+the generation keyring was removed. The mandatory SQLite/GPG integration
+adds a checked rotated-catalog reopen, actual distinct signer evidence,
+explicit revocation/unknown/stale/export-mismatch and missing-key
+rejections, and the old single-key API's rejection. No existing migration
+or external dependency version changes.
+
+The native rotation regression runs as its own mandatory named test, sharing
+the disposable-history fixture setup with the existing recovery regression.
+This avoids an oversized combined debug async test frame on Windows without
+raising stack limits or weakening any case. Returning to the old key pair
+is also tested against the staged catalog, with its checkpoint unchanged.

@@ -1,13 +1,13 @@
 //! Inert replay recipes, not verified mappings or authorization.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use gpgsign_config::ResolvedPolicy;
+use gpgsign_config::{ResolvedPolicy, check_signing_rotation};
 use gpgsign_contracts::{
     AuthorizationScope, CommitAction, DcoMode, MessagePolicy, ValidatedSigningPlan,
     ValidatedTransformDocument, canonicalize, parse_strict,
 };
-use gpgsign_domain::{BindingId, ContentDigest, EndpointLocator, GitOid, UtcSeconds};
+use gpgsign_domain::{BindingId, ContentDigest, EndpointLocator, GitOid, PlanId, UtcSeconds};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -76,7 +76,7 @@ impl MappingRecipe {
 #[derive(Debug, Clone)]
 pub struct MappingReplayHistory {
     checkpoint: MappingCheckpoint,
-    policy: ResolvedPolicy,
+    policies: BTreeMap<String, ResolvedPolicy>,
     records: Vec<MappingRecipe>,
 }
 
@@ -85,8 +85,20 @@ impl MappingReplayHistory {
         &self.checkpoint
     }
 
+    /// The initial policy, retained for the original single-policy diagnostic.
+    /// Use policy_for for each recipe when checking a rotated history.
     pub fn policy(&self) -> &ResolvedPolicy {
-        &self.policy
+        self.policy_for(&self.records[0].plan.document().plan_id)
+            .expect("reconstructed initial policy")
+    }
+
+    pub fn policy_for(&self, plan_id: &PlanId) -> Option<&ResolvedPolicy> {
+        let record = self
+            .records
+            .iter()
+            .find(|record| &record.plan.document().plan_id == plan_id)?;
+        self.policies
+            .get(record.plan.document().policy.revision_id.as_str())
     }
 
     pub fn records(&self) -> &[MappingRecipe] {
@@ -108,16 +120,28 @@ pub(crate) fn history(
         .into_iter()
         .filter(|record| &record.plan.document().binding_id == binding)
         .collect();
-    let first = records.first().ok_or(ErrorCode::NotFound)?;
-    let revision = first.plan.document().policy.revision_id.as_str();
-    let policy = staged
-        .resolutions
-        .into_iter()
-        .find(|policy| policy.context().document()["policy_revision_id"].as_str() == Some(revision))
-        .ok_or(ErrorCode::CorruptState)?;
+    if records.is_empty() {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let revisions: BTreeSet<_> = records
+        .iter()
+        .map(|record| record.plan.document().policy.revision_id.as_str())
+        .collect();
+    let mut policies = BTreeMap::new();
+    for policy in staged.resolutions {
+        let revision = policy.context().document()["policy_revision_id"]
+            .as_str()
+            .ok_or(ErrorCode::CorruptState)?;
+        if revisions.contains(revision) {
+            policies.insert(revision.to_owned(), policy);
+        }
+    }
+    if policies.len() != revisions.len() {
+        return Err(ErrorCode::CorruptState.into());
+    }
     Ok(MappingReplayHistory {
         checkpoint: catalog.checkpoint,
-        policy,
+        policies,
         records,
     })
 }
@@ -290,7 +314,11 @@ fn build(
     })
 }
 
-fn check_append(records: &[MappingRecipe], recipe: &MappingRecipe) -> Result<()> {
+fn check_append(
+    records: &[MappingRecipe],
+    recipe: &MappingRecipe,
+    staged: &staging::Catalog,
+) -> Result<()> {
     let data = recipe.plan.document();
     let mut sources = BTreeSet::from([&data.base_oid]);
     let mut signed = BTreeSet::new();
@@ -303,10 +331,7 @@ fn check_append(records: &[MappingRecipe], recipe: &MappingRecipe) -> Result<()>
         if old.binding_id != data.binding_id {
             continue;
         }
-        if old.history_epoch_id != data.history_epoch_id
-            || old.base_oid != data.base_oid
-            || old.policy != data.policy
-        {
+        if old.history_epoch_id != data.history_epoch_id || old.base_oid != data.base_oid {
             return Err(ErrorCode::IdempotencyConflict.into());
         }
         for entry in &old.commits {
@@ -319,6 +344,30 @@ fn check_append(records: &[MappingRecipe], recipe: &MappingRecipe) -> Result<()>
     }
     if let Some(previous) = previous {
         let old = previous.plan.document();
+        let find_policy = |id: &str| {
+            staged
+                .resolutions
+                .iter()
+                .find(|policy| {
+                    policy.context().document()["policy_revision_id"].as_str() == Some(id)
+                })
+                .ok_or(ErrorCode::CorruptState)
+        };
+        let changed = check_signing_rotation(
+            find_policy(old.policy.revision_id.as_str())?,
+            find_policy(data.policy.revision_id.as_str())?,
+        )
+        .map_err(|_| ErrorCode::IdempotencyConflict)?;
+        if changed
+            && records.iter().any(|record| {
+                let prior = record.plan.document();
+                prior.binding_id == data.binding_id
+                    && prior.signing.primary_fingerprint == data.signing.primary_fingerprint
+                    && prior.signing.signing_fingerprint == data.signing.signing_fingerprint
+            })
+        {
+            return Err(ErrorCode::IdempotencyConflict.into());
+        }
         let head = &previous
             .candidates
             .last()
@@ -418,7 +467,7 @@ pub(crate) fn load(connection: &Connection, staged: &staging::Catalog) -> Result
         if recipe.canonical_candidates != candidate_bytes {
             return Err(ErrorCode::CorruptState.into());
         }
-        check_append(&records, &recipe).map_err(|_| ErrorCode::CorruptState)?;
+        check_append(&records, &recipe, staged).map_err(|_| ErrorCode::CorruptState)?;
         manifest.push(json!([
             position,
             plan_digest,
@@ -465,7 +514,7 @@ pub(crate) fn insert(
     if catalog.records.len() >= MAX_BATCHES {
         return Err(ErrorCode::BudgetExceeded.into());
     }
-    check_append(&catalog.records, &recipe)?;
+    check_append(&catalog.records, &recipe, &staged)?;
     connection.execute(
         "INSERT INTO staged_mapping_recipe VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![
