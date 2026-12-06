@@ -725,7 +725,6 @@ fn v4_pin_claims_bind_exact_recipes_and_prepared_checkpoint() {
     );
 }
 
-
 #[test]
 fn v5_genesis_and_prepared_checkpoint_keep_older_formats_separate() {
     let dir = tempfile::tempdir().unwrap();
@@ -734,11 +733,25 @@ fn v5_genesis_and_prepared_checkpoint_keep_older_formats_separate() {
     let id = journal_id();
     let mut store = PreparedMappingStore::create_evidence_staging(&root, &anchor, &id).unwrap();
     assert_eq!(store.state().unwrap().runtime().storage_version(), 5);
-    assert!(store.state().unwrap().runtime().evidence_migration_digest().is_some());
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .runtime()
+            .evidence_migration_digest()
+            .is_some()
+    );
     let before = store.head().unwrap().clone();
     assert!(before.state().pins().is_some());
     assert!(before.state().evidence().is_some());
-    assert!(store.state().unwrap().staged_verification_batches().unwrap().is_empty());
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .staged_verification_batches()
+            .unwrap()
+            .is_empty()
+    );
     let (config, _, _) = fixture();
     store.stage_configuration(&config, time(1)).unwrap();
     let after = store.head().unwrap().clone();
@@ -746,15 +759,28 @@ fn v5_genesis_and_prepared_checkpoint_keep_older_formats_separate() {
     assert_eq!(after.state().evidence(), before.state().evidence());
     drop(store);
     assert_eq!(
-        PreparedMappingStore::open_pin_staging(&root, &anchor, &id, after.digest()).unwrap_err().code(),
+        PreparedMappingStore::open_pin_staging(&root, &anchor, &id, after.digest())
+            .unwrap_err()
+            .code(),
         ErrorCode::UnsupportedSchema
     );
     assert_eq!(
-        PreparedMappingStore::recover_pin_staging(&root, &anchor, &id, before.digest()).unwrap_err().code(),
+        PreparedMappingStore::recover_pin_staging(&root, &anchor, &id, before.digest())
+            .unwrap_err()
+            .code(),
         ErrorCode::UnsupportedSchema
     );
-    let (store, phase) = PreparedMappingStore::recover_evidence_staging(&root, &anchor, &id, before.digest()).unwrap();
+    let (store, phase) =
+        PreparedMappingStore::recover_evidence_staging(&root, &anchor, &id, before.digest())
+            .unwrap();
     assert_eq!(phase, CheckpointPhase::Committed);
     assert_eq!(store.head().unwrap(), &after);
-    assert!(store.state().unwrap().staged_verification_batches().unwrap().is_empty());
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .staged_verification_batches()
+            .unwrap()
+            .is_empty()
+    );
 }

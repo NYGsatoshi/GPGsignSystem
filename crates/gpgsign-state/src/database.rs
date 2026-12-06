@@ -56,7 +56,10 @@ impl StorageProfile {
     }
 
     pub(crate) fn has_mapping(self) -> bool {
-        matches!(self, Self::MappingStagingV3 | Self::PinStagingV4 | Self::EvidenceStagingV5)
+        matches!(
+            self,
+            Self::MappingStagingV3 | Self::PinStagingV4 | Self::EvidenceStagingV5
+        )
     }
 
     pub(crate) fn has_pins(self) -> bool {
@@ -452,7 +455,9 @@ pub(crate) fn validate_database(
         staging_migration_digest: profile.has_staging().then(|| hash(MIGRATION_V2.as_bytes())),
         mapping_migration_digest: profile.has_mapping().then(|| hash(MIGRATION_V3.as_bytes())),
         pin_migration_digest: profile.has_pins().then(|| hash(MIGRATION_V4.as_bytes())),
-        evidence_migration_digest: profile.has_evidence().then(|| hash(MIGRATION_V5.as_bytes())),
+        evidence_migration_digest: profile
+            .has_evidence()
+            .then(|| hash(MIGRATION_V5.as_bytes())),
         sqlite_version: rusqlite::version().to_owned(),
         sqlite_source_id,
         migration_digest: hash(MIGRATION.as_bytes()),

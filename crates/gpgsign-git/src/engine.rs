@@ -317,7 +317,8 @@ impl GitEngine {
         request: PlanVerificationRequest<'_>,
     ) -> Result<NativeVerificationEvidence> {
         check_initial_plan(&request, &self.limits)?;
-        self.verify_evidence_internal(store, verifier, &request, false).await
+        self.verify_evidence_internal(store, verifier, &request, false)
+            .await
     }
 
     /// Active initial-plan evidence with current keyed assessment and all
@@ -335,7 +336,8 @@ impl GitEngine {
         let batches = check_keyed_history(&request, &self.limits)?;
         let batch = &batches[0];
         check_initial_plan(batch, &self.limits)?;
-        self.verify_evidence_internal(store, verifier, batch, true).await
+        self.verify_evidence_internal(store, verifier, batch, true)
+            .await
     }
 
     async fn verify_evidence_internal(
@@ -361,11 +363,17 @@ impl GitEngine {
             } else {
                 None
             };
-            let before = self.capture_verifier_profile(store, verifier, request.keyring).await?;
+            let before = self
+                .capture_verifier_profile(store, verifier, request.keyring)
+                .await?;
             let mut budget = ObjectBudget::default();
-            let batch = self.verify_batch_internal(store, verifier, request, &mut budget).await?;
+            let batch = self
+                .verify_batch_internal(store, verifier, request, &mut budget)
+                .await?;
             store.validate(&self.limits)?;
-            let after = self.capture_verifier_profile(store, verifier, request.keyring).await?;
+            let after = self
+                .capture_verifier_profile(store, verifier, request.keyring)
+                .await?;
             if !before.same_snapshot(&after) {
                 return Err(GitError::VerificationEvidenceMismatch);
             }
@@ -375,7 +383,9 @@ impl GitEngine {
                 return Err(GitError::SourceChanged);
             }
             NativeVerificationEvidence::from_batch(request, before, batch)
-        }).await.map_err(|_| GitError::Timeout)?
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
     }
 
     async fn capture_verifier_profile(

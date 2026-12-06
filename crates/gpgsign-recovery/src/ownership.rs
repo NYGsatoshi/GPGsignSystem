@@ -7,7 +7,8 @@ use std::fmt;
 
 use gpgsign_domain::{BindingId, ContentDigest, UtcSeconds, UuidId};
 use gpgsign_git::{
-    GitEngine, GitError, KeyedHistoryVerificationRequest, ManagedStore, NativeVerificationEvidence, OpenPgpVerifier, RecoveryPin, RecoveryPurpose,
+    GitEngine, GitError, KeyedHistoryVerificationRequest, ManagedStore, NativeVerificationEvidence,
+    OpenPgpVerifier, RecoveryPin, RecoveryPurpose,
 };
 use gpgsign_state::{
     ErrorCode, MappingReplayHistory, PreparedMappingStore, RecoveryPinClaim, RecoveryPinPurpose,
@@ -15,8 +16,8 @@ use gpgsign_state::{
 };
 
 use crate::{
-    HistoricalPublicKey, RetainedStagedHistory, candidate_pairs, keyed_batches, reverify_and_retain_keyed_staged_history,
-    reverify_retained_keyed_staged_history,
+    HistoricalPublicKey, RetainedStagedHistory, candidate_pairs, keyed_batches,
+    reverify_and_retain_keyed_staged_history, reverify_retained_keyed_staged_history,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,7 +312,6 @@ pub async fn reverify_recorded_keyed_history(
     })
 }
 
-
 /// Native evidence and the exact settled v5 journal head after recording.
 /// This result has no live authorization or mapping-reuse capability.
 #[derive(Clone, Debug)]
@@ -353,7 +353,9 @@ fn require_owned_history(
         return Err(PinOwnershipError::UnexpectedPins);
     }
     let owned: BTreeSet<_> = report.owned().iter().cloned().collect();
-    let planned: BTreeSet<_> = expected_recovery_pin_claims(snapshot)?.into_iter().collect();
+    let planned: BTreeSet<_> = expected_recovery_pin_claims(snapshot)?
+        .into_iter()
+        .collect();
     if !planned.is_subset(&owned) {
         return Err(PinOwnershipError::UnrecordedHistory);
     }
@@ -377,9 +379,16 @@ pub async fn verify_and_record_initial_mapping(
     require_owned_history(&snapshot, &before)?;
     let pairs = candidate_pairs(&snapshot);
     let batches = keyed_batches(&snapshot, &pairs, request.keys)?;
-    let evidence = engine.verify_retained_initial_evidence(
-        store, verifier, KeyedHistoryVerificationRequest { batches: &batches, now: request.now },
-    ).await?;
+    let evidence = engine
+        .verify_retained_initial_evidence(
+            store,
+            verifier,
+            KeyedHistoryVerificationRequest {
+                batches: &batches,
+                now: request.now,
+            },
+        )
+        .await?;
     if inspect_pin_ownership(engine, store, state, request.store_id).await? != before {
         return Err(GitError::RecoveryPinMismatch.into());
     }
@@ -389,7 +398,10 @@ pub async fn verify_and_record_initial_mapping(
     if after.owned() != before.owned() {
         return Err(GitError::RecoveryPinMismatch.into());
     }
-    Ok(RecordedVerificationBatch { checkpoint: state.head()?.clone(), evidence })
+    Ok(RecordedVerificationBatch {
+        checkpoint: state.head()?.clone(),
+        evidence,
+    })
 }
 
 /// Read-only revalidation of a persisted initial aggregate. An expired
@@ -405,7 +417,10 @@ pub async fn reverify_persisted_initial_mapping(
 ) -> Result<StagedVerificationBatch> {
     let snapshot = initial_evidence_snapshot(state, &request)?;
     let plan_id = &snapshot.records()[0].plan().document().plan_id;
-    let recorded = state.state()?.staged_verification_batches()?.into_iter()
+    let recorded = state
+        .state()?
+        .staged_verification_batches()?
+        .into_iter()
         .find(|batch| batch.plan_id() == plan_id)
         .ok_or(PinOwnershipError::UnrecordedVerification)?;
     if recorded.store_id() != request.store_id {

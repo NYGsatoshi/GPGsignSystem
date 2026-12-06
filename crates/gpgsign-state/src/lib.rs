@@ -21,7 +21,9 @@ pub use checkpoint::{
     PreparedMappingStore, TransactionCheckpoint,
 };
 pub use error::{ErrorCode, Result, StateError};
-pub use evidence_staging::{EvidenceCatalogCheckpoint, StagedVerificationBatch, StagedVerifiedMapping};
+pub use evidence_staging::{
+    EvidenceCatalogCheckpoint, StagedVerificationBatch, StagedVerifiedMapping,
+};
 pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingReplayHistory};
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
@@ -500,7 +502,9 @@ impl StateStore {
         } else {
             (None, None)
         };
-        Ok(MappingStateCheckpoint::new(audit, mapped.checkpoint).with_pins(pins).with_evidence(evidence))
+        Ok(MappingStateCheckpoint::new(audit, mapped.checkpoint)
+            .with_pins(pins)
+            .with_evidence(evidence))
     }
 
     /// All persisted non-authorizing pin claims in one checked v4 catalog.

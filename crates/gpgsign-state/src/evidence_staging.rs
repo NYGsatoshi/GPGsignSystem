@@ -88,16 +88,26 @@ struct Artifacts {
 
 impl Artifacts {
     fn size(&self) -> usize {
-        self.profile.len() + self.verification.len() + self.git_config.len()
-            + self.gpg_config.len() + self.public_keyring.len() + self.mappings.len()
+        self.profile.len()
+            + self.verification.len()
+            + self.git_config.len()
+            + self.gpg_config.len()
+            + self.public_keyring.len()
+            + self.mappings.len()
     }
 
     fn check_limits(&self) -> Result<()> {
         if self.size() > MAX_RECORD_BYTES
-            || [(&self.profile, 16384), (&self.verification, 262144),
-                (&self.git_config, 65536), (&self.gpg_config, 65536),
-                (&self.public_keyring, 1048576), (&self.mappings, 262144)]
-                .iter().any(|(bytes, maximum)| bytes.is_empty() || bytes.len() > *maximum)
+            || [
+                (&self.profile, 16384),
+                (&self.verification, 262144),
+                (&self.git_config, 65536),
+                (&self.gpg_config, 65536),
+                (&self.public_keyring, 1048576),
+                (&self.mappings, 262144),
+            ]
+            .iter()
+            .any(|(bytes, maximum)| bytes.is_empty() || bytes.len() > *maximum)
         {
             return Err(ErrorCode::BudgetExceeded.into());
         }
@@ -169,7 +179,11 @@ fn projections(
         return Err(ErrorCode::InvalidInput.into());
     }
     let mut mappings = Vec::with_capacity(results.len());
-    for ((result, candidate), transform) in results.iter().zip(recipe.candidates()).zip(recipe.transforms()) {
+    for ((result, candidate), transform) in results
+        .iter()
+        .zip(recipe.candidates())
+        .zip(recipe.transforms())
+    {
         let data = transform.document();
         if result.signed_oid != candidate.signed_oid
             || result.source_oid != data.source_oid
@@ -192,10 +206,20 @@ fn projections(
 }
 
 fn mapping_bytes(mappings: &[StagedVerifiedMapping]) -> Result<Vec<u8>> {
-    let values = mappings.iter().map(|m| json!([
-        m.source_oid, m.unsigned_oid, m.signed_oid, m.tree_oid, m.parent_oid,
-        m.transform_digest, m.verification_digest
-    ])).collect::<Vec<_>>();
+    let values = mappings
+        .iter()
+        .map(|m| {
+            json!([
+                m.source_oid,
+                m.unsigned_oid,
+                m.signed_oid,
+                m.tree_oid,
+                m.parent_oid,
+                m.transform_digest,
+                m.verification_digest
+            ])
+        })
+        .collect::<Vec<_>>();
     Ok(canonicalize(&json!(values))?)
 }
 
@@ -210,9 +234,8 @@ fn validate(
         return Err(ErrorCode::InvalidInput.into());
     }
     let profile = ValidatedVerifierProfile::from_json(&artifacts.profile)?;
-    let verification = ValidatedVerificationDocument::from_json(
-        &artifacts.verification, recipe.plan(), &profile,
-    )?;
+    let verification =
+        ValidatedVerificationDocument::from_json(&artifacts.verification, recipe.plan(), &profile)?;
     let p = profile.document();
     if profile.canonical_bytes() != artifacts.profile
         || verification.canonical_bytes() != artifacts.verification
@@ -236,7 +259,13 @@ fn validate(
     if artifacts.mappings != mapping_bytes(&mappings)? {
         return Err(ErrorCode::CorruptState.into());
     }
-    Ok(StagedVerificationBatch { store_id, profile, verification, mappings, artifacts })
+    Ok(StagedVerificationBatch {
+        store_id,
+        profile,
+        verification,
+        mappings,
+        artifacts,
+    })
 }
 
 pub(crate) struct Catalog {
@@ -249,8 +278,16 @@ pub(crate) fn load(
     mapped: &mapping::Catalog,
     pins: &pin_staging::Catalog,
 ) -> Result<Catalog> {
-    let recipes: BTreeMap<_, _> = mapped.records.iter().map(|recipe| (&recipe.plan().document().plan_id, recipe)).collect();
-    let owned: BTreeMap<_, _> = pins.records.iter().map(|pin| (pin.plan_id(), pin)).collect();
+    let recipes: BTreeMap<_, _> = mapped
+        .records
+        .iter()
+        .map(|recipe| (&recipe.plan().document().plan_id, recipe))
+        .collect();
+    let owned: BTreeMap<_, _> = pins
+        .records
+        .iter()
+        .map(|pin| (pin.plan_id(), pin))
+        .collect();
     let mut statement = connection.prepare(
         "SELECT plan_id,store_id,verification_digest,verified_at,profile_bytes,verification_bytes,git_config_bytes,gpg_config_bytes,public_keyring_bytes,mapping_bytes FROM staged_verification_batch ORDER BY plan_id",
     )?;
@@ -263,7 +300,8 @@ pub(crate) fn load(
             return Err(ErrorCode::BudgetExceeded.into());
         }
         let plan = PlanId::parse(&row.get::<_, String>(0)?).map_err(|_| ErrorCode::CorruptState)?;
-        let store = UuidId::parse(&row.get::<_, String>(1)?).map_err(|_| ErrorCode::CorruptState)?;
+        let store =
+            UuidId::parse(&row.get::<_, String>(1)?).map_err(|_| ErrorCode::CorruptState)?;
         let digest: String = row.get(2)?;
         let verified_at: i64 = row.get(3)?;
         let artifacts = Artifacts {
@@ -281,15 +319,20 @@ pub(crate) fn load(
         }
         let recipe = recipes.get(&plan).ok_or(ErrorCode::CorruptState)?;
         let pin = owned.get(&plan).ok_or(ErrorCode::CorruptState)?;
-        let record = validate(recipe, pin, store, artifacts).map_err(|_| ErrorCode::CorruptState)?;
+        let record =
+            validate(recipe, pin, store, artifacts).map_err(|_| ErrorCode::CorruptState)?;
         if record.verification.digest().as_str() != digest
             || record.verification.document().verified_at.as_u64() as i64 != verified_at
         {
             return Err(ErrorCode::CorruptState.into());
         }
         manifest.push(json!([
-            record.plan_id(), record.store_id(), record.verification.digest(),
-            record.profile.digest(), verified_at, hash(&record.artifacts.mappings)
+            record.plan_id(),
+            record.store_id(),
+            record.verification.digest(),
+            record.profile.digest(),
+            verified_at,
+            hash(&record.artifacts.mappings)
         ]));
         records.push(record);
     }
@@ -314,13 +357,24 @@ pub(crate) fn insert(
     let catalog = load(connection, &mapped, &pins)?;
     let verification = evidence.verification();
     let plan_id = &verification.document().plan_id;
-    let recipe = mapped.records.iter().find(|r| &r.plan().document().plan_id == plan_id)
+    let recipe = mapped
+        .records
+        .iter()
+        .find(|r| &r.plan().document().plan_id == plan_id)
         .ok_or(ErrorCode::NotFound)?;
-    let pin = pins.records.iter().find(|p| p.plan_id() == plan_id).ok_or(ErrorCode::NotFound)?;
-    let resolved = staged.resolutions.iter().find(|r| {
-        r.context().document()["policy_revision_id"].as_str()
-            == Some(recipe.plan().document().policy.revision_id.as_str())
-    }).ok_or(ErrorCode::CorruptState)?;
+    let pin = pins
+        .records
+        .iter()
+        .find(|p| p.plan_id() == plan_id)
+        .ok_or(ErrorCode::NotFound)?;
+    let resolved = staged
+        .resolutions
+        .iter()
+        .find(|r| {
+            r.context().document()["policy_revision_id"].as_str()
+                == Some(recipe.plan().document().policy.revision_id.as_str())
+        })
+        .ok_or(ErrorCode::CorruptState)?;
     let batch = evidence.batch();
     if batch.plan_digest() != recipe.plan().digest()
         || batch.verified_at() != verification.document().verified_at
@@ -329,7 +383,12 @@ pub(crate) fn insert(
     {
         return Err(ErrorCode::InvalidInput.into());
     }
-    for ((entry, transform), candidate) in batch.results().iter().zip(recipe.transforms()).zip(recipe.candidates()) {
+    for ((entry, transform), candidate) in batch
+        .results()
+        .iter()
+        .zip(recipe.transforms())
+        .zip(recipe.candidates())
+    {
         if entry.transform().canonical_bytes() != transform.canonical_bytes()
             || entry.commit().unsigned_oid() != &candidate.unsigned_oid
             || entry.commit().signed_oid() != &candidate.signed_oid
@@ -358,10 +417,18 @@ pub(crate) fn insert(
     let bytes = &record.artifacts;
     connection.execute(
         "INSERT INTO staged_verification_batch VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![plan_id.as_str(), store_id.as_str(), verification.digest().as_str(),
+        params![
+            plan_id.as_str(),
+            store_id.as_str(),
+            verification.digest().as_str(),
             verification.document().verified_at.as_u64() as i64,
-            &bytes.profile, &bytes.verification, &bytes.git_config, &bytes.gpg_config,
-            &bytes.public_keyring, &bytes.mappings],
+            &bytes.profile,
+            &bytes.verification,
+            &bytes.git_config,
+            &bytes.gpg_config,
+            &bytes.public_keyring,
+            &bytes.mappings
+        ],
     )?;
     load(connection, &mapped, &pins)?;
     Ok(true)

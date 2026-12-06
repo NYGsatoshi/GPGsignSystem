@@ -16,10 +16,10 @@ use rusqlite::{Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
-    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint, RecoveryPinClaim,
-    Result, StateStore, database, database::StorageProfile, evidence_staging, filesystem, mapping, pin_staging,
-    staging,
+    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, LOCK_FILE_NAME,
+    MappingCandidate, MappingCheckpoint, MappingStateCheckpoint, MutationReceipt, PauseRequest,
+    RecoveryPinCheckpoint, RecoveryPinClaim, Result, StateStore, database,
+    database::StorageProfile, evidence_staging, filesystem, mapping, pin_staging, staging,
 };
 
 use super::{
@@ -190,7 +190,9 @@ impl TransactionCheckpoint {
             sequence,
             previous,
             phase,
-            MappingStateCheckpoint::new(audit, mapping).with_pins(pins).with_evidence(evidence),
+            MappingStateCheckpoint::new(audit, mapping)
+                .with_pins(pins)
+                .with_evidence(evidence),
         );
         // Re-encode the complete payload AND checksum; no trailing or
         // alternate representations can be admitted.
@@ -533,7 +535,12 @@ impl PreparedMappingStore {
         journal_root: impl AsRef<Path>,
         id: &UuidId,
     ) -> Result<Self> {
-        Self::create_profile(state_root.as_ref(), journal_root.as_ref(), id, StorageProfile::EvidenceStagingV5)
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::EvidenceStagingV5,
+        )
     }
 
     fn create_profile(
@@ -595,7 +602,13 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected: &ContentDigest,
     ) -> Result<Self> {
-        Self::open_profile(state_root.as_ref(), journal_root.as_ref(), id, Some(expected), StorageProfile::EvidenceStagingV5)
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            Some(expected),
+            StorageProfile::EvidenceStagingV5,
+        )
     }
 
     fn open_profile(
@@ -669,7 +682,13 @@ impl PreparedMappingStore {
         id: &UuidId,
         expected_before: &ContentDigest,
     ) -> Result<(Self, CheckpointPhase)> {
-        Self::recover_profile(state_root.as_ref(), journal_root.as_ref(), id, expected_before, StorageProfile::EvidenceStagingV5)
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::EvidenceStagingV5,
+        )
     }
 
     fn recover_profile(

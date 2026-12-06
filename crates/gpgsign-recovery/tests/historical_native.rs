@@ -19,9 +19,9 @@ use gpgsign_recovery::{
     HistoricalPublicKey, PinOwnershipError, PinOwnershipRequest, inspect_pin_ownership,
     retain_and_record_keyed_history, reverify_and_retain_keyed_staged_history,
     reverify_and_retain_staged_history, reverify_keyed_staged_history,
-    reverify_recorded_keyed_history, reverify_retained_keyed_staged_history,
-    reverify_retained_staged_history, reverify_staged_history,
-    verify_and_record_initial_mapping, reverify_persisted_initial_mapping,
+    reverify_persisted_initial_mapping, reverify_recorded_keyed_history,
+    reverify_retained_keyed_staged_history, reverify_retained_staged_history,
+    reverify_staged_history, verify_and_record_initial_mapping,
 };
 use gpgsign_state::{
     ErrorCode, MappingCandidate, MappingCheckpoint, MappingReplayHistory, PreparedMappingStore,
@@ -1421,7 +1421,6 @@ async fn native_persisted_recovery_pin_ownership() {
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
 
-
 fn active_aggregate_plan(fixture: &HistoryFixture) -> ValidatedSigningPlan {
     let mut value: Value = serde_json::from_slice(fixture.initial.canonical_bytes()).unwrap();
     let next: Value = serde_json::from_slice(fixture.next.canonical_bytes()).unwrap();
@@ -1429,7 +1428,13 @@ fn active_aggregate_plan(fixture: &HistoryFixture) -> ValidatedSigningPlan {
     value["observed_source_head_oid"] = next["observed_source_head_oid"].clone();
     let first = value["commits"][0]["source_oid"].clone();
     let mut eligible = vec![first.clone()];
-    eligible.extend(next["eligible_source_oids"].as_array().unwrap().iter().cloned());
+    eligible.extend(
+        next["eligible_source_oids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned(),
+    );
     value["eligible_source_oids"] = json!(eligible);
     let mut second = next["commits"][0].clone();
     second["destination_parent"] = json!({"kind": "prior", "source_oid": first});
@@ -1439,7 +1444,11 @@ fn active_aggregate_plan(fixture: &HistoryFixture) -> ValidatedSigningPlan {
     ValidatedSigningPlan::from_value(value).unwrap()
 }
 
-fn evidence_key(plan: &ValidatedSigningPlan, ring: &PublicKeyring, now: UtcSeconds) -> HistoricalKeyAssessment {
+fn evidence_key(
+    plan: &ValidatedSigningPlan,
+    ring: &PublicKeyring,
+    now: UtcSeconds,
+) -> HistoricalKeyAssessment {
     HistoricalKeyAssessment {
         profile_revision_id: plan.document().signing.profile_revision_id.clone(),
         primary: plan.document().signing.primary_fingerprint.clone(),
@@ -1454,16 +1463,31 @@ fn corrupt_aggregate_mapping(root: &std::path::Path) {
     let db = rusqlite::Connection::open(root.join(gpgsign_state::DATABASE_FILE_NAME)).unwrap();
     db.pragma_update(None, "recursive_triggers", true).unwrap();
     assert_eq!(
-        db.query_row("SELECT count(*) FROM verification_record", [], |row| row.get::<_, i64>(0)).unwrap(), 0
+        db.query_row("SELECT count(*) FROM verification_record", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
     );
     assert_eq!(
-        db.query_row("SELECT count(*) FROM commit_mapping", [], |row| row.get::<_, i64>(0)).unwrap(), 0
+        db.query_row("SELECT count(*) FROM commit_mapping", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
     );
-    assert!(db.execute("UPDATE staged_verification_batch SET mapping_bytes=x'5b5d'", []).is_err());
-    let trigger: String = db.query_row(
-        "SELECT sql FROM sqlite_schema WHERE name='staged_verification_batch_update'",
-        [], |row| row.get(0),
-    ).unwrap();
+    assert!(
+        db.execute(
+            "UPDATE staged_verification_batch SET mapping_bytes=x'5b5d'",
+            []
+        )
+        .is_err()
+    );
+    let trigger: String = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='staged_verification_batch_update'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     db.execute_batch("DROP TRIGGER staged_verification_batch_update; UPDATE staged_verification_batch SET mapping_bytes=x'5b5d';").unwrap();
     db.execute_batch(&trigger).unwrap();
 }
@@ -1474,58 +1498,145 @@ async fn native_persisted_aggregate_mapping() {
     let fixture = prepare_history().await;
     let plan = active_aggregate_plan(&fixture);
     let HistoryFixture {
-        config, context, ring, scratch, verifier, git, directory, control, engine, store,
-        candidates, now, ..
+        config,
+        context,
+        ring,
+        scratch,
+        verifier,
+        git,
+        directory,
+        control,
+        engine,
+        store,
+        candidates,
+        now,
+        ..
     } = fixture;
     let root = directory.path().join("evidence-state");
     let journal = directory.path().join("evidence-journal");
     let journal_id = UuidId::parse("00000000-0000-4000-8000-0000000000c1").unwrap();
     let store_id = UuidId::parse("00000000-0000-4000-8000-0000000000c2").unwrap();
-    let mut state = PreparedMappingStore::create_evidence_staging(&root, &journal, &journal_id).unwrap();
+    let mut state =
+        PreparedMappingStore::create_evidence_staging(&root, &journal, &journal_id).unwrap();
     state.stage_configuration(&config, now).unwrap();
     state.stage_resolution(&context, now).unwrap();
-    state.stage_mapping_recipe(&plan, &candidates[..2], now).unwrap();
+    state
+        .stage_mapping_recipe(&plan, &candidates[..2], now)
+        .unwrap();
     let binding = &plan.document().binding_id;
     let key = evidence_key(&plan, &ring, now);
-    let keys = [HistoricalPublicKey { assessment: &key, keyring: &ring }];
-    let request = |head| PinOwnershipRequest { expected_head: head, binding, store_id: &store_id, keys: &keys, now };
+    let keys = [HistoricalPublicKey {
+        assessment: &key,
+        keyring: &ring,
+    }];
+    let request = |head| PinOwnershipRequest {
+        expected_head: head,
+        binding,
+        store_id: &store_id,
+        keys: &keys,
+        now,
+    };
     let before_pins = state.head().unwrap().clone();
     assert_eq!(
-        verify_and_record_initial_mapping(&engine, &store, &verifier, &mut state, request(before_pins.digest())).await.unwrap_err(),
+        verify_and_record_initial_mapping(
+            &engine,
+            &store,
+            &verifier,
+            &mut state,
+            request(before_pins.digest())
+        )
+        .await
+        .unwrap_err(),
         PinOwnershipError::UnrecordedHistory
     );
     assert_eq!(state.head().unwrap(), &before_pins);
-    retain_and_record_keyed_history(&engine, &store, &verifier, &mut state, request(before_pins.digest())).await.unwrap();
+    retain_and_record_keyed_history(
+        &engine,
+        &store,
+        &verifier,
+        &mut state,
+        request(before_pins.digest()),
+    )
+    .await
+    .unwrap();
     let before = state.head().unwrap().clone();
     assert_eq!(
-        reverify_persisted_initial_mapping(&engine, &store, &verifier, &state, request(before.digest())).await.unwrap_err(),
+        reverify_persisted_initial_mapping(
+            &engine,
+            &store,
+            &verifier,
+            &state,
+            request(before.digest())
+        )
+        .await
+        .unwrap_err(),
         PinOwnershipError::UnrecordedVerification
     );
-    let recorded = verify_and_record_initial_mapping(&engine, &store, &verifier, &mut state, request(before.digest())).await.unwrap();
+    let recorded = verify_and_record_initial_mapping(
+        &engine,
+        &store,
+        &verifier,
+        &mut state,
+        request(before.digest()),
+    )
+    .await
+    .unwrap();
     let after = recorded.checkpoint().clone();
     assert_eq!(after.sequence(), before.sequence() + 2);
     assert_eq!(after.state().audit(), before.state().audit());
     assert_eq!(after.state().mapping(), before.state().mapping());
     assert_eq!(after.state().pins(), before.state().pins());
     assert_ne!(after.state().evidence(), before.state().evidence());
-    let stored = state.state().unwrap().staged_verification_batches().unwrap();
+    let stored = state
+        .state()
+        .unwrap()
+        .staged_verification_batches()
+        .unwrap();
     assert_eq!(stored.len(), 1);
     let evidence = recorded.evidence();
-    assert_eq!(stored[0].verification().canonical_bytes(), evidence.verification().canonical_bytes());
-    assert_eq!(stored[0].profile().canonical_bytes(), evidence.profile().document().canonical_bytes());
-    assert_eq!(stored[0].public_keyring_bytes(), evidence.profile().public_keyring_bytes());
+    assert_eq!(
+        stored[0].verification().canonical_bytes(),
+        evidence.verification().canonical_bytes()
+    );
+    assert_eq!(
+        stored[0].profile().canonical_bytes(),
+        evidence.profile().document().canonical_bytes()
+    );
+    assert_eq!(
+        stored[0].public_keyring_bytes(),
+        evidence.profile().public_keyring_bytes()
+    );
     assert_eq!(stored[0].mappings().len(), 2);
     for (index, mapping) in stored[0].mappings().iter().enumerate() {
         assert_eq!(mapping.signed_oid(), &candidates[index].signed_oid);
         assert_eq!(mapping.unsigned_oid(), &candidates[index].unsigned_oid);
-        assert_eq!(mapping.transform_digest(), evidence.batch().results()[index].transform().digest());
-        assert_eq!(mapping.verification_digest(), evidence.verification().digest());
+        assert_eq!(
+            mapping.transform_digest(),
+            evidence.batch().results()[index].transform().digest()
+        );
+        assert_eq!(
+            mapping.verification_digest(),
+            evidence.verification().digest()
+        );
     }
-    assert_eq!(stored[0].mappings()[1].parent_oid(), &candidates[0].signed_oid);
-    assert!(!state.stage_native_verification(after.digest(), &store_id, evidence).unwrap());
+    assert_eq!(
+        stored[0].mappings()[1].parent_oid(),
+        &candidates[0].signed_oid
+    );
+    assert!(
+        !state
+            .stage_native_verification(after.digest(), &store_id, evidence)
+            .unwrap()
+    );
     assert_eq!(state.head().unwrap(), &after);
     drop(state);
-    let (state, phase) = PreparedMappingStore::recover_evidence_staging(&root, &journal, &journal_id, before.digest()).unwrap();
+    let (state, phase) = PreparedMappingStore::recover_evidence_staging(
+        &root,
+        &journal,
+        &journal_id,
+        before.digest(),
+    )
+    .unwrap();
     assert_eq!(phase, gpgsign_state::CheckpointPhase::Committed);
     assert_eq!(state.head().unwrap(), &after);
     drop(state);
@@ -1533,26 +1644,54 @@ async fn native_persisted_aggregate_mapping() {
     // Disposable fixture only: verify GC protection after closing both stores.
     fixture_command(&git, &control, &["prune", "--expire=2099-01-01"]);
     let store = engine.open_store(&control).await.unwrap();
-    let mut state = PreparedMappingStore::open_evidence_staging(&root, &journal, &journal_id, after.digest()).unwrap();
+    let mut state =
+        PreparedMappingStore::open_evidence_staging(&root, &journal, &journal_id, after.digest())
+            .unwrap();
     // The original wire record is in-window; a later historical recheck
     // must not manufacture a new wire record or change the settled journal.
     let later = UtcSeconds::new(now.as_u64() + 601).unwrap();
     let late_key = evidence_key(&plan, &ring, later);
-    let late_keys = [HistoricalPublicKey { assessment: &late_key, keyring: &ring }];
-    let late_request = || PinOwnershipRequest { expected_head: after.digest(), binding, store_id: &store_id, keys: &late_keys, now: later };
+    let late_keys = [HistoricalPublicKey {
+        assessment: &late_key,
+        keyring: &ring,
+    }];
+    let late_request = || PinOwnershipRequest {
+        expected_head: after.digest(),
+        binding,
+        store_id: &store_id,
+        keys: &late_keys,
+        now: later,
+    };
     assert_eq!(
-        verify_and_record_initial_mapping(&engine, &store, &verifier, &mut state, late_request()).await.unwrap_err(),
+        verify_and_record_initial_mapping(&engine, &store, &verifier, &mut state, late_request())
+            .await
+            .unwrap_err(),
         PinOwnershipError::Git(GitError::PlanWindowInvalid)
     );
-    let recovered = reverify_persisted_initial_mapping(&engine, &store, &verifier, &state, late_request()).await.unwrap();
-    assert_eq!(recovered.verification().digest(), stored[0].verification().digest());
+    let recovered =
+        reverify_persisted_initial_mapping(&engine, &store, &verifier, &state, late_request())
+            .await
+            .unwrap();
+    assert_eq!(
+        recovered.verification().digest(),
+        stored[0].verification().digest()
+    );
     assert_eq!(recovered.mappings(), stored[0].mappings());
     assert_eq!(state.head().unwrap(), &after);
-    let pins = inspect_pin_ownership(&engine, &store, &state, &store_id).await.unwrap();
-    let reference = pins.owned().iter().find(|p| p.purpose() == gpgsign_state::RecoveryPinPurpose::Signed).unwrap().reference();
+    let pins = inspect_pin_ownership(&engine, &store, &state, &store_id)
+        .await
+        .unwrap();
+    let reference = pins
+        .owned()
+        .iter()
+        .find(|p| p.purpose() == gpgsign_state::RecoveryPinPurpose::Signed)
+        .unwrap()
+        .reference();
     fixture_command(&git, &control, &["update-ref", "-d", &reference]);
     assert_eq!(
-        reverify_persisted_initial_mapping(&engine, &store, &verifier, &state, late_request()).await.unwrap_err(),
+        reverify_persisted_initial_mapping(&engine, &store, &verifier, &state, late_request())
+            .await
+            .unwrap_err(),
         PinOwnershipError::MissingRecordedPins
     );
     assert_eq!(state.head().unwrap(), &after);
@@ -1560,7 +1699,9 @@ async fn native_persisted_aggregate_mapping() {
     drop(state);
     corrupt_aggregate_mapping(&root);
     assert_eq!(
-        PreparedMappingStore::open_evidence_staging(&root, &journal, &journal_id, after.digest()).unwrap_err().code(),
+        PreparedMappingStore::open_evidence_staging(&root, &journal, &journal_id, after.digest())
+            .unwrap_err()
+            .code(),
         ErrorCode::CorruptState
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
