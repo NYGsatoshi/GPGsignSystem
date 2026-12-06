@@ -26,9 +26,10 @@ pub use limits::GitLimits;
 pub use object::{Commit, LinearRange};
 pub use openpgp::{OpenPgpVerifier, PublicKeyring, VerifiedDetached};
 pub use plan_verification::{
-    CommitCandidate, HistoricalPlanBatch, HistoryVerificationRequest, PlanContinuationRequest,
-    PlanVerificationRequest, ReverifiedPlanHistory, VerifiedPlanBatch, VerifiedPlanContinuation,
-    VerifiedPlanEntry,
+    CommitCandidate, HistoricalKeyAssessment, HistoricalKeyDisposition, HistoricalPlanBatch,
+    HistoryVerificationRequest, KeyedHistoricalPlanBatch, KeyedHistoryVerificationRequest,
+    PlanContinuationRequest, PlanVerificationRequest, ReverifiedPlanHistory, VerifiedPlanBatch,
+    VerifiedPlanContinuation, VerifiedPlanEntry,
 };
 pub use process::TrustedGit;
 pub use recovery_pins::{RecoveryPin, RecoveryPurpose, RetainedPlanHistory};

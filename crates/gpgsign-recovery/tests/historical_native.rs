@@ -11,11 +11,13 @@ use gpgsign_config::{
 use gpgsign_contracts::ValidatedSigningPlan;
 use gpgsign_domain::{ContentDigest, UtcSeconds};
 use gpgsign_git::{
-    CommitCandidate, GitEngine, GitError, GitLimits, OpenPgpVerifier, PlanVerificationRequest,
+    CommitCandidate, GitEngine, GitError, GitLimits, HistoricalKeyAssessment,
+    HistoricalKeyDisposition, OpenPgpVerifier, PlanVerificationRequest,
     PublicKeyring, RecoveryPurpose, TrustedGit,
 };
 use gpgsign_recovery::{
-    reverify_and_retain_staged_history, reverify_retained_staged_history, reverify_staged_history,
+    HistoricalPublicKey, reverify_and_retain_staged_history, reverify_keyed_staged_history,
+    reverify_retained_staged_history, reverify_staged_history,
 };
 use gpgsign_state::{ErrorCode, MappingCandidate, StateStore};
 use serde_json::{Value, json};
@@ -483,6 +485,119 @@ async fn native_staged_history_revalidation() {
             .unwrap_err(),
         GitError::CommitMetadataMismatch
     );
+    // A separate v3 catalog admits only the selected signing-key change.
+    // The new signature covers the exact second unsigned output and retains
+    // the prior signed parent; it is not a re-signing of the first entry.
+    let rotation: Value = serde_json::from_str(include_str!(
+        "../../gpgsign-git/tests/fixtures/openpgp-git-rotation-v1.json"
+    ))
+    .unwrap();
+    let new_ring = PublicKeyring::from_export(
+        &decode_field(&rotation, "public_export_b64"),
+        &digest(&rotation, "public_export_sha256"),
+    )
+    .unwrap();
+    let rotated_signed = write_object(
+        &git, &control, "commit", &decode_field(&rotation, "signed_b64"),
+    );
+    assert_eq!(rotated_signed.hex(), rotation["signed_oid"].as_str().unwrap());
+    assert_eq!(candidates[1].unsigned_oid.hex(), rotation["unsigned_oid"].as_str().unwrap());
+    let (rotated_config, rotated_context) = policy_inputs(&rotation, |value| {
+        let identity = &mut value["identityProfiles"][0];
+        identity["committer"] = json!({
+            "name": "Synthetic Committer",
+            "email": "committer@example.invalid"
+        });
+        identity["allowedAuthors"] = json!([{
+            "name": "Synthetic Author",
+            "email": "author@example.invalid"
+        }]);
+    });
+    let mut changed = rotated_context.document().clone();
+    changed["policy_revision_id"] = json!("00000000-0000-4000-8000-000000000079");
+    changed["signing_profile"]["revision_id"] = json!("00000000-0000-4000-8000-000000000078");
+    let rotated_context = ValidatedResolutionContext::from_json(&serde_json::to_vec(&changed).unwrap()).unwrap();
+    let rotated_policy = resolve_policy(&rotated_config, &rotated_context).unwrap();
+    assert!(gpgsign_config::check_signing_rotation(&resolved, &rotated_policy).unwrap());
+    assert!(!gpgsign_config::check_signing_rotation(&resolved, &resolved).unwrap());
+    let mut rotated_data = serde_json::to_value(next.document()).unwrap();
+    rotated_data["policy"]["revision_id"] = changed["policy_revision_id"].clone();
+    rotated_data["policy"]["digest"] = json!(rotated_policy.policy().digest());
+    rotated_data["signing"]["profile_revision_id"] = changed["signing_profile"]["revision_id"].clone();
+    rotated_data["signing"]["primary_fingerprint"] = rotation["primary"].clone();
+    rotated_data["signing"]["signing_fingerprint"] = rotation["signer"].clone();
+    let rotated_plan = ValidatedSigningPlan::from_value(rotated_data).unwrap();
+    let rotated_pair = [MappingCandidate {
+        unsigned_oid: candidates[1].unsigned_oid.clone(),
+        signed_oid: rotated_signed,
+    }];
+
+    let rotated_root = directory.path().join("rotated-state");
+    let mut rotated_state = StateStore::create_mapping_staging(&rotated_root).unwrap();
+    rotated_state.stage_configuration(&config, now).unwrap();
+    rotated_state.stage_resolution(&context, now).unwrap();
+    rotated_state.stage_configuration(&rotated_config, now).unwrap();
+    rotated_state.stage_resolution(&rotated_context, now).unwrap();
+    rotated_state.stage_mapping_recipe(&initial, &candidates[..1], now).unwrap();
+    rotated_state.stage_mapping_recipe(&rotated_plan, &rotated_pair, now).unwrap();
+    let rotated_checkpoint = rotated_state.mapping_checkpoint().unwrap();
+    drop(rotated_state);
+    let rotated_state = StateStore::open_mapping_staging_checked(
+        &rotated_root, None, &rotated_checkpoint,
+    ).unwrap();
+    let rotated_snapshot = rotated_state.mapping_replay_history(binding, &rotated_checkpoint).unwrap();
+    drop(rotated_state);
+    let assessment = |plan: &ValidatedSigningPlan, ring: &PublicKeyring| HistoricalKeyAssessment {
+        profile_revision_id: plan.document().signing.profile_revision_id.clone(),
+        primary: plan.document().signing.primary_fingerprint.clone(),
+        signer: plan.document().signing.signing_fingerprint.clone(),
+        public_export_digest: ring.digest().clone(),
+        observed_at: now,
+        disposition: HistoricalKeyDisposition::Usable,
+    };
+    let old_key = assessment(&initial, &ring);
+    let new_key = assessment(&rotated_plan, &new_ring);
+    let keys = [
+        HistoricalPublicKey { assessment: &old_key, keyring: &ring },
+        HistoricalPublicKey { assessment: &new_key, keyring: &new_ring },
+    ];
+    let rotation_result = reverify_keyed_staged_history(
+        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+    ).await.unwrap();
+    assert_eq!(rotation_result.checkpoint(), &rotated_checkpoint);
+    let rotation_batches = rotation_result.history().batches();
+    assert_eq!(rotation_batches[0].results()[0].commit().signature().signer(), &old_key.signer);
+    assert_eq!(rotation_batches[1].results()[0].commit().signature().signer(), &new_key.signer);
+    assert_eq!(rotation_batches[1].results()[0].commit().signed_oid(), &rotated_pair[0].signed_oid);
+    assert_eq!(rotation_batches[1].results()[0].commit().parent_oid(), &candidates[0].signed_oid);
+
+    // Revocation, unknown status, stale observation and export substitution
+    // must fail before accepting any part of a rotated history.
+    for (bad, expected) in [
+        (HistoricalKeyAssessment { disposition: HistoricalKeyDisposition::Revoked, ..old_key.clone() }, GitError::KeyRevoked),
+        (HistoricalKeyAssessment { disposition: HistoricalKeyDisposition::Unknown, ..old_key.clone() }, GitError::KeyAssessmentInvalid),
+        (HistoricalKeyAssessment { observed_at: now.checked_sub(1).unwrap(), ..old_key.clone() }, GitError::KeyAssessmentInvalid),
+        (HistoricalKeyAssessment { public_export_digest: new_ring.digest().clone(), ..old_key.clone() }, GitError::KeyAssessmentInvalid),
+    ] {
+        let bad_keys = [
+            HistoricalPublicKey { assessment: &bad, keyring: &ring },
+            HistoricalPublicKey { assessment: &new_key, keyring: &new_ring },
+        ];
+        assert_eq!(
+            reverify_keyed_staged_history(&engine, &store, &verifier, &rotated_snapshot, &bad_keys, now).await.unwrap_err(),
+            expected
+        );
+    }
+    assert_eq!(
+        reverify_keyed_staged_history(&engine, &store, &verifier, &rotated_snapshot, &keys[..1], now).await.unwrap_err(),
+        GitError::KeyAssessmentInvalid
+    );
+    assert_eq!(
+        reverify_staged_history(&engine, &store, &verifier, &rotated_snapshot, &ring, now).await.unwrap_err(),
+        GitError::PlanPolicyMismatch
+    );
+    assert!(fixture_command(&git, &control, &["for-each-ref"]).is_empty());
+
     // Retention must not write any ref until the entire native chain passes.
     assert_eq!(
         reverify_and_retain_staged_history(&engine, &store, &verifier, &forged, &ring, now)

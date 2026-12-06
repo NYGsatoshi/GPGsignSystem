@@ -1,11 +1,15 @@
 //! Plan-bound diagnostic verification. No operation authorization is issued.
 
-use gpgsign_config::ResolvedPolicy;
+use gpgsign_config::{
+    MAX_REVISION_HISTORY_BYTES, ResolvedPolicy, check_signing_rotation, validate_staged_registry,
+};
 use gpgsign_contracts::{
     AuthorizationScope, CommitAction, DcoMode, MessagePolicy, PlannedCommit, ValidatedSigningPlan,
     ValidatedTransformDocument,
 };
-use gpgsign_domain::{ContentDigest, EndpointLocator, GitOid, PlanDigest, UtcSeconds};
+use gpgsign_domain::{
+    ContentDigest, EndpointLocator, GitOid, PlanDigest, PublicFingerprint, UtcSeconds, UuidId,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -99,6 +103,46 @@ impl<'a> HistoryVerificationRequest<'a> {
             now: self.now,
         }
     }
+}
+
+impl<'a> HistoryVerificationRequest<'a> {
+    pub(crate) fn requests(&self) -> Vec<PlanVerificationRequest<'a>> {
+        self.batches.iter().map(|batch| self.batch(batch)).collect()
+    }
+}
+
+/// Caller-supplied current key assessment. This is not authenticated by
+/// construction; native verification remains mandatory even for Usable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoricalKeyDisposition {
+    Usable,
+    Revoked,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoricalKeyAssessment {
+    pub profile_revision_id: UuidId,
+    pub primary: PublicFingerprint,
+    pub signer: PublicFingerprint,
+    pub public_export_digest: ContentDigest,
+    pub observed_at: UtcSeconds,
+    pub disposition: HistoricalKeyDisposition,
+}
+
+/// Per-batch immutable policy and current public material. Old and new
+/// signing keys may coexist, but never share an implicit verification key.
+pub struct KeyedHistoricalPlanBatch<'a> {
+    pub plan: &'a ValidatedSigningPlan,
+    pub candidates: &'a [CommitCandidate],
+    pub policy: &'a ResolvedPolicy,
+    pub keyring: &'a PublicKeyring,
+    pub assessment: &'a HistoricalKeyAssessment,
+}
+
+pub struct KeyedHistoryVerificationRequest<'a> {
+    pub batches: &'a [KeyedHistoricalPlanBatch<'a>],
+    pub now: UtcSeconds,
 }
 
 /// Historical diagnostic evidence only. No assertion of prior approval,
@@ -277,8 +321,15 @@ pub(crate) fn check_history(
     request: &HistoryVerificationRequest<'_>,
     limits: &GitLimits,
 ) -> Result<()> {
-    let first = request.batches.first().ok_or(GitError::InvalidSelection)?;
     if request.batches.len() > limits.max_commits {
+        return Err(GitError::BudgetExceeded);
+    }
+    check_history_requests(&request.requests(), limits)
+}
+
+fn check_history_requests(batches: &[PlanVerificationRequest<'_>], limits: &GitLimits) -> Result<()> {
+    let first = batches.first().ok_or(GitError::InvalidSelection)?;
+    if batches.len() > limits.max_commits {
         return Err(GitError::BudgetExceeded);
     }
     check_initial_anchor(first.plan)?;
@@ -287,9 +338,22 @@ pub(crate) fn check_history(
     let mut source_oids = std::collections::BTreeSet::from([&fixed.base_oid]);
     let mut signed_oids = std::collections::BTreeSet::new();
     let mut bytes = 0_usize;
-    let mut previous: Option<&HistoricalPlanBatch<'_>> = None;
-    for (index, batch) in request.batches.iter().enumerate() {
-        check_plan(&request.batch(batch), limits, PlanWindow::Historical)?;
+    let mut previous: Option<&PlanVerificationRequest<'_>> = None;
+    let mut max_commits = limits.max_commits as u64;
+    let mut max_plan = u64::MAX;
+    for (index, batch) in batches.iter().enumerate() {
+        check_plan(batch, limits, PlanWindow::Historical)?;
+        let configured = &batch.policy.policy().document()["limits"];
+        max_commits = max_commits.min(
+            configured["commitsPerPlan"]
+                .as_u64()
+                .ok_or(GitError::PlanPolicyMismatch)?,
+        );
+        max_plan = max_plan.min(
+            configured["planBytes"]
+                .as_u64()
+                .ok_or(GitError::PlanPolicyMismatch)?,
+        );
         let plan = batch.plan.document();
         if plan.authorization.scope != AuthorizationScope::SignAndPublish {
             return Err(GitError::UnsupportedAdapter);
@@ -320,7 +384,7 @@ pub(crate) fn check_history(
                 return Err(GitError::SourceChanged);
             }
         }
-        let count = if index + 1 == request.batches.len() {
+        let count = if index + 1 == batches.len() {
             plan.eligible_source_oids.len()
         } else {
             plan.commits.len()
@@ -343,18 +407,89 @@ pub(crate) fn check_history(
     if !source_oids.is_disjoint(&signed_oids) {
         return Err(GitError::CommitMetadataMismatch);
     }
-    let configured = &request.policy.policy().document()["limits"];
-    let max_commits = configured["commitsPerPlan"]
-        .as_u64()
-        .ok_or(GitError::PlanPolicyMismatch)?;
-    let max_plan = configured["planBytes"]
-        .as_u64()
-        .ok_or(GitError::PlanPolicyMismatch)?;
     let count = source_oids.len() - 1;
-    if count > limits.max_commits || count as u64 > max_commits || bytes as u64 > max_plan {
+    if count as u64 > max_commits || bytes as u64 > max_plan {
         return Err(GitError::BudgetExceeded);
     }
     Ok(())
+}
+
+pub(crate) fn check_keyed_history<'a>(
+    request: &KeyedHistoryVerificationRequest<'a>,
+    limits: &GitLimits,
+) -> Result<Vec<PlanVerificationRequest<'a>>> {
+    if request.batches.is_empty() {
+        return Err(GitError::InvalidSelection);
+    }
+    if request.batches.len() > limits.max_commits {
+        return Err(GitError::BudgetExceeded);
+    }
+    let mut policies: std::collections::BTreeMap<&str, (&ResolvedPolicy, &ContentDigest)> =
+        std::collections::BTreeMap::new();
+    let mut unique = Vec::new();
+    let mut bytes = 0_usize;
+    let mut seen_keys = std::collections::BTreeSet::new();
+    let mut previous: Option<&KeyedHistoricalPlanBatch<'_>> = None;
+    let mut batches = Vec::with_capacity(request.batches.len());
+    for batch in request.batches {
+        let plan = batch.plan.document();
+        let assessment = batch.assessment;
+        if assessment.profile_revision_id != plan.signing.profile_revision_id
+            || assessment.primary != plan.signing.primary_fingerprint
+            || assessment.signer != plan.signing.signing_fingerprint
+            || &assessment.public_export_digest != batch.keyring.digest()
+            || assessment.observed_at != request.now
+        {
+            return Err(GitError::KeyAssessmentInvalid);
+        }
+        match assessment.disposition {
+            HistoricalKeyDisposition::Usable => {}
+            HistoricalKeyDisposition::Revoked => return Err(GitError::KeyRevoked),
+            HistoricalKeyDisposition::Unknown => return Err(GitError::KeyAssessmentInvalid),
+        }
+        let changed = if let Some(prior) = previous {
+            check_signing_rotation(prior.policy, batch.policy)
+                .map_err(|_| GitError::PlanPolicyMismatch)?
+        } else {
+            true
+        };
+        if changed
+            && !seen_keys.insert((
+                &plan.signing.primary_fingerprint,
+                &plan.signing.signing_fingerprint,
+            ))
+        {
+            return Err(GitError::PlanPolicyMismatch);
+        }
+        let revision = plan.policy.revision_id.as_str();
+        if let Some((known, keyring)) = policies.get(revision) {
+            if known.context().canonical_bytes() != batch.policy.context().canonical_bytes()
+                || known.policy().canonical_bytes() != batch.policy.policy().canonical_bytes()
+                || *keyring != batch.keyring.digest()
+            {
+                return Err(GitError::PlanPolicyMismatch);
+            }
+        } else {
+            bytes = bytes
+                .checked_add(batch.policy.context().canonical_bytes().len())
+                .and_then(|n| n.checked_add(batch.policy.policy().canonical_bytes().len()))
+                .filter(|n| *n <= MAX_REVISION_HISTORY_BYTES)
+                .ok_or(GitError::BudgetExceeded)?;
+            policies.insert(revision, (batch.policy, batch.keyring.digest()));
+            unique.push(batch.policy.clone());
+        }
+        batches.push(PlanVerificationRequest {
+            plan: batch.plan,
+            candidates: batch.candidates,
+            policy: batch.policy,
+            keyring: batch.keyring,
+            now: request.now,
+        });
+        previous = Some(batch);
+    }
+    validate_staged_registry(&unique).map_err(|_| GitError::PlanPolicyMismatch)?;
+    check_history_requests(&batches, limits)?;
+    Ok(batches)
 }
 
 enum PlanWindow {

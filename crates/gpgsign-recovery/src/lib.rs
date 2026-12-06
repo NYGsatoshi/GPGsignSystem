@@ -1,11 +1,13 @@
 //! Recheck owned, checkpoint-matched replay inputs against actual Git objects.
 //! No database mutation, approval, publication or signing capability exists.
 
+use std::collections::BTreeSet;
+
 use gpgsign_domain::UtcSeconds;
 use gpgsign_git::{
-    CommitCandidate, GitEngine, GitError, HistoricalPlanBatch, HistoryVerificationRequest,
-    ManagedStore, OpenPgpVerifier, PublicKeyring, Result, RetainedPlanHistory,
-    ReverifiedPlanHistory,
+    CommitCandidate, GitEngine, GitError, HistoricalKeyAssessment, HistoricalPlanBatch,
+    HistoryVerificationRequest, KeyedHistoricalPlanBatch, KeyedHistoryVerificationRequest,
+    ManagedStore, OpenPgpVerifier, PublicKeyring, Result, RetainedPlanHistory, ReverifiedPlanHistory,
 };
 use gpgsign_state::{MappingCheckpoint, MappingReplayHistory};
 
@@ -62,6 +64,63 @@ pub async fn reverify_staged_history(
     let history = engine
         .reverify_plan_history(store, verifier, request(snapshot, &batches, keyring, now))
         .await?;
+    check_transforms(snapshot, &history)?;
+    Ok(ReverifiedStagedHistory {
+        checkpoint: snapshot.checkpoint().clone(),
+        history,
+    })
+}
+
+/// An exact public export and explicit current assessment supplied by the
+/// host. The assessment is not authenticated by this library.
+pub struct HistoricalPublicKey<'a> {
+    pub assessment: &'a HistoricalKeyAssessment,
+    pub keyring: &'a PublicKeyring,
+}
+
+/// Read-only replay across a narrow signing-key rotation. Resolve each stored
+/// policy revision separately; no implicit fallback to the current key.
+pub async fn reverify_keyed_staged_history(
+    engine: &GitEngine,
+    store: &ManagedStore,
+    verifier: &OpenPgpVerifier,
+    snapshot: &MappingReplayHistory,
+    keys: &[HistoricalPublicKey<'_>],
+    now: UtcSeconds,
+) -> Result<ReverifiedStagedHistory> {
+    if keys.is_empty() || keys.len() > snapshot.records().len() {
+        return Err(GitError::KeyAssessmentInvalid);
+    }
+    let pairs = candidate_pairs(snapshot);
+    let mut used = BTreeSet::new();
+    let mut batches = Vec::with_capacity(snapshot.records().len());
+    for (record, candidates) in snapshot.records().iter().zip(&pairs) {
+        let plan = record.plan();
+        let policy = snapshot.policy_for(&plan.document().plan_id)
+            .ok_or(GitError::PlanPolicyMismatch)?;
+        let revision = &plan.document().signing.profile_revision_id;
+        let mut matches = keys.iter().filter(|key| &key.assessment.profile_revision_id == revision);
+        let key = matches.next().ok_or(GitError::KeyAssessmentInvalid)?;
+        if matches.next().is_some() {
+            return Err(GitError::KeyAssessmentInvalid);
+        }
+        used.insert(revision);
+        batches.push(KeyedHistoricalPlanBatch {
+            plan,
+            candidates,
+            policy,
+            keyring: key.keyring,
+            assessment: key.assessment,
+        });
+    }
+    if used.len() != keys.len() {
+        return Err(GitError::KeyAssessmentInvalid);
+    }
+    let history = engine.reverify_keyed_plan_history(
+        store,
+        verifier,
+        KeyedHistoryVerificationRequest { batches: &batches, now },
+    ).await?;
     check_transforms(snapshot, &history)?;
     Ok(ReverifiedStagedHistory {
         checkpoint: snapshot.checkpoint().clone(),
