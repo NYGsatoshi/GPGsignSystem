@@ -160,8 +160,7 @@ signature still undergoes native GPG verification using its own original
 policy and selected public export at the supplied current time. A usable
 claim is not authenticated key status; the host must supply current public
 material and independent status admission. No online revocation retrieval
-or trusted status registry is implemented. Existing single-policy and
-retention APIs remain closed to rotated histories. No automatic fallback,
+or trusted status registry is implemented. Existing single-policy APIs remain closed to rotated histories. No automatic fallback,
 historic-signing-time inference, approval or publication is introduced.
 
 All batches retain the original fixed base and parent relationships,
@@ -185,3 +184,25 @@ the disposable-history fixture setup with the existing recovery regression.
 This avoids an oversized combined debug async test frame on Windows without
 raising stack limits or weakening any case. Returning to the old key pair
 is also tested against the staged catalog, with its checkpoint unchanged.
+
+## Rotated-history recovery refs
+
+The keyed historical profile now also has explicit retain and read-only
+checked recovery entry points, sharing the same private ref transaction
+and inventory checks as the original single-policy diagnostic. All
+per-revision key assessments, exact export digests, policy transitions,
+actual signatures and cumulative limits must pass. Neither an existing
+pin nor a prior successful verification substitutes for present-time
+assessment. Missing required refs block checked recovery; explicit
+retention can create absent refs after a fresh full native recheck.
+No pin is moved, deleted or used as authority for live mapping.
+
+A separate mandatory native integration uses the exact rotated fixture,
+checks revoked status with no writes, eight generated refs and idempotence,
+prunes the disposable store between sessions, checks both competing
+unpinned old-key output objects are absent, and verifies both distinct
+signatures after reopen. It then tests current revoked status, deletion
+of a required new-key output pin, non-repairing recovery and explicit
+restoration. SQLite stays paused with an unchanged mapping checkpoint.
+No external dependencies, migration bytes, or live authorization change.
+This still does not establish durable pin ownership or power-loss safety.

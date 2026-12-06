@@ -16,10 +16,11 @@ use gpgsign_git::{
     RecoveryPurpose, TrustedGit,
 };
 use gpgsign_recovery::{
-    HistoricalPublicKey, reverify_and_retain_staged_history, reverify_keyed_staged_history,
-    reverify_retained_staged_history, reverify_staged_history,
+    HistoricalPublicKey, reverify_and_retain_keyed_staged_history,
+    reverify_and_retain_staged_history, reverify_keyed_staged_history,
+    reverify_retained_keyed_staged_history, reverify_retained_staged_history, reverify_staged_history,
 };
-use gpgsign_state::{ErrorCode, MappingCandidate, StateStore};
+use gpgsign_state::{ErrorCode, MappingCandidate, MappingCheckpoint, MappingReplayHistory, StateStore};
 use serde_json::{Value, json};
 
 fn policy_inputs(
@@ -677,28 +678,31 @@ async fn native_staged_history_revalidation() {
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
 
-#[tokio::test]
-#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
-async fn native_rotated_history_revalidation() {
+struct RotatedFixture {
+    snapshot: MappingReplayHistory,
+    checkpoint: MappingCheckpoint,
+    new_ring: PublicKeyring,
+    old_key: HistoricalKeyAssessment,
+    new_key: HistoricalKeyAssessment,
+    signed_oid: gpgsign_domain::GitOid,
+}
+
+fn prepare_rotation(fixture: &HistoryFixture) -> RotatedFixture {
     let HistoryFixture {
         config,
         context,
         resolved,
         ring,
-        scratch,
-        verifier,
         git,
         directory,
         control,
-        engine,
-        store,
         candidates,
         second_source,
         now,
         initial,
         next,
         ..
-    } = prepare_history().await;
+    } = fixture;
     let binding = &initial.document().binding_id;
     // A separate v3 catalog admits only the selected signing-key change.
     // The new signature covers the exact second unsigned output and retains
@@ -713,8 +717,8 @@ async fn native_rotated_history_revalidation() {
     )
     .unwrap();
     let rotated_signed = write_object(
-        &git,
-        &control,
+        git,
+        control,
         "commit",
         &decode_field(&rotation, "signed_b64"),
     );
@@ -743,8 +747,8 @@ async fn native_rotated_history_revalidation() {
     let rotated_context =
         ValidatedResolutionContext::from_json(&serde_json::to_vec(&changed).unwrap()).unwrap();
     let rotated_policy = resolve_policy(&rotated_config, &rotated_context).unwrap();
-    assert!(gpgsign_config::check_signing_rotation(&resolved, &rotated_policy).unwrap());
-    assert!(!gpgsign_config::check_signing_rotation(&resolved, &resolved).unwrap());
+    assert!(gpgsign_config::check_signing_rotation(resolved, &rotated_policy).unwrap());
+    assert!(!gpgsign_config::check_signing_rotation(resolved, resolved).unwrap());
     let mut rotated_data = serde_json::to_value(next.document()).unwrap();
     rotated_data["policy"]["revision_id"] = changed["policy_revision_id"].clone();
     rotated_data["policy"]["digest"] = json!(rotated_policy.policy().digest());
@@ -760,19 +764,19 @@ async fn native_rotated_history_revalidation() {
 
     let rotated_root = directory.path().join("rotated-state");
     let mut rotated_state = StateStore::create_mapping_staging(&rotated_root).unwrap();
-    rotated_state.stage_configuration(&config, now).unwrap();
-    rotated_state.stage_resolution(&context, now).unwrap();
+    rotated_state.stage_configuration(config, *now).unwrap();
+    rotated_state.stage_resolution(context, *now).unwrap();
     rotated_state
-        .stage_configuration(&rotated_config, now)
+        .stage_configuration(&rotated_config, *now)
         .unwrap();
     rotated_state
-        .stage_resolution(&rotated_context, now)
+        .stage_resolution(&rotated_context, *now)
         .unwrap();
     rotated_state
-        .stage_mapping_recipe(&initial, &candidates[..1], now)
+        .stage_mapping_recipe(initial, &candidates[..1], *now)
         .unwrap();
     rotated_state
-        .stage_mapping_recipe(&rotated_plan, &rotated_pair, now)
+        .stage_mapping_recipe(&rotated_plan, &rotated_pair, *now)
         .unwrap();
     let rotated_checkpoint = rotated_state.mapping_checkpoint().unwrap();
 
@@ -796,7 +800,7 @@ async fn native_rotated_history_revalidation() {
     let rollback = ValidatedSigningPlan::from_value(rollback).unwrap();
     assert_eq!(
         rotated_state
-            .stage_mapping_recipe(&rollback, &candidates[2..], now)
+            .stage_mapping_recipe(&rollback, &candidates[2..], *now)
             .unwrap_err()
             .code(),
         ErrorCode::IdempotencyConflict
@@ -817,11 +821,46 @@ async fn native_rotated_history_revalidation() {
         primary: plan.document().signing.primary_fingerprint.clone(),
         signer: plan.document().signing.signing_fingerprint.clone(),
         public_export_digest: ring.digest().clone(),
-        observed_at: now,
+        observed_at: *now,
         disposition: HistoricalKeyDisposition::Usable,
     };
-    let old_key = assessment(&initial, &ring);
+    let old_key = assessment(initial, ring);
     let new_key = assessment(&rotated_plan, &new_ring);
+    RotatedFixture {
+        snapshot: rotated_snapshot,
+        checkpoint: rotated_checkpoint,
+        new_ring,
+        old_key,
+        new_key,
+        signed_oid: rotated_pair[0].signed_oid.clone(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_rotated_history_revalidation() {
+    let fixture = prepare_history().await;
+    let RotatedFixture {
+        snapshot: rotated_snapshot,
+        checkpoint: rotated_checkpoint,
+        new_ring,
+        old_key,
+        new_key,
+        signed_oid: rotated_signed,
+    } = prepare_rotation(&fixture);
+    let HistoryFixture {
+        ring,
+        scratch,
+        verifier,
+        git,
+        directory: _directory,
+        control,
+        engine,
+        store,
+        candidates,
+        now,
+        ..
+    } = fixture;
     let keys = [
         HistoricalPublicKey {
             assessment: &old_key,
@@ -854,7 +893,7 @@ async fn native_rotated_history_revalidation() {
     );
     assert_eq!(
         rotation_batches[1].results()[0].commit().signed_oid(),
-        &rotated_pair[0].signed_oid
+        &rotated_signed
     );
     assert_eq!(
         rotation_batches[1].results()[0].commit().parent_oid(),
@@ -937,5 +976,171 @@ async fn native_rotated_history_revalidation() {
         GitError::PlanPolicyMismatch
     );
     assert!(fixture_command(&git, &control, &["for-each-ref"]).is_empty());
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_rotated_history_retention() {
+    let fixture = prepare_history().await;
+    let RotatedFixture {
+        snapshot: rotated_snapshot,
+        checkpoint: rotated_checkpoint,
+        new_ring,
+        old_key,
+        new_key,
+        signed_oid: rotated_signed,
+    } = prepare_rotation(&fixture);
+    let HistoryFixture {
+        ring,
+        scratch,
+        verifier,
+        git,
+        directory,
+        control,
+        engine,
+        store,
+        candidates,
+        now,
+        ..
+    } = fixture;
+    let keys = [
+        HistoricalPublicKey {
+            assessment: &old_key,
+            keyring: &ring,
+        },
+        HistoricalPublicKey {
+            assessment: &new_key,
+            keyring: &new_ring,
+        },
+    ];
+    // A status denial must precede even the first Git ref mutation.
+    let revoked = HistoricalKeyAssessment {
+        disposition: HistoricalKeyDisposition::Revoked,
+        ..old_key.clone()
+    };
+    let denied = [
+        HistoricalPublicKey {
+            assessment: &revoked,
+            keyring: &ring,
+        },
+        HistoricalPublicKey {
+            assessment: &new_key,
+            keyring: &new_ring,
+        },
+    ];
+    assert_eq!(
+        reverify_and_retain_keyed_staged_history(
+            &engine, &store, &verifier, &rotated_snapshot, &denied, now,
+        )
+        .await
+        .unwrap_err(),
+        GitError::KeyRevoked
+    );
+    assert!(fixture_command(&git, &control, &["for-each-ref"]).is_empty());
+    assert_eq!(
+        reverify_retained_keyed_staged_history(
+            &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+        )
+        .await
+        .unwrap_err(),
+        GitError::RecoveryPinMissing
+    );
+    let retained = reverify_and_retain_keyed_staged_history(
+        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(retained.checkpoint(), &rotated_checkpoint);
+    assert_eq!(retained.retained().created_count(), 8);
+    let pins = retained.retained().pins();
+    assert_eq!(pins.len(), 8);
+    assert!(pins.iter().any(|pin| {
+        pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &rotated_signed
+    }));
+    assert!(pins.iter().any(|pin| {
+        pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &candidates[0].signed_oid
+    }));
+    assert!(!pins.iter().any(|pin| pin.oid() == &candidates[1].signed_oid));
+    assert!(engine.list_heads(&store).await.unwrap().is_empty());
+
+    // Explicit replay of the same history is idempotent.
+    let replay = reverify_and_retain_keyed_staged_history(
+        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.retained().created_count(), 0);
+    assert_eq!(replay.retained().pins(), pins);
+
+    // Only the disposable test invokes prune between store sessions. Both
+    // competing old-key signed objects are negative controls.
+    drop(store);
+    fixture_command(&git, &control, &["prune", "--expire=2099-01-01"]);
+    let store = engine.open_store(&control).await.unwrap();
+    for candidate in &candidates[1..] {
+        assert_eq!(
+            engine.read_commit(&store, &candidate.signed_oid).await.unwrap_err(),
+            GitError::MissingObject
+        );
+    }
+    let recovered = reverify_retained_keyed_staged_history(
+        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(recovered.checkpoint(), &rotated_checkpoint);
+    assert_eq!(recovered.retained().created_count(), 0);
+    assert_eq!(recovered.retained().pins(), pins);
+    let batches = recovered.retained().history().batches();
+    assert_eq!(batches[0].results()[0].commit().signature().signer(), &old_key.signer);
+    assert_eq!(batches[1].results()[0].commit().signature().signer(), &new_key.signer);
+    assert_eq!(batches[1].results()[0].commit().signed_oid(), &rotated_signed);
+
+    // Prior successful recovery and existing pins cannot bypass current
+    // denial, and missing pins are never silently restored by recovery.
+    assert_eq!(
+        reverify_retained_keyed_staged_history(
+            &engine, &store, &verifier, &rotated_snapshot, &denied, now,
+        )
+        .await
+        .unwrap_err(),
+        GitError::KeyRevoked
+    );
+    let pin = pins.iter().find(|pin| {
+        pin.purpose() == RecoveryPurpose::Signed && pin.oid() == &rotated_signed
+    }).unwrap();
+    let path = store.git_dir().join(pin.reference());
+    fixture_command(&git, &control, &["update-ref", "-d", pin.reference()]);
+    assert_eq!(
+        reverify_retained_keyed_staged_history(
+            &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+        )
+        .await
+        .unwrap_err(),
+        GitError::RecoveryPinMissing
+    );
+    assert!(!path.exists());
+    assert_eq!(
+        reverify_and_retain_keyed_staged_history(
+            &engine, &store, &verifier, &rotated_snapshot, &denied, now,
+        )
+        .await
+        .unwrap_err(),
+        GitError::KeyRevoked
+    );
+    assert!(!path.exists());
+    let restored = reverify_and_retain_keyed_staged_history(
+        &engine, &store, &verifier, &rotated_snapshot, &keys, now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(restored.retained().created_count(), 1);
+    assert_eq!(restored.retained().pins(), pins);
+    let state = StateStore::open_mapping_staging_checked(
+        &directory.path().join("rotated-state"), None, &rotated_checkpoint,
+    ).unwrap();
+    assert!(state.control().unwrap().paused());
+    assert_eq!(state.mapping_checkpoint().unwrap(), rotated_checkpoint);
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }

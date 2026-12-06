@@ -12,6 +12,11 @@ Do not invent implementation status or claim acceptance without evidence.
   never directly change its signed destination. PR heads must be the verified
   publication branch when that workflow applies.
 - Do not rewrite published agent history without explicit authorization.
+- Preserve each scoped implementation PR as its own review and merge record.
+  When the owner has authorized merging, squash-merge each individually after
+  exact-head and target-base checks pass; verify the resulting Main tree and
+  post-merge CI. Do not replace several PRs with an aggregate integration PR
+  and close the constituent PRs instead of merging them.
 - Use separate validation branches where needed; do not assume validation
   authorizes publication. Never fabricate GPG signatures or DCO attestations.
 - Never access or copy personal signing keys, request a passphrase in chat,
