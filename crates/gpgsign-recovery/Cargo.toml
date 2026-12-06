@@ -1,0 +1,25 @@
+[package]
+name = "gpgsign-recovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Non-authorizing historical mapping replay diagnostics"
+
+[dependencies]
+gpgsign-domain.workspace = true
+gpgsign-git.workspace = true
+gpgsign-state.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+gpgsign-config.workspace = true
+gpgsign-contracts.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -127,7 +127,7 @@ def endpoint_identity(locator):
     except ValueError as exc:
         raise ConfigError("invalid endpoint URL") from exc
     if (p.scheme not in {"https", "ssh"} or not p.hostname or p.password is not None
-            or p.query or p.fragment or not p.path or p.path == "/"
+            or '?' in locator or '#' in locator or not p.path or p.path == "/"
             or (p.scheme == "https" and p.username is not None)
             or any(ord(c) <= 32 or ord(c) >= 127 for c in locator)
             or '%' in locator or '\\' in locator):
@@ -181,12 +181,58 @@ def namespace_conflict(a, b):
     return aa.startswith(bb + '/') or bb.startswith(aa + '/') or aa == bb
 
 
+def _exact_lexical_fields(config):
+    """Use whole-string matching; regex '$' alone can admit a final newline."""
+    aliases = []
+    people = []
+    for collection in ["signingProfiles", "identityProfiles", "repositories"]:
+        aliases.extend(item["id"] for item in config[collection])
+    for profile in config["signingProfiles"]:
+        for name in ["fingerprint", "signingSubkeyFingerprint"]:
+            if name in profile and not re.fullmatch(r"(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})", profile[name]):
+                raise ConfigError("invalid complete fingerprint")
+    for identity in config["identityProfiles"]:
+        people.append(identity["committer"])
+        people.extend(identity["allowedAuthors"])
+        if "dcoIdentity" in identity:
+            people.append(identity["dcoIdentity"])
+    for repository in config["repositories"]:
+        aliases.extend([repository["signingProfile"], repository["identityProfile"]])
+        for role in ["source", "destination", "upstream"]:
+            if role in repository and "credentialRef" in repository[role]:
+                aliases.append(repository[role]["credentialRef"])
+        for override in repository.get("overrides", []):
+            aliases.extend(override[field] for field in ["signingProfile", "identityProfile"] if field in override)
+    if any(not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", alias) for alias in aliases):
+        raise ConfigError("invalid complete alias")
+    for person in people:
+        if (not re.fullmatch(r"[^<>\x00-\x1f\x7f]+", person["name"])
+                or not re.fullmatch(r"[^<> \x00-\x1f\x7f]+@[^<> \x00-\x1f\x7f]+", person["email"])):
+            raise ConfigError("invalid complete identity")
+
+
+def _consistent_limits(limits):
+    if (limits["cacheBytesPerRepository"] > limits["cacheBytesTotal"]
+            or limits["fetchGrowthBytes"] > limits["cacheBytesPerRepository"]
+            or limits["diffPageBytes"] > limits["diffPreviewBytes"]):
+        raise ConfigError("inconsistent limits")
+
+
+def _enabled_profile_requirements(signing_profile, identity_profile, policy):
+    for name in ["fingerprint", "signingSubkeyFingerprint"]:
+        if name in signing_profile and len(signing_profile[name]) != 40:
+            raise ConfigError("unqualified fingerprint version")
+    if policy.get("requireKnownAuthor", True) and not identity_profile["allowedAuthors"]:
+        raise ConfigError("author allowlist required")
+
+
 def validate(config):
     _check_shape(config)
-    schema = json.loads((ROOT / "contracts/config.schema.json").read_text())
+    schema = json.loads((ROOT / "contracts/config.schema.json").read_text(encoding="utf-8"))
     errors = list(Draft202012Validator(schema).iter_errors(config))
     if errors:
         raise ConfigError("schema: " + errors[0].message)
+    _exact_lexical_fields(config)
     for collection in ["signingProfiles", "identityProfiles", "repositories"]:
         ids = [item["id"] for item in config[collection]]
         if len(set(ids)) != len(ids):
@@ -205,8 +251,9 @@ def validate(config):
             raise ConfigError("retry delay range")
     if not 86400 <= seconds(global_config.get("operationalLogRetention", "90d")) <= 315360000:
         raise ConfigError("log retention range")
-    budgets = {k: v["default"] for k, v in json.loads((ROOT / "contracts/limits.v1.json").read_text()).items()}
+    budgets = {k: v["default"] for k, v in json.loads((ROOT / "contracts/limits.v1.json").read_text(encoding="utf-8")).items()}
     budgets.update(global_config.get("limits", {}))
+    _consistent_limits(budgets)
     routes = []
     for repo in config["repositories"]:
         if repo["signingProfile"] not in signing or repo["identityProfile"] not in identities:
@@ -215,10 +262,7 @@ def validate(config):
         if any((value < budgets[k] if k == "minimumFreeDiskBytes" else value > budgets[k])
                for k, value in repo.get("limits", {}).items()):
             raise ConfigError("repository exceeds global limit")
-        if (active_limits["cacheBytesPerRepository"] > budgets["cacheBytesTotal"]
-                or active_limits["fetchGrowthBytes"] > active_limits["cacheBytesPerRepository"]
-                or active_limits["diffPageBytes"] > active_limits["diffPreviewBytes"]):
-            raise ConfigError("inconsistent limits")
+        _consistent_limits(active_limits)
         src = endpoint_identity(repo["source"]["url"])
         dst = endpoint_identity(repo["destination"]["url"])
         protected = {"refs/heads/main", "refs/heads/master", "refs/heads/development"}
@@ -231,7 +275,7 @@ def validate(config):
         patterns = []
         for rule in repo["mappings"]:
             a, b = ref_pattern(rule["source"]), ref_pattern(rule["destination"])
-            if a.count("*") != b.count("*") or any(namespace_conflict(b, p) for p in protected):
+            if a.count("*") != b.count("*") or any(namespace_conflict(b.casefold(), p.casefold()) for p in protected):
                 raise ConfigError("mapping capture/protected destination")
             if any(overlaps(a, old) for old in patterns):
                 raise ConfigError("overlapping source pattern")
@@ -256,10 +300,13 @@ def validate(config):
             if policy.get("historyRewrite") in {"CreateNewBranch", "AllowControlledRewrite"}:
                 raise ConfigError("unimplemented history rewrite")
         if repo["enabled"]:
-            if len(signing[repo["signingProfile"]]["fingerprint"]) != 40:
-                raise ConfigError("unqualified fingerprint version")
-            if repo["policy"].get("requireKnownAuthor", True) and not identities[repo["identityProfile"]]["allowedAuthors"]:
-                raise ConfigError("author allowlist required")
+            _enabled_profile_requirements(
+                signing[repo["signingProfile"]], identities[repo["identityProfile"]], repo["policy"])
+            for override in repo.get("overrides", []):
+                _enabled_profile_requirements(
+                    signing[override.get("signingProfile", repo["signingProfile"])],
+                    identities[override.get("identityProfile", repo["identityProfile"])],
+                    repo["policy"] | override.get("policy", {}))
     # Case-folding is a deliberately conservative cross-platform binding rule.
     for i, (_, _, dst, target) in enumerate(routes):
         for _, _, other_dst, other in routes[:i]:
@@ -304,7 +351,7 @@ def normalize(config):
         'allowUnregisteredRepositories': False, 'requireSignatureVerification': True,
         'requireTreeEquality': True,
     } | value['global'].get('security', {})
-    limits = json.loads((ROOT / 'contracts/limits.v1.json').read_text())
+    limits = json.loads((ROOT / 'contracts/limits.v1.json').read_text(encoding='utf-8'))
     value['global']['limits'] = {k: v['default'] for k, v in limits.items()} | value['global'].get('limits', {})
     for key in ['pollingInterval', 'approvalExpiration', 'retryInitialDelay',
                 'retryMaximumDelay', 'operationalLogRetention']:
@@ -335,13 +382,26 @@ def normalize(config):
             if 'approvalExpiration' in policy:
                 policy['approvalExpiration'] = str(seconds(policy['approvalExpiration'])) + 's'
     validate(value)
+    from canonical import canonical_bytes
+    if len(canonical_bytes(value)) > MAX_BYTES:
+        raise ConfigError("normalized configuration size")
     return value
 
 
 def validate_effective_policy(policy):
     """Cross-field policy contract; live actor, enrollment and OS checks are separate."""
     from canonical import schema_validate
+    _check_shape(policy)
     schema_validate(policy, 'policy.schema.json')
+    identifiers = [policy[field] for field in [
+        'revision_id', 'binding_id', 'source_endpoint_revision_id',
+        'destination_endpoint_revision_id', 'signing_profile_revision_id',
+        'identity_profile_revision_id',
+    ]] + policy['scope_revision_ids']
+    for identifier in identifiers:
+        if (not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', identifier)
+                or identifier == '00000000-0000-0000-0000-000000000000'):
+            raise ConfigError('invalid complete policy identifier')
     expected = {
         'Automatic': {('automatic', 'automatic')},
         'ManualApproval': {('manual', 'covered_by_signing_approval')},
@@ -359,8 +419,5 @@ def validate_effective_policy(policy):
     if 'automatic' in pair and not policy['automatic_scope_authorized']:
         raise ConfigError('automatic scope not authorized')
     limits = policy['limits']
-    if (limits['cacheBytesPerRepository'] > limits['cacheBytesTotal']
-            or limits['fetchGrowthBytes'] > limits['cacheBytesPerRepository']
-            or limits['diffPageBytes'] > limits['diffPreviewBytes']):
-        raise ConfigError('effective limits contradiction')
+    _consistent_limits(limits)
     return policy

@@ -9,6 +9,39 @@ Runtime implementation and product acceptance remain pending. See
 [ADR-0002](decisions/0002-phase-0-contracts.md) and the
 [validation evidence](phase-0/validation-2026-12-03.md).
 
+The [first CORE-01 Rust increment](implementation/core-01.md) now implements
+the domain/document foundation and controlled managed Git inspection. Its
+[ADR](decisions/0003-rust-foundation.md) and
+[validation record](implementation/core-01-validation.md) distinguish supported
+diagnostics from the remaining runtime, endpoint and platform gates.
+
+The [first CORE-03 increment](implementation/core-03.md) extends that foundation
+with private SQLite lifecycle management, durable pause receipts and a verified
+audit chain. [ADR-0004](decisions/0004-durable-control.md) records the deliberately
+limited supported state profile. CORE-03 remains in progress; persistent control
+does not establish configuration, approval, signing or publication authority.
+
+The [first AUTH-01 increment](implementation/auth-01.md) adds immutable JSON
+configuration normalization and effective-policy document validation.
+[ADR-0005](decisions/0005-configuration-policy.md) records the offline boundary,
+Unicode comparison version and reference-check corrections. AUTH-01 remains
+in progress: validated claims are not authenticated enrollment, approval or
+configuration activation, and restricted YAML input is not implemented.
+
+The [second AUTH-01 increment](implementation/policy-resolution.md) implements
+deterministic policy derivation from configuration and checked per-binding
+snapshot claims. [ADR-0006](decisions/0006-policy-resolution.md) fixes the input
+contract, precedence, defaults and retained provenance. Trusted registration,
+historical revision immutability and activation remain future work; their
+[concrete prerequisites](implementation/activation-prerequisites.md) do not
+change the accepted storage-v1 migration or current paused/unconfigured profile.
+
+The [CORE-02 verification increments](implementation/git-signed-commit-verification.md)
+include native public-only signature verification, exact Git preflight
+comparison and [plan-bound verification](implementation/plan-bound-verification.md)
+for an initial-binding batch. These results are not authorization or product
+acceptance.
+
 The owner chose Rust (J02) instead of the proposed C# core and approved the
 remaining recommended decisions J01 and J03–J50. The existing approved
 Avalonia desktop choice is retained as a non-secret presentation client; all

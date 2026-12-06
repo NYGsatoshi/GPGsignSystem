@@ -8,8 +8,9 @@ them to mapped destination refs. AI agents and human contributors can work
 without receiving the private signing key. Automatic operation and explicit
 human approval are independently configurable.
 
-> Status: owner-approved specification baseline v0.1.0, 2026-12-03.
-> No executable implementation, signed release or operational security claim exists yet.
+> Status: Rust foundation v0.3.0 in development, 2026-12-03.
+> An offline contract/configuration CLI, managed Git inspection and durable pause-control libraries are implemented.
+> Signing, live approval, publication, the daemon and desktop UI remain future work.
 > The working name AgentSigner used during design refers to GPGsignSystem.
 
 **Phase 0 contract baseline v0.2.0 is now available.** Start with the
@@ -18,6 +19,82 @@ digests, Rust domain boundaries, IPC, SQLite, safe Git execution and configurati
 The repository includes executable offline contract checks; these do not
 implement or qualify the signing daemon. See the
 [validation record](specs/phase-0/validation-2026-12-03.md).
+
+The [CORE-01 implementation guide](specs/implementation/core-01.md) describes
+the executable Rust increment, supported commands, tests and remaining admission
+gates. CORE-01 is still in progress; this is not an installable signing service.
+
+The [first CORE-03 increment](specs/implementation/core-03.md) adds daemon-owned
+SQLite storage, durable pause receipts and audit verification. It remains a
+library with a disposable demonstration; operational monitoring, approval,
+signing and service installation are not yet implemented.
+
+The [first AUTH-01 increment](specs/implementation/auth-01.md) adds strict JSON
+configuration normalization and effective-policy document validation. These
+checks prepare immutable documents for a future trusted host; they do not
+activate configuration, establish enrollment or authorize signing.
+
+The [second AUTH-01 increment](specs/implementation/policy-resolution.md)
+derives effective policy from configuration and explicit revision snapshots,
+including branch/binding precedence and final manual-approval gates. Snapshot
+consistency is implemented; trusted registration and live activation still need
+the [documented storage/admission work](specs/implementation/activation-prerequisites.md).
+
+The [plan-bound verification increment](specs/implementation/plan-bound-verification.md)
+checks real managed Git objects and native OpenPGP signatures against an
+immutable plan for a restricted initial-binding batch. It is diagnostic;
+trusted admission, live approval and signing remain incomplete.
+
+## Build the Rust foundation
+
+With the pinned Rust toolchain installed through rustup:
+
+```sh
+cargo build --workspace --locked
+cargo run --locked --bin gpgsign -- validate-plan contracts/fixtures/plan-v1.json
+```
+
+The example validates a synthetic signing-plan document. Its result explicitly
+reports that authorization, real Git object checks and signature verification
+have not been performed. See the [validation evidence](specs/implementation/core-01-validation.md).
+
+To exercise durable pause, retry and restart behavior in synthetic temporary
+storage:
+
+```sh
+cargo run --locked -p gpgsign-state --example durable_pause
+```
+
+The workspace now builds its pinned SQLite C source, so a supported native C
+compiler is required in addition to Rust. The example creates its own disposable
+directory; it does not connect to a running daemon or open a user's state database.
+See the [CORE-03 validation record](specs/implementation/core-03-validation.md).
+
+To check the synthetic configuration or policy without activating either:
+
+```sh
+cargo run --locked --bin gpgsign -- validate-config examples/config.valid.json
+cargo run --locked --bin gpgsign -- normalize-config examples/config.valid.json
+cargo run --locked --bin gpgsign -- validate-policy contracts/fixtures/effective-policy-v1.json
+```
+
+These commands accept strict JSON only, with a 1 MiB input limit. Configuration
+normalization returns canonical JSON without a trailing newline; validation
+returns a digest and explicit false authority/verification flags. Restricted
+YAML parsing and live configuration activation remain future work. See the
+[first AUTH-01 validation record](specs/implementation/auth-01-validation.md).
+
+To exercise policy derivation with the embedded synthetic configuration and
+registration claims:
+
+```sh
+cargo run --locked -p gpgsign-config --example resolve_policy
+```
+
+The CLI also supports `gpgsign resolve-policy CONFIG.json CONTEXT.json`. It
+returns the derived policy and retained input provenance with false activation,
+authorization and registry-verification flags. See the
+[resolver validation record](specs/implementation/policy-resolution-validation.md).
 
 ## Example
 
@@ -59,6 +136,14 @@ Start at [the specification index](specs/README.md).
 | [Agent contribution rules](AGENTS.md) | Implementation and evidence requirements |
 | [Phase 0 contracts](specs/phase-0/README.md) | Detailed schemas, vectors, SQLite migration, IPC and qualification |
 | [Phase 0 decisions](specs/decisions/0002-phase-0-contracts.md) | Recorded implementation refinements |
+| [Rust foundation](specs/implementation/core-01.md) | Workspace, diagnostic CLI, managed reads and capability boundaries |
+| [Dependency review](specs/implementation/core-01-dependencies.md) | Exact versions, lockfile, source/license/advisory policy |
+| [Durable control](specs/implementation/core-03.md) | SQLite lifecycle, pause idempotency, verified audit and unsupported-state boundaries |
+| [SQLite dependency review](specs/implementation/core-03-dependencies.md) | Bundled SQLite build, connection configuration and additional dependency admission |
+| [Configuration and policy validation](specs/implementation/auth-01.md) | Immutable JSON staging, normalization, strict policy claims and offline CLI |
+| [Unicode data review](specs/implementation/auth-01-dependencies.md) | Pinned Unicode 15.0 full folding, provenance and unchanged external Cargo graph |
+| [Policy resolution](specs/implementation/policy-resolution.md) | Concrete routes, revision snapshots, scope precedence and final approval gates |
+| [Activation prerequisites](specs/implementation/activation-prerequisites.md) | Proposed storage-v2 records, trusted admission, atomic activation and remaining gates |
 
 ## Validate the specification contracts
 

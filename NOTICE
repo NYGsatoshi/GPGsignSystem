@@ -6,3 +6,7 @@ was distributed under MIT; its original notice and terms remain available in
 repository history:
 https://github.com/NYGsatoshi/GPGsignSystem/blob/db2c1649ce4b2eecfe1ae75e01fd5f29048fb20396f20bd28f280da45c615e9e/LICENSE-MIT-LEGACY
 Existing MIT permissions are not revoked by this change.
+
+Unicode 15.0.0 case-folding data and its generated mapping table retain the
+upstream Unicode notice. See crates/gpgsign-config/data/unicode-15.0.0/README.md
+and LICENSE-UNICODE.txt in that directory for source provenance and license.

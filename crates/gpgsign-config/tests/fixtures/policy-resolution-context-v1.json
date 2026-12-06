@@ -1,0 +1,158 @@
+{
+  "contract_version": 1,
+  "configuration_digest": "sha256:55c6fcf5e21674564bd67b3f1568f26c3a45a880f6af7bdad3b0d5255b9e6d88",
+  "policy_revision_id": "00000000-0000-4000-8000-000000000016",
+  "repository_alias": "example",
+  "registration_id": "00000000-0000-4000-8000-000000000100",
+  "binding_id": "00000000-0000-4000-8000-000000000010",
+  "source_ref": "refs/heads/AgentFix/topic",
+  "destination_ref": "refs/heads/fix/topic",
+  "source_endpoint": {
+    "repository_id": "00000000-0000-4000-8000-000000000001",
+    "endpoint_id": "00000000-0000-4000-8000-000000000002",
+    "revision_id": "00000000-0000-4000-8000-000000000003",
+    "value": {
+      "url": "https://example.invalid/agent/project.git"
+    }
+  },
+  "destination_endpoint": {
+    "repository_id": "00000000-0000-4000-8000-000000000005",
+    "endpoint_id": "00000000-0000-4000-8000-000000000006",
+    "revision_id": "00000000-0000-4000-8000-000000000007",
+    "value": {
+      "url": "https://example.invalid/developer/project.git"
+    }
+  },
+  "signing_profile": {
+    "profile_id": "00000000-0000-4000-8000-000000000012",
+    "revision_id": "00000000-0000-4000-8000-000000000013",
+    "value": {
+      "id": "example-openpgp",
+      "provider": "openpgp",
+      "fingerprint": "1111111111111111111111111111111111111111",
+      "signingSubkeyFingerprint": "2222222222222222222222222222222222222222"
+    }
+  },
+  "identity_profile": {
+    "profile_id": "00000000-0000-4000-8000-000000000014",
+    "revision_id": "00000000-0000-4000-8000-000000000015",
+    "value": {
+      "id": "example-developer",
+      "committer": {
+        "name": "Example Developer",
+        "email": "developer@example.invalid"
+      },
+      "allowedAuthors": [
+        {
+          "name": "Example Developer",
+          "email": "developer@example.invalid"
+        }
+      ],
+      "dcoIdentity": {
+        "name": "Example Developer",
+        "email": "developer@example.invalid"
+      }
+    }
+  },
+  "scopes": {
+    "global": {
+      "revision_id": "00000000-0000-4000-8000-000000000017",
+      "value": {
+        "mode": "ManualApproval",
+        "pollingInterval": "30s",
+        "maxConcurrentFetches": 2,
+        "maxConcurrentSigningJobs": 1,
+        "maxConcurrentPublications": 2,
+        "approvalExpiration": "86400s",
+        "retryInitialDelay": "10s",
+        "retryMaximumDelay": "300s",
+        "operationalLogRetention": "7776000s",
+        "startupReconciliation": true,
+        "idleBackoff": true,
+        "telemetry": false,
+        "mandatoryManualApproval": false,
+        "limits": {
+          "commitsPerPlan": 128,
+          "refsPerRepository": 1024,
+          "configBytes": 1048576,
+          "planBytes": 16777216,
+          "commitMessageBytes": 1048576,
+          "stderrBytes": 262144,
+          "diffPageBytes": 65536,
+          "diffPreviewBytes": 4194304,
+          "ipcFrameBytes": 1048576,
+          "cacheBytesPerRepository": 21474836480,
+          "cacheBytesTotal": 42949672960,
+          "minimumFreeDiskBytes": 2147483648,
+          "fetchGrowthBytes": 4294967296,
+          "operationTimeoutSeconds": 60,
+          "fetchTimeoutSeconds": 600,
+          "publicationTimeoutSeconds": 600,
+          "signingTimeoutSeconds": 120,
+          "maxPendingJobsPerRepository": 256,
+          "maxJsonDepth": 32
+        },
+        "security": {
+          "executeRepositoryCode": false,
+          "allowUnconditionalForcePush": false,
+          "allowUnregisteredRepositories": false,
+          "requireSignatureVerification": true,
+          "requireTreeEquality": true
+        }
+      }
+    },
+    "repository": {
+      "revision_id": "00000000-0000-4000-8000-000000000018",
+      "value": {
+        "id": "example",
+        "enabled": true,
+        "source": {
+          "url": "https://example.invalid/agent/project.git"
+        },
+        "destination": {
+          "url": "https://example.invalid/developer/project.git"
+        },
+        "upstream": {
+          "url": "https://example.invalid/upstream/project.git",
+          "baseBranch": "refs/heads/main"
+        },
+        "signingProfile": "example-openpgp",
+        "identityProfile": "example-developer",
+        "policy": {
+          "mode": "ManualApproval",
+          "enrollment": "PatternDiscovery",
+          "historyRewrite": "RequireApproval",
+          "destinationConflict": "Block",
+          "mergeCommits": "Block",
+          "dco": "Preserve",
+          "signOnlyApproval": "Manual",
+          "requireKnownAuthor": true
+        },
+        "mappings": [
+          {
+            "source": "refs/heads/AgentFix/*",
+            "destination": "refs/heads/fix/*"
+          }
+        ],
+        "publication": {
+          "autoCreatePullRequest": false,
+          "autoMerge": false
+        },
+        "overrides": [
+          {
+            "branch": "refs/heads/AgentSecurity/*",
+            "mode": "FullyManual"
+          }
+        ],
+        "limits": {}
+      }
+    },
+    "pattern": null,
+    "binding": {
+      "revision_id": "00000000-0000-4000-8000-000000000019",
+      "value": {}
+    }
+  },
+  "binding_state": "enrolled",
+  "automatic_scope_authorized": false
+}

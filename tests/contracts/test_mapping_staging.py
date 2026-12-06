@@ -1,0 +1,83 @@
+"""Independent SQL-layer checks; opaque fixture bytes grant no authority."""
+
+from pathlib import Path
+import sqlite3
+import unittest
+
+from test_persistence import connect, digest, ident, put
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SQL = ROOT / "contracts/sqlite"
+
+
+def apply(db, name):
+    db.executescript((SQL / name).read_text(encoding="utf-8"))
+
+
+def v2():
+    db = connect()
+    apply(db, "0001_initial.sql")
+    apply(db, "0002_staging.sql")
+    return db
+
+
+class MappingStagingSqlTests(unittest.TestCase):
+    def test_fresh_v3_keeps_controls_and_seals_history(self):
+        with v2() as db:
+            apply(db, "0003_mapping_staging.sql")
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(
+                db.execute("SELECT version FROM schema_migration ORDER BY version").fetchall(),
+                [(1,), (2,), (3,)],
+            )
+            for statement in (
+                "UPDATE daemon_control SET paused=0",
+                "UPDATE daemon_control SET active_configuration_digest='bad'",
+                "DELETE FROM schema_migration WHERE version=3",
+                "INSERT INTO schema_migration VALUES(3,'gpgsignsystem.storage.v3-mapping-staging',0)",
+            ):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement)
+
+    def test_nonempty_v2_is_rejected_without_implicit_migration(self):
+        with v2() as db:
+            put(db, "configuration_snapshot", digest=digest(1),
+                contract_version=1, canonical_bytes=b"{}", created_at=0)
+            with self.assertRaises(sqlite3.IntegrityError):
+                apply(db, "0003_mapping_staging.sql")
+            db.rollback()
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(db.execute("SELECT count(*) FROM configuration_snapshot").fetchone(), (1,))
+
+    def test_append_only_recipe_and_foreign_key(self):
+        with v2() as db:
+            apply(db, "0003_mapping_staging.sql")
+            put(db, "configuration_snapshot", digest=digest(1),
+                contract_version=1, canonical_bytes=b"{}", created_at=0)
+            put(db, "staged_policy_resolution", id=ident(2),
+                configuration_digest=digest(1), policy_digest=digest(2),
+                context_bytes=b"{}", created_at=0)
+            values = dict(position=1, plan_id=ident(3), policy_id=ident(2),
+                          plan_digest=digest(3), plan_bytes=b"{}", candidate_bytes=b"[]", created_at=0)
+            put(db, "staged_mapping_recipe", **values)
+            for overrides in (
+                dict(position=3, plan_id=ident(4), plan_digest=digest(4)),
+                dict(position=2, plan_id=ident(3), plan_digest=digest(4)),
+                dict(position=2, plan_id=ident(4), plan_digest=digest(3)),
+                dict(position=2, plan_id=ident(4), plan_digest=digest(4), policy_id=ident(99)),
+                dict(position=2, plan_id=ident(4), plan_digest=digest(4), plan_bytes=b"x"*1048576),
+            ):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    put(db, "staged_mapping_recipe", **(values | overrides))
+            # The insertion guard must also stop REPLACE with recursive triggers off.
+            db.execute("PRAGMA recursive_triggers=OFF")
+            for statement in (
+                "UPDATE staged_mapping_recipe SET created_at=5",
+                "DELETE FROM staged_mapping_recipe",
+                "INSERT OR REPLACE INTO staged_mapping_recipe SELECT * FROM staged_mapping_recipe",
+            ):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement)
+            self.assertEqual(db.execute("SELECT count(*) FROM staged_mapping_recipe").fetchone(), (1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM commit_mapping").fetchone(), (0,))

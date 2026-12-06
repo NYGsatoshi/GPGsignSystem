@@ -1,0 +1,104 @@
+CORE-03 Windows checkout-byte correction, 2026-12-03
+
+Initial source commit: d1f75ffe859efceedd3cf94b1089a3808c96538f0fd72e8fbddb4a81518f23b0
+Run: https://github.com/NYGsatoshi/GPGsignSystem/actions/runs/47075583491
+Windows job: 144145842180
+
+Observed: native Windows formatting, Clippy and debug build passed.
+Both state unit cases failed at first StateStore::create with SchemaMismatch.
+State integration and later documentation/vector/example/release steps were skipped.
+Ubuntu and the dependency job passed. No check was disabled.
+
+Selected original job output:
+2026-12-03T09:25:19.7693558Z running 2 tests
+2026-12-03T09:25:19.7735254Z test audit::tests::failed_final_audit_insert_rolls_back_control_and_receipt ... FAILED
+2026-12-03T09:25:19.7736588Z test audit::tests::failed_commit_blocks_handle_until_fully_verified_reopen ... FAILED
+2026-12-03T09:25:19.7740350Z called `Result::unwrap()` on an `Err` value: StateError(SchemaMismatch)
+2026-12-03T09:25:19.7744693Z called `Result::unwrap()` on an `Err` value: StateError(SchemaMismatch)
+2026-12-03T09:25:19.7749143Z test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-03T09:25:19.8950157Z ##[error]Process completed with exit code 1.
+
+Diagnosis:
+The migration hash is checked before filesystem work. The committed LF SQL
+is 40,743 bytes, SHA-256 25e0bfc6b451991ea50c67422817de6a64c55264b8c98eb0898a90b26db5abbb.
+Actual Git filtering with core.autocrlf=true and no attributes produced 41,335
+bytes, SHA-256 3c99f2c750b2a6be13fab50c6b8a1252d3050d0d7c012844313158ebe17a847a.
+This reproduces the checksum-failure path; the initial Windows job did not
+print its embedded digest, so that value is not fabricated as an observation.
+
+Correction:
+Targeted LF attributes for contracts/sqlite/*.sql and the state JSON vectors.
+Before Cargo, CI compares exact working-tree bytes, committed blob bytes and
+Windows-style filtered bytes, then checks the original migration SHA-256.
+No SQL normalization, alternate digest or change to the accepted DDL was made.
+
+Targeted local verification follows. It does not replace native Windows rerun.
+
+
+$ Exact contract artifact gate from the workflow
+Exact contract bytes: contracts/sqlite/0001_initial.sql; 40743 bytes; sha256:25e0bfc6b451991ea50c67422817de6a64c55264b8c98eb0898a90b26db5abbb
+Exact contract bytes: crates/gpgsign-state/tests/fixtures/pause-v1.json; 4132 bytes; sha256:1e3affb41289efc4b0ff4106c7f2ade9312770a99b3c975fb58a57ae13dd982a
+[exit status 0]
+
+$ cargo test -p gpgsign-state --locked
+   Compiling gpgsign-state v0.3.0 (/workspace/scratch/993819eda35c/GPGsignSystem/crates/gpgsign-state)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.18s
+     Running unittests src/lib.rs (target/debug/build/gpgsign-state/c4505490562c55ca/out/gpgsign_state-c4505490562c55ca)
+
+running 2 tests
+test audit::tests::failed_final_audit_insert_rolls_back_control_and_receipt ... ok
+test audit::tests::failed_commit_blocks_handle_until_fully_verified_reopen ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/persistence.rs (target/debug/build/gpgsign-state/722a6382b32bd79f/out/persistence-722a6382b32bd79f)
+
+running 34 tests
+test checkpoint_construction_preserves_genesis_and_safe_integer_bounds ... ok
+test actor_and_reason_bounds_count_unicode_scalars ... ok
+test creation_preserves_unrecognized_directory_content_and_sidecars ... ok
+test an_existing_empty_database_is_not_treated_as_uninitialized ... ok
+test changed_receipt_cannot_disagree_with_its_audited_result ... ok
+test failures_do_not_echo_untrusted_actor_reason_or_path ... ok
+test control_revision_cannot_diverge_from_receipt_and_audit_projection ... ok
+test a_forged_audit_payload_is_rejected_even_with_original_schema_restored ... ok
+test create_never_reinitializes_an_existing_database ... ok
+test exact_replay_precedes_stale_revision_and_retains_original_time ... ok
+test create_accepts_an_absent_private_child_directory ... ok
+test open_missing_storage_does_not_initialize_a_database ... ok
+test fresh_store_is_paused_unconfigured_and_has_no_receipt_or_audit ... ok
+test corrupt_database_is_preserved_and_failure_releases_lock ... ok
+test checkpoint_mismatch_and_future_sequence_are_rejected_without_consuming_lock ... ok
+test nonempty_lock_is_rejected_without_truncation ... ok
+test operation_key_cannot_change_reason_or_expected_revision ... ok
+test future_feature_rows_are_not_misrepresented_as_supported_state ... ok
+test migration_metadata_is_validated_with_schema_shape ... ok
+test held_store_blocks_another_process_and_drop_releases_lock ... ok
+test operation_keys_and_receipt_lookup_are_scoped_to_actor ... ok
+test pause_receipts_and_audit_chain_match_independent_python_vectors ... ok
+test external_checkpoint_detects_restore_of_an_older_internally_valid_snapshot ... ok
+test runtime_reports_required_connection_controls_on_create_and_reopen ... ok
+test unix_removed_held_lock_blocks_every_subsequent_state_operation ... ok
+test pause_and_receipt_survive_close_and_reopen ... ok
+test unix_nonprivate_live_wal_or_shared_memory_blocks_state_access ... ok
+test stale_compare_and_swap_does_not_consume_key_or_append_audit ... ok
+test unix_nonprivate_root_or_database_is_rejected ... ok
+test unix_rotated_held_lock_cannot_be_replaced_by_another_private_empty_file ... ok
+test partial_or_drifted_schema_is_not_repaired ... ok
+test unknown_newer_schema_is_rejected_without_changing_database_bytes ... ok
+test unix_hardlinked_database_or_lock_is_refused_without_modifying_either_name ... ok
+test unix_root_database_lock_and_sidecar_symlinks_are_rejected ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+   Doc-tests gpgsign_state
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit status 0]
+
+$ Independent pause oracle
+PASS: 2 pause vectors match the Python oracle and IPC schema
+[exit status 0]

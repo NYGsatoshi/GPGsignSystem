@@ -1,0 +1,937 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    path::Path,
+};
+
+use gpgsign_domain::{GitOid, HeadRef};
+use tokio::time::timeout;
+
+use crate::{
+    Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
+    LinearRange, ManagedStore, OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest,
+    Result, RetainedPlanHistory, ReverifiedPlanHistory, TrustedGit, VerifiedCommit,
+    VerifiedPlanBatch, VerifiedPlanContinuation,
+    object::{EntryKind, parse_commit, parse_oid, parse_tree},
+    paths::git_path,
+    plan_verification::{
+        VerifiedPlanEntry, check_continuation, check_history, check_initial_plan, check_output,
+        check_source,
+    },
+    process::{Runner, args},
+    recovery_pins::{create_transaction, expected_pins, missing_pins},
+    signed_commit::check_preflight,
+    store::validate_ref_target,
+};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefObservation {
+    reference: HeadRef,
+    oid: GitOid,
+}
+
+impl RefObservation {
+    pub fn reference(&self) -> &HeadRef {
+        &self.reference
+    }
+    pub fn oid(&self) -> &GitOid {
+        &self.oid
+    }
+}
+
+/// Reachability pin for exact observed bytes. This is not an approval or signature.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Snapshot {
+    source_ref: HeadRef,
+    head: GitOid,
+    private_ref: String,
+}
+
+impl Snapshot {
+    pub fn source_ref(&self) -> &HeadRef {
+        &self.source_ref
+    }
+    pub fn head(&self) -> &GitOid {
+        &self.head
+    }
+    pub fn private_ref(&self) -> &str {
+        &self.private_ref
+    }
+}
+
+/// Only typed, read-only repository operations and private retention refs exist.
+/// Network transports, arbitrary repository enrollment, signing and publication
+/// have no executable entry point in this crate.
+#[derive(Clone)]
+pub struct GitEngine {
+    runner: Runner,
+    limits: GitLimits,
+}
+
+impl GitEngine {
+    pub fn new(git: TrustedGit, limits: GitLimits) -> Result<Self> {
+        limits.validate()?;
+        Ok(Self {
+            runner: Runner::new(git, limits.clone()),
+            limits,
+        })
+    }
+
+    pub async fn create_store(&self, path: impl AsRef<Path>) -> Result<ManagedStore> {
+        timeout(
+            self.limits.operation_timeout,
+            self.create_store_internal(path.as_ref()),
+        )
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    async fn create_store_internal(&self, path: &Path) -> Result<ManagedStore> {
+        let store = ManagedStore::prepare(path)?;
+        let arguments = vec![
+            OsString::from("init"),
+            OsString::from("--bare"),
+            OsString::from("--object-format=sha1"),
+            OsString::from("--initial-branch=main"),
+            OsString::from(format!(
+                "--template={}",
+                git_path(&store.path().join("empty"))?
+            )),
+            OsString::from("--"),
+            OsString::from(git_path(store.git_dir())?),
+        ];
+        let output = self
+            .runner
+            .git(store.path(), None, &arguments, None, 4096)
+            .await?;
+        if !output.status.success() {
+            return Err(GitError::ProcessFailed);
+        }
+        store.finish_initialization()?;
+        store.validate(&self.limits)?;
+        self.verify_store_format(&store).await?;
+        Ok(store)
+    }
+
+    pub async fn open_store(&self, path: impl AsRef<Path>) -> Result<ManagedStore> {
+        timeout(self.limits.operation_timeout, async {
+            let store = ManagedStore::open(path.as_ref(), &self.limits)?;
+            self.verify_store_format(&store).await?;
+            self.refs_internal(&store).await?;
+            Ok(store)
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    pub async fn version(&self, store: &ManagedStore) -> Result<String> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        let bytes = self
+            .command(store, &args(&["--version"]), None, 256)
+            .await?;
+        let value = std::str::from_utf8(&bytes)
+            .map_err(|_| GitError::ProcessFailed)?
+            .trim();
+        if !value.starts_with("git version ") || value.chars().any(char::is_control) {
+            return Err(GitError::ProcessFailed);
+        }
+        Ok(value.to_owned())
+    }
+
+    pub async fn list_heads(&self, store: &ManagedStore) -> Result<Vec<RefObservation>> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            Ok(self
+                .refs_internal(store)
+                .await?
+                .into_iter()
+                .filter_map(|(reference, oid)| {
+                    HeadRef::new(&reference)
+                        .ok()
+                        .map(|reference| RefObservation { reference, oid })
+                })
+                .collect())
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    pub async fn resolve_head(&self, store: &ManagedStore, reference: &HeadRef) -> Result<GitOid> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            self.resolve_internal(store, reference).await
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Parse exact metadata and validate the referenced tree/blob closure. Parent
+    /// ancestry is a separate inspect_range check, not implied by this method.
+    pub async fn read_commit(&self, store: &ManagedStore, oid: &GitOid) -> Result<Commit> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let commit = self.commit_internal(store, oid, &mut budget).await?;
+            self.validate_trees(store, vec![commit.tree.clone()], &mut budget)
+                .await?;
+            Ok(commit)
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Verify one signed managed commit against an exact unsigned preflight.
+    /// The complete unsigned bytes must match; the signed object's tree is
+    /// checked and its single parent must exist as a valid commit. This is
+    /// diagnostic evidence, not plan approval or a publication permit.
+    pub async fn verify_signed_commit(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: CommitVerificationRequest<'_>,
+    ) -> Result<VerifiedCommit> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let unsigned = self
+                .raw_object(
+                    store,
+                    request.unsigned_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    &mut budget,
+                )
+                .await?;
+            let signed = self
+                .raw_object(
+                    store,
+                    request.signed_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    &mut budget,
+                )
+                .await?;
+            let checked = check_preflight(
+                request.unsigned_oid,
+                &unsigned,
+                request.signed_oid,
+                &signed,
+                &self.limits,
+            )?;
+            self.commit_internal(store, &checked.commit.parents()[0], &mut budget)
+                .await?;
+            self.validate_trees(store, vec![checked.commit.tree().clone()], &mut budget)
+                .await?;
+            let signature = verifier
+                .verify(
+                    request.policy,
+                    request.keyring,
+                    &unsigned,
+                    &checked.signature,
+                    request.now,
+                )
+                .await?;
+            Ok(VerifiedCommit::new(&request, &checked.commit, signature))
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Verify a bounded initial-binding batch against its exact plan and policy.
+    /// No trusted registration, durable approval, or publication authority is
+    /// inferred from these caller-selected inputs.
+    pub async fn verify_plan_batch(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: PlanVerificationRequest<'_>,
+    ) -> Result<VerifiedPlanBatch> {
+        check_initial_plan(&request, &self.limits)?;
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&request)?, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            self.verify_batch_internal(store, verifier, &request, &mut budget)
+                .await
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Recheck an initial batch and its immediate append-only continuation.
+    /// Both batches share one store lock, deadline, object budget and provider.
+    /// The caller's proposed existing destination is not a remote observation.
+    pub async fn verify_plan_continuation(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: PlanContinuationRequest<'_>,
+    ) -> Result<VerifiedPlanContinuation> {
+        let next = request.next();
+        check_continuation(&request, &next, &self.limits)?;
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&request.initial)?, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let initial = self
+                .verify_batch_internal(store, verifier, &request.initial, &mut budget)
+                .await?;
+            // Only a successfully verified prior output can establish the
+            // proposed destination anchor for the continuation.
+            let last = initial.results().last().ok_or(GitError::InvalidSelection)?;
+            if last.commit().signed_oid() != &next.plan.document().destination_anchor_oid {
+                return Err(GitError::CommitMetadataMismatch);
+            }
+            let continuation = self
+                .verify_batch_internal(store, verifier, &next, &mut budget)
+                .await?;
+            Ok(VerifiedPlanContinuation::new(initial, continuation))
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Reverify retained history from the fixed base at the supplied current
+    /// time. Expiry of a historical proposal does not relax current key checks.
+    /// A single operation lock and cumulative budget cover every batch.
+    pub async fn reverify_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+    ) -> Result<ReverifiedPlanHistory> {
+        check_history(&request, &self.limits)?;
+        let first = request.batch(&request.batches[0]);
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&first)?, async {
+            store.validate(&self.limits)?;
+            self.verify_history_internal(store, verifier, &request)
+                .await
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Explicitly create missing private recovery refs only after all actual
+    /// objects and signatures have passed. Existing refs are never rewritten.
+    /// A timeout or I/O failure can leave owned pins; do not clean them up.
+    pub async fn reverify_and_retain_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+    ) -> Result<RetainedPlanHistory> {
+        self.history_with_pins(store, verifier, request, true).await
+    }
+
+    /// Checked recovery: require every expected pin before native verification.
+    /// This path never repairs, overwrites or creates refs.
+    pub async fn reverify_retained_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+    ) -> Result<RetainedPlanHistory> {
+        self.history_with_pins(store, verifier, request, false)
+            .await
+    }
+
+    async fn history_with_pins(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: HistoryVerificationRequest<'_>,
+        allow_create: bool,
+    ) -> Result<RetainedPlanHistory> {
+        check_history(&request, &self.limits)?;
+        let pins = expected_pins(&request, self.limits.max_refs)?;
+        let first = request.batch(&request.batches[0]);
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.batch_deadline(&first)?, async {
+            store.validate(&self.limits)?;
+            let before = self.refs_internal(store).await?;
+            let missing = missing_pins(&pins, &before)?;
+            if !allow_create && !missing.is_empty() {
+                return Err(GitError::RecoveryPinMissing);
+            }
+            if before.len() + missing.len() > self.limits.max_refs {
+                return Err(GitError::BudgetExceeded);
+            }
+            let history = self
+                .verify_history_internal(store, verifier, &request)
+                .await?;
+            // Do not derive writes from a changed inventory or accept a
+            // substituted pin that appeared during native verification.
+            let current = self.refs_internal(store).await?;
+            if current != before {
+                return Err(GitError::SourceChanged);
+            }
+            let created = missing.len();
+            if created != 0 {
+                let input = create_transaction(&pins, &current);
+                self.command(
+                    store,
+                    &args(&[
+                        "-c",
+                        "core.fsync=objects,reference",
+                        "-c",
+                        "core.fsyncMethod=fsync",
+                        "update-ref",
+                        "--no-deref",
+                        "--stdin",
+                    ]),
+                    Some(input.as_bytes()),
+                    4096,
+                )
+                .await?;
+            }
+            let mut expected = before;
+            for pin in &pins {
+                expected.insert(pin.reference().to_owned(), pin.oid().clone());
+            }
+            let after = self.refs_internal(store).await?;
+            if !missing_pins(&pins, &after)?.is_empty() {
+                return Err(GitError::RecoveryPinMissing);
+            }
+            if after != expected {
+                return Err(GitError::SourceChanged);
+            }
+            Ok(RetainedPlanHistory::new(history, pins, created))
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    // The caller holds the store lock, checks the historical plan profile
+    // and owns the whole-operation deadline.
+    async fn verify_history_internal(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: &HistoryVerificationRequest<'_>,
+    ) -> Result<ReverifiedPlanHistory> {
+        let mut budget = ObjectBudget::default();
+        let mut results: Vec<VerifiedPlanBatch> = Vec::with_capacity(request.batches.len());
+        for batch in request.batches {
+            let current = request.batch(batch);
+            if let Some(prior) = results.last() {
+                let last = prior.results().last().ok_or(GitError::InvalidSelection)?;
+                if last.commit().signed_oid() != &batch.plan.document().destination_anchor_oid {
+                    return Err(GitError::CommitMetadataMismatch);
+                }
+            }
+            results.push(
+                self.verify_batch_internal(store, verifier, &current, &mut budget)
+                    .await?,
+            );
+        }
+        Ok(ReverifiedPlanHistory::new(results))
+    }
+
+    fn batch_deadline(&self, request: &PlanVerificationRequest<'_>) -> Result<std::time::Duration> {
+        let seconds = request.policy.policy().document()["limits"]["operationTimeoutSeconds"]
+            .as_u64()
+            .ok_or(GitError::PlanPolicyMismatch)?;
+        Ok(self
+            .limits
+            .operation_timeout
+            .min(std::time::Duration::from_secs(seconds)))
+    }
+
+    // Only reachable after the caller has established the anchor profile.
+    async fn verify_batch_internal(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: &PlanVerificationRequest<'_>,
+        budget: &mut ObjectBudget,
+    ) -> Result<VerifiedPlanBatch> {
+        let plan = request.plan.document();
+        let anchor = self
+            .commit_internal(store, &plan.source_anchor_oid, budget)
+            .await?;
+        let mut trees = vec![anchor.tree().clone()];
+        let mut parent = plan.source_anchor_oid.clone();
+        // Inspect the entire observed source range, including the suffix
+        // beyond the selected prefix, rather than trusting claimed OIDs.
+        for (index, oid) in plan.eligible_source_oids.iter().enumerate() {
+            let source = self.commit_internal(store, oid, budget).await?;
+            if source.parents() != std::slice::from_ref(&parent) || oid == &plan.base_oid {
+                return Err(GitError::HistoryNotLinear);
+            }
+            if let Some(entry) = plan.commits.get(index) {
+                check_source(&source, entry, request.policy)?;
+            }
+            trees.push(source.tree().clone());
+            parent = oid.clone();
+        }
+        self.validate_trees(store, trees, budget).await?;
+        let mut parent = plan.destination_anchor_oid.clone();
+        let mut results = Vec::with_capacity(request.candidates.len());
+        for (index, candidate) in request.candidates.iter().enumerate() {
+            let transform = request
+                .plan
+                .resolve_transform(index, &parent)
+                .map_err(|_| GitError::CommitMetadataMismatch)?;
+            let unsigned = self
+                .raw_object(
+                    store,
+                    &candidate.unsigned_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    budget,
+                )
+                .await?;
+            let signed = self
+                .raw_object(
+                    store,
+                    &candidate.signed_oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    budget,
+                )
+                .await?;
+            let checked = check_preflight(
+                &candidate.unsigned_oid,
+                &unsigned,
+                &candidate.signed_oid,
+                &signed,
+                &self.limits,
+            )?;
+            check_output(&checked.commit, &transform)?;
+            // The exact output tree was already verified in the source
+            // walk. The parent is the checked base or prior verified output.
+            let signature = verifier
+                .verify(
+                    request.policy,
+                    request.keyring,
+                    &unsigned,
+                    &checked.signature,
+                    request.now,
+                )
+                .await?;
+            let single = CommitVerificationRequest {
+                unsigned_oid: &candidate.unsigned_oid,
+                signed_oid: &candidate.signed_oid,
+                policy: request.policy,
+                keyring: request.keyring,
+                now: request.now,
+            };
+            let commit = VerifiedCommit::new(&single, &checked.commit, signature);
+            parent = candidate.signed_oid.clone();
+            results.push(VerifiedPlanEntry::new(transform, commit));
+        }
+        Ok(VerifiedPlanBatch::new(request, results))
+    }
+
+    /// Validate every commit from observed head back to the fixed base, including
+    /// commits beyond the selected prefix. No moving merge-base inference occurs.
+    pub async fn inspect_range(
+        &self,
+        store: &ManagedStore,
+        base: &GitOid,
+        observed_head: &GitOid,
+        selected_count: usize,
+    ) -> Result<LinearRange> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        if selected_count == 0 || selected_count > self.limits.max_commits {
+            return Err(GitError::InvalidSelection);
+        }
+        base.require_v1()
+            .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        observed_head
+            .require_v1()
+            .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            let mut budget = ObjectBudget::default();
+            let base_commit = self.commit_internal(store, base, &mut budget).await?;
+            if base == observed_head {
+                return Err(GitError::NoChanges);
+            }
+            let mut current = observed_head.clone();
+            let mut seen = BTreeSet::new();
+            let mut commits = Vec::new();
+            while &current != base {
+                if commits.len() >= self.limits.max_commits {
+                    return Err(GitError::BudgetExceeded);
+                }
+                if !seen.insert(current.clone()) {
+                    return Err(GitError::InvalidObject);
+                }
+                let commit = self.commit_internal(store, &current, &mut budget).await?;
+                match commit.parents.as_slice() {
+                    [parent] => current = parent.clone(),
+                    [] => return Err(GitError::BaseNotAncestor),
+                    _ => return Err(GitError::HistoryNotLinear),
+                }
+                commits.push(commit);
+            }
+            if selected_count > commits.len() {
+                return Err(GitError::InvalidSelection);
+            }
+            let trees = std::iter::once(base_commit.tree)
+                .chain(commits.iter().map(|commit| commit.tree.clone()))
+                .collect();
+            self.validate_trees(store, trees, &mut budget).await?;
+            commits.reverse();
+            Ok(LinearRange {
+                base: base.clone(),
+                observed_head: observed_head.clone(),
+                commits,
+                selected_count,
+            })
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Pin the exact current head inside this managed store. No objects are
+    /// fetched, no source branch is modified, and no external ref is published.
+    pub async fn capture_snapshot(
+        &self,
+        store: &ManagedStore,
+        reference: &HeadRef,
+    ) -> Result<Snapshot> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            if self.refs_internal(store).await?.len() >= self.limits.max_refs {
+                return Err(GitError::BudgetExceeded);
+            }
+            let head = self.resolve_internal(store, reference).await?;
+            let mut budget = ObjectBudget::default();
+            let commit = self.commit_internal(store, &head, &mut budget).await?;
+            self.validate_trees(store, vec![commit.tree], &mut budget)
+                .await?;
+            let unique = tempfile::Builder::new()
+                .prefix("snapshot-")
+                .tempfile_in(store.path().join("temp"))?;
+            let name = unique
+                .path()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or(GitError::InvalidInput)?;
+            let private_ref = format!("refs/gpgsignsystem/snapshots/{name}");
+            let input = format!("create {private_ref} {}\n", head.hex());
+            self.command(
+                store,
+                &args(&["update-ref", "--no-deref", "--stdin"]),
+                Some(input.as_bytes()),
+                4096,
+            )
+            .await?;
+            let refs = self.refs_internal(store).await?;
+            if refs.get(&private_ref) != Some(&head) || refs.get(reference.as_str()) != Some(&head)
+            {
+                // Retain the pin for recovery; never replace an observed object.
+                return Err(GitError::SourceChanged);
+            }
+            Ok(Snapshot {
+                source_ref: reference.clone(),
+                head,
+                private_ref,
+            })
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    async fn verify_store_format(&self, store: &ManagedStore) -> Result<()> {
+        let value = self
+            .command(
+                store,
+                &args(&["rev-parse", "--show-object-format=storage"]),
+                None,
+                128,
+            )
+            .await?;
+        if value != b"sha1\n" {
+            return Err(GitError::UnsupportedObjectFormat);
+        }
+        let value = self
+            .command(
+                store,
+                &args(&["rev-parse", "--is-bare-repository"]),
+                None,
+                128,
+            )
+            .await?;
+        if value != b"true\n" {
+            return Err(GitError::InvalidStore);
+        }
+        Ok(())
+    }
+
+    async fn resolve_internal(&self, store: &ManagedStore, reference: &HeadRef) -> Result<GitOid> {
+        self.command(
+            store,
+            &args(&["check-ref-format", reference.as_str()]),
+            None,
+            128,
+        )
+        .await
+        .map_err(|error| {
+            if error == GitError::ProcessFailed {
+                GitError::InvalidRef
+            } else {
+                error
+            }
+        })?;
+        let oid = self
+            .refs_internal(store)
+            .await?
+            .get(reference.as_str())
+            .cloned()
+            .ok_or(GitError::MissingRef)?;
+        let (kind, _) = self.object_header(store, &oid).await?;
+        if kind != "commit" {
+            return Err(GitError::WrongObjectType);
+        }
+        Ok(oid)
+    }
+
+    async fn refs_internal(&self, store: &ManagedStore) -> Result<BTreeMap<String, GitOid>> {
+        let count = format!("--count={}", self.limits.max_refs + 1);
+        let value = self
+            .command(
+                store,
+                &args(&[
+                    "for-each-ref",
+                    &count,
+                    "--format=%(refname)%00%(objectname)%00%(symref)",
+                ]),
+                None,
+                (self.limits.max_refs + 1) * 2200,
+            )
+            .await?;
+        let mut result = BTreeMap::new();
+        for line in value
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            if result.len() >= self.limits.max_refs {
+                return Err(GitError::BudgetExceeded);
+            }
+            let parts: Vec<_> = line.split(|byte| *byte == 0).collect();
+            if parts.len() != 3 {
+                return Err(GitError::InvalidRef);
+            }
+            if !parts[2].is_empty() {
+                return Err(GitError::SymbolicRef);
+            }
+            let reference = std::str::from_utf8(parts[0]).map_err(|_| GitError::InvalidRef)?;
+            let oid = parse_oid(parts[1])?;
+            validate_ref_target(reference, &oid)?;
+            if result.insert(reference.to_owned(), oid).is_some() {
+                return Err(GitError::InvalidRef);
+            }
+        }
+        Ok(result)
+    }
+
+    async fn command(
+        &self,
+        store: &ManagedStore,
+        arguments: &[OsString],
+        input: Option<&[u8]>,
+        output_limit: usize,
+    ) -> Result<Vec<u8>> {
+        store.validate_control(&self.limits)?;
+        let output = self
+            .runner
+            .git(
+                store.path(),
+                Some(store.git_dir()),
+                arguments,
+                input,
+                output_limit,
+            )
+            .await?;
+        if !output.status.success() {
+            return Err(GitError::ProcessFailed);
+        }
+        Ok(output.stdout)
+    }
+
+    async fn object_header(&self, store: &ManagedStore, oid: &GitOid) -> Result<(String, usize)> {
+        oid.require_v1()
+            .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        let input = format!("{}\n", oid.hex());
+        let value = self
+            .command(
+                store,
+                &args(&[
+                    "cat-file",
+                    "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+                ]),
+                Some(input.as_bytes()),
+                256,
+            )
+            .await?;
+        let value = std::str::from_utf8(&value).map_err(|_| GitError::InvalidObject)?;
+        if value == format!("{} missing\n", oid.hex()) {
+            return Err(GitError::MissingObject);
+        }
+        let parts: Vec<_> = value.trim_end_matches('\n').split(' ').collect();
+        if parts.len() != 3
+            || parts[0] != oid.hex()
+            || !["commit", "tree", "blob", "tag"].contains(&parts[1])
+        {
+            return Err(GitError::InvalidObject);
+        }
+        let size = parts[2]
+            .parse::<usize>()
+            .map_err(|_| GitError::BudgetExceeded)?;
+        Ok((parts[1].to_owned(), size))
+    }
+
+    async fn raw_object(
+        &self,
+        store: &ManagedStore,
+        oid: &GitOid,
+        expected: &'static str,
+        maximum: usize,
+        budget: &mut ObjectBudget,
+    ) -> Result<Vec<u8>> {
+        let (kind, size) = self.object_header(store, oid).await?;
+        if kind != expected {
+            return Err(GitError::WrongObjectType);
+        }
+        if size > maximum {
+            return Err(GitError::BudgetExceeded);
+        }
+        budget.bytes = budget
+            .bytes
+            .checked_add(size)
+            .ok_or(GitError::BudgetExceeded)?;
+        if budget.bytes > self.limits.max_range_bytes {
+            return Err(GitError::BudgetExceeded);
+        }
+        let bytes = self
+            .command(
+                store,
+                &args(&["cat-file", expected, oid.hex()]),
+                None,
+                maximum,
+            )
+            .await?;
+        if bytes.len() != size {
+            return Err(GitError::InvalidObject);
+        }
+        // cat-file alone is not a content-hash check on loose object filenames.
+        let actual = self
+            .command(
+                store,
+                &args(&["hash-object", "-t", expected, "--stdin"]),
+                Some(&bytes),
+                128,
+            )
+            .await?;
+        if actual != format!("{}\n", oid.hex()).as_bytes() {
+            return Err(GitError::InvalidObject);
+        }
+        Ok(bytes)
+    }
+
+    async fn commit_internal(
+        &self,
+        store: &ManagedStore,
+        oid: &GitOid,
+        budget: &mut ObjectBudget,
+    ) -> Result<Commit> {
+        let bytes = self
+            .raw_object(store, oid, "commit", self.limits.max_commit_bytes, budget)
+            .await?;
+        parse_commit(oid.clone(), &bytes, &self.limits)
+    }
+
+    async fn validate_trees(
+        &self,
+        store: &ManagedStore,
+        roots: Vec<GitOid>,
+        budget: &mut ObjectBudget,
+    ) -> Result<()> {
+        let mut pending: Vec<_> = roots
+            .into_iter()
+            .map(|oid| (oid, EntryKind::Tree, 0))
+            .collect();
+        let mut seen = BTreeMap::new();
+        while let Some((oid, kind, depth)) = pending.pop() {
+            if depth > self.limits.max_tree_depth {
+                return Err(GitError::BudgetExceeded);
+            }
+            if kind == EntryKind::Gitlink {
+                continue;
+            }
+            if let Some(prior) = seen.insert(oid.clone(), kind) {
+                if prior != kind {
+                    return Err(GitError::WrongObjectType);
+                }
+                continue;
+            }
+            if kind == EntryKind::Blob {
+                self.raw_object(store, &oid, "blob", self.limits.max_blob_bytes, budget)
+                    .await?;
+                continue;
+            }
+            let bytes = self
+                .raw_object(store, &oid, "tree", self.limits.max_tree_bytes, budget)
+                .await?;
+            let entries = parse_tree(
+                &bytes,
+                self.limits.max_tree_entries.saturating_sub(budget.entries),
+            )?;
+            budget.entries += entries.len();
+            pending.extend(
+                entries
+                    .into_iter()
+                    .map(|entry| (entry.oid, entry.kind, depth + 1)),
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct ObjectBudget {
+    bytes: usize,
+    entries: usize,
+}

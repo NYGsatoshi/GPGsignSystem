@@ -80,6 +80,8 @@ class ConfigurationTests(unittest.TestCase):
                         'https://token@example.invalid/p.git', 'ext::anything',
                         'git://example.invalid/p.git', 'https://example.invalid/a/../b',
                         'ssh://git@example.invalid/p.git?command=x',
+                        'https://example.invalid/p.git?',
+                        'https://example.invalid/p.git#',
                         'https://example.invalid/a/%2e%2e/b',
                         'https://example.invalid/a/%252e%252e/b',
                         'https://example.invalid/a\\b', 'https://[bad/p.git']:

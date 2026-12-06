@@ -1,0 +1,167 @@
+name: Rust foundation
+
+on:
+  push:
+    branches: [main, 'AgentFeature/**', 'AgentFix/**', 'AgentSecurity/**', 'AgentTest/**', 'AgentChore/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust validation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout exact event revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Set up interoperability Python
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: '3.12'
+      - name: Verify exact event revision and repository format
+        shell: python
+        env:
+          EXPECTED_EVENT_COMMIT: ${{ github.sha }}
+        run: |
+          import os, re, subprocess
+          expected = os.environ['EXPECTED_EVENT_COMMIT'].lower()
+          actual = subprocess.check_output(['git', 'rev-parse', 'HEAD^{commit}'], text=True).strip()
+          algorithm = subprocess.check_output(['git', 'rev-parse', '--show-object-format'], text=True).strip()
+          if not re.fullmatch(r'[0-9a-f]{64}', expected) or actual != expected or algorithm != 'sha256':
+              raise SystemExit('Checkout does not match the immutable event revision and object format')
+          print(f'Validated event commit {actual} ({algorithm})')
+      - name: Verify exact contract artifact bytes
+        shell: python
+        run: |
+          import hashlib, subprocess
+          from pathlib import Path
+          paths = [
+              'contracts/sqlite/0001_initial.sql',
+              'contracts/sqlite/0002_staging.sql',
+              'contracts/sqlite/0003_mapping_staging.sql',
+              'crates/gpgsign-state/tests/fixtures/pause-v1.json',
+              'crates/gpgsign-config/tests/fixtures/configuration-policy-v1.json',
+              'crates/gpgsign-config/tests/fixtures/policy-resolution-v1.json',
+              'crates/gpgsign-config/tests/fixtures/policy-resolution-config-v1.json',
+              'crates/gpgsign-config/tests/fixtures/policy-resolution-context-v1.json',
+              'crates/gpgsign-config/src/casefold.rs',
+              'crates/gpgsign-git/tests/fixtures/openpgp-detached-v1.json',
+              'crates/gpgsign-git/tests/fixtures/openpgp-git-commit-v1.json',
+              'crates/gpgsign-git/tests/fixtures/openpgp-git-batch-v1.json',
+          ]
+          paths.extend(sorted(p.as_posix() for p in Path('crates/gpgsign-config/data').rglob('*') if p.is_file()))
+          migration_sha256 = '25e0bfc6b451991ea50c67422817de6a64c55264b8c98eb0898a90b26db5abbb'
+          for name in paths:
+              committed = subprocess.check_output(['git', 'cat-file', 'blob', 'HEAD:' + name])
+              checked_out = Path(name).read_bytes()
+              windows_style = subprocess.check_output([
+                  'git', '-c', 'core.autocrlf=true', 'cat-file', '--filters', 'HEAD:' + name,
+              ])
+              if checked_out != committed or windows_style != committed:
+                  raise SystemExit('Contract artifact checkout changed exact bytes: ' + name)
+              actual_hash = hashlib.sha256(checked_out).hexdigest()
+              if name == paths[0] and actual_hash != migration_sha256:
+                  raise SystemExit('Accepted migration checksum mismatch')
+              if name == paths[1] and actual_hash != 'ea093c2eb5436fbdaef8348f9f9670c0bc4b66344f88748971aa4a932e3f9987':
+                  raise SystemExit('Staging migration checksum mismatch')
+              if name == paths[2] and actual_hash != 'c868809b51f5b2d83270754fcc507a37de0a6743ecebb43948825fd7165dd312':
+                  raise SystemExit('Mapping staging migration checksum mismatch')
+              print(f'Exact contract bytes: {name}; {len(checked_out)} bytes; sha256:{actual_hash}')
+      - name: Probe Windows Git path compatibility
+        if: runner.os == 'Windows'
+        run: python tools/probe_windows_git_paths.py
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Record tool versions
+        run: |
+          rustc --version --verbose
+          cargo --version
+          git --version
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint all targets
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build the workspace
+        run: cargo build --workspace --locked
+      - name: Test runtime crates and CLI
+        run: cargo test --workspace --all-targets --locked
+      - name: Exercise native public-only OpenPGP verification
+        run: python tools/check_native_openpgp.py
+      - name: Test documentation
+        run: cargo test --workspace --doc --locked
+      - name: Check Rust CLI against independent contract vectors
+        run: |
+          python -m pip install -r requirements-contracts.txt
+          python tools/check_rust_contracts.py
+      - name: Verify durable-control reference vectors
+        run: python crates/gpgsign-state/tests/fixtures/generate_pause_vectors.py --check
+      - name: Verify configuration and policy reference vectors
+        run: python crates/gpgsign-config/tests/fixtures/generate_config_vectors.py --check
+      - name: Verify pinned Unicode folding data and all scalar mappings
+        run: python tools/generate_casefold.py --check
+      - name: Check offline configuration CLI interoperability
+        run: python tools/check_rust_configuration.py
+      - name: Exercise offline configuration and policy staging
+        run: cargo run --locked -p gpgsign-config --example stage_documents
+      - name: Verify independent policy resolution vectors
+        run: python crates/gpgsign-config/tests/fixtures/generate_policy_resolution_vectors.py --check
+      - name: Check actual policy resolution CLI interoperability
+        run: python tools/check_rust_policy_resolution.py
+      - name: Exercise offline policy resolution
+        run: cargo run --locked -p gpgsign-config --example resolve_policy
+      - name: Exercise durable control in disposable storage
+        run: cargo run --locked -p gpgsign-state --example durable_pause
+      - name: Build with release overflow checks
+        run: cargo build --release --workspace --locked
+
+  dependencies:
+    name: Dependency policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact event revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Verify exact event revision and repository format
+        shell: python
+        env:
+          EXPECTED_EVENT_COMMIT: ${{ github.sha }}
+        run: |
+          import os, re, subprocess
+          expected = os.environ['EXPECTED_EVENT_COMMIT'].lower()
+          actual = subprocess.check_output(['git', 'rev-parse', 'HEAD^{commit}'], text=True).strip()
+          algorithm = subprocess.check_output(['git', 'rev-parse', '--show-object-format'], text=True).strip()
+          if not re.fullmatch(r'[0-9a-f]{64}', expected) or actual != expected or algorithm != 'sha256':
+              raise SystemExit('Checkout does not match the immutable event revision and object format')
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install checksum-pinned dependency checker
+        shell: bash
+        run: |
+          python3 tools/install_cargo_deny.py "$RUNNER_TEMP/gpgsign-tools/cargo-deny"
+          echo "$RUNNER_TEMP/gpgsign-tools" >> "$GITHUB_PATH"
+      - name: Check advisories, licenses and sources
+        run: cargo deny --locked check advisories bans licenses sources
