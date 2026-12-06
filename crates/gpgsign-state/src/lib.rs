@@ -105,7 +105,14 @@ impl StateStore {
     /// `None` verifies internal consistency only. A nonzero checkpoint must be
     /// retained independently to detect loss/replacement of its audited prefix.
     pub fn open(root: impl AsRef<Path>, checkpoint: Option<&AuditCheckpoint>) -> Result<Self> {
-        Self::open_profile(root.as_ref(), checkpoint, StorageProfile::V1, None, None, false)
+        Self::open_profile(
+            root.as_ref(),
+            checkpoint,
+            StorageProfile::V1,
+            None,
+            None,
+            false,
+        )
     }
 
     /// Explicit v2 open, with full staging reconstruction before writer admission.

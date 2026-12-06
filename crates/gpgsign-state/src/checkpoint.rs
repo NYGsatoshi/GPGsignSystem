@@ -280,7 +280,9 @@ impl Journal {
             let path = root.join(name(generation));
             filesystem::check_file_metadata(&fs::symlink_metadata(&path)?, MAX_RECORD_BYTES)?;
             let mut bytes = Vec::new();
-            File::open(path)?.take(MAX_RECORD_BYTES + 1).read_to_end(&mut bytes)?;
+            File::open(path)?
+                .take(MAX_RECORD_BYTES + 1)
+                .read_to_end(&mut bytes)?;
             if bytes.len() as u64 > MAX_RECORD_BYTES {
                 return Err(ErrorCode::BudgetExceeded.into());
             }
@@ -374,7 +376,11 @@ impl AnchoredMappingStore {
         let state = StateStore::create_mapping_staging(&state_root)?;
         let checkpoint = state.mapping_state_checkpoint()?;
         let journal = Journal::create(&journal_root, id, checkpoint)?;
-        Ok(Self { state, journal, blocked: false })
+        Ok(Self {
+            state,
+            journal,
+            blocked: false,
+        })
     }
 
     /// Check all journal records before SQLite writer admission. Optional
@@ -391,7 +397,11 @@ impl AnchoredMappingStore {
         separate(&state_root, &journal_root)?;
         let journal = Journal::open(&journal_root, id, expected)?;
         let state = StateStore::open_mapping_staging_exact(&state_root, journal.head.state())?;
-        let store = Self { state, journal, blocked: false };
+        let store = Self {
+            state,
+            journal,
+            blocked: false,
+        };
         store.check()?;
         Ok(store)
     }
