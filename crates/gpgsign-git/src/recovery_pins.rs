@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use gpgsign_domain::{GitOid, PlanId};
 
-use crate::{GitError, HistoryVerificationRequest, Result, ReverifiedPlanHistory};
+use crate::{GitError, PlanVerificationRequest, Result, ReverifiedPlanHistory};
 
 pub(crate) const RECOVERY_PREFIX: &str = "refs/gpgsignsystem/recovery/";
 
@@ -141,11 +141,11 @@ impl RetainedPlanHistory {
 // every unsigned preflight needs its own pin because it is not an ancestor
 // of the corresponding signed commit.
 pub(crate) fn expected_pins(
-    request: &HistoryVerificationRequest<'_>,
+    batches: &[PlanVerificationRequest<'_>],
     max_refs: usize,
 ) -> Result<Vec<RecoveryPin>> {
     let mut result = BTreeMap::new();
-    for batch in request.batches {
+    for batch in batches {
         let plan = batch.plan.document();
         let mut add = |purpose, oid| -> Result<()> {
             let pin = RecoveryPin::new(&plan.plan_id, purpose, oid)?;

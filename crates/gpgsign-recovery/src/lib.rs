@@ -89,37 +89,8 @@ pub async fn reverify_keyed_staged_history(
     keys: &[HistoricalPublicKey<'_>],
     now: UtcSeconds,
 ) -> Result<ReverifiedStagedHistory> {
-    if keys.is_empty() || keys.len() > snapshot.records().len() {
-        return Err(GitError::KeyAssessmentInvalid);
-    }
     let pairs = candidate_pairs(snapshot);
-    let mut used = BTreeSet::new();
-    let mut batches = Vec::with_capacity(snapshot.records().len());
-    for (record, candidates) in snapshot.records().iter().zip(&pairs) {
-        let plan = record.plan();
-        let policy = snapshot
-            .policy_for(&plan.document().plan_id)
-            .ok_or(GitError::PlanPolicyMismatch)?;
-        let revision = &plan.document().signing.profile_revision_id;
-        let mut matches = keys
-            .iter()
-            .filter(|key| &key.assessment.profile_revision_id == revision);
-        let key = matches.next().ok_or(GitError::KeyAssessmentInvalid)?;
-        if matches.next().is_some() {
-            return Err(GitError::KeyAssessmentInvalid);
-        }
-        used.insert(revision);
-        batches.push(KeyedHistoricalPlanBatch {
-            plan,
-            candidates,
-            policy,
-            keyring: key.keyring,
-            assessment: key.assessment,
-        });
-    }
-    if used.len() != keys.len() {
-        return Err(GitError::KeyAssessmentInvalid);
-    }
+    let batches = keyed_batches(snapshot, &pairs, keys)?;
     let history = engine
         .reverify_keyed_plan_history(
             store,
@@ -183,6 +154,102 @@ pub async fn reverify_retained_staged_history(
         checkpoint: snapshot.checkpoint().clone(),
         retained,
     })
+}
+
+/// Explicitly retain a fully checked rotated history. No database ownership
+/// record or authorization is created by this diagnostic.
+pub async fn reverify_and_retain_keyed_staged_history(
+    engine: &GitEngine,
+    store: &ManagedStore,
+    verifier: &OpenPgpVerifier,
+    snapshot: &MappingReplayHistory,
+    keys: &[HistoricalPublicKey<'_>],
+    now: UtcSeconds,
+) -> Result<RetainedStagedHistory> {
+    let pairs = candidate_pairs(snapshot);
+    let batches = keyed_batches(snapshot, &pairs, keys)?;
+    let retained = engine
+        .reverify_and_retain_keyed_plan_history(
+            store,
+            verifier,
+            KeyedHistoryVerificationRequest {
+                batches: &batches,
+                now,
+            },
+        )
+        .await?;
+    check_transforms(snapshot, retained.history())?;
+    Ok(RetainedStagedHistory {
+        checkpoint: snapshot.checkpoint().clone(),
+        retained,
+    })
+}
+
+/// Checked recovery across the retained key revisions. Never repair a
+/// missing pin or fall back to a previously successful key assessment.
+pub async fn reverify_retained_keyed_staged_history(
+    engine: &GitEngine,
+    store: &ManagedStore,
+    verifier: &OpenPgpVerifier,
+    snapshot: &MappingReplayHistory,
+    keys: &[HistoricalPublicKey<'_>],
+    now: UtcSeconds,
+) -> Result<RetainedStagedHistory> {
+    let pairs = candidate_pairs(snapshot);
+    let batches = keyed_batches(snapshot, &pairs, keys)?;
+    let retained = engine
+        .reverify_retained_keyed_plan_history(
+            store,
+            verifier,
+            KeyedHistoryVerificationRequest {
+                batches: &batches,
+                now,
+            },
+        )
+        .await?;
+    check_transforms(snapshot, retained.history())?;
+    Ok(RetainedStagedHistory {
+        checkpoint: snapshot.checkpoint().clone(),
+        retained,
+    })
+}
+
+fn keyed_batches<'a>(
+    snapshot: &'a MappingReplayHistory,
+    pairs: &'a [Vec<CommitCandidate>],
+    keys: &[HistoricalPublicKey<'a>],
+) -> Result<Vec<KeyedHistoricalPlanBatch<'a>>> {
+    if keys.is_empty() || keys.len() > snapshot.records().len() {
+        return Err(GitError::KeyAssessmentInvalid);
+    }
+    let mut used = BTreeSet::new();
+    let mut batches = Vec::with_capacity(snapshot.records().len());
+    for (record, candidates) in snapshot.records().iter().zip(pairs) {
+        let plan = record.plan();
+        let policy = snapshot
+            .policy_for(&plan.document().plan_id)
+            .ok_or(GitError::PlanPolicyMismatch)?;
+        let revision = &plan.document().signing.profile_revision_id;
+        let mut matches = keys
+            .iter()
+            .filter(|key| &key.assessment.profile_revision_id == revision);
+        let key = matches.next().ok_or(GitError::KeyAssessmentInvalid)?;
+        if matches.next().is_some() {
+            return Err(GitError::KeyAssessmentInvalid);
+        }
+        used.insert(revision);
+        batches.push(KeyedHistoricalPlanBatch {
+            plan,
+            candidates,
+            policy,
+            keyring: key.keyring,
+            assessment: key.assessment,
+        });
+    }
+    if used.len() != keys.len() {
+        return Err(GitError::KeyAssessmentInvalid);
+    }
+    Ok(batches)
 }
 
 fn candidate_pairs(snapshot: &MappingReplayHistory) -> Vec<Vec<CommitCandidate>> {

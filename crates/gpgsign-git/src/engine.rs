@@ -373,7 +373,9 @@ impl GitEngine {
         verifier: &OpenPgpVerifier,
         request: HistoryVerificationRequest<'_>,
     ) -> Result<RetainedPlanHistory> {
-        self.history_with_pins(store, verifier, request, true).await
+        check_history(&request, &self.limits)?;
+        self.history_with_pins(store, verifier, &request.requests(), true)
+            .await
     }
 
     /// Checked recovery: require every expected pin before native verification.
@@ -384,25 +386,54 @@ impl GitEngine {
         verifier: &OpenPgpVerifier,
         request: HistoryVerificationRequest<'_>,
     ) -> Result<RetainedPlanHistory> {
-        self.history_with_pins(store, verifier, request, false)
+        check_history(&request, &self.limits)?;
+        self.history_with_pins(store, verifier, &request.requests(), false)
             .await
     }
 
+    /// Retain a rotated history only after the full keyed profile and every
+    /// actual signature pass. No implicit fallback to the single-key path.
+    pub async fn reverify_and_retain_keyed_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: KeyedHistoryVerificationRequest<'_>,
+    ) -> Result<RetainedPlanHistory> {
+        let batches = check_keyed_history(&request, &self.limits)?;
+        self.history_with_pins(store, verifier, &batches, true)
+            .await
+    }
+
+    /// Read-only recovery of a retained rotated history. The supplied current
+    /// key assessments remain mandatory and all expected refs must exist.
+    pub async fn reverify_retained_keyed_plan_history(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: KeyedHistoryVerificationRequest<'_>,
+    ) -> Result<RetainedPlanHistory> {
+        let batches = check_keyed_history(&request, &self.limits)?;
+        self.history_with_pins(store, verifier, &batches, false)
+            .await
+    }
+
+    // All callers must validate the complete historical profile first.
+    // Ref creation and native verification share one operation lock and
+    // deadline; neither a prior diagnostic nor a claimed pin skips either.
     async fn history_with_pins(
         &self,
         store: &ManagedStore,
         verifier: &OpenPgpVerifier,
-        request: HistoryVerificationRequest<'_>,
+        batches: &[PlanVerificationRequest<'_>],
         allow_create: bool,
     ) -> Result<RetainedPlanHistory> {
-        check_history(&request, &self.limits)?;
-        let pins = expected_pins(&request, self.limits.max_refs)?;
-        let first = request.batch(&request.batches[0]);
+        let pins = expected_pins(batches, self.limits.max_refs)?;
+        let first = batches.first().ok_or(GitError::InvalidSelection)?;
         let _operation = store
             .operation
             .try_lock()
             .map_err(|_| GitError::StoreBusy)?;
-        timeout(self.batch_deadline(&first)?, async {
+        timeout(self.batch_deadline(first)?, async {
             store.validate(&self.limits)?;
             let before = self.refs_internal(store).await?;
             let missing = missing_pins(&pins, &before)?;
@@ -413,7 +444,7 @@ impl GitEngine {
                 return Err(GitError::BudgetExceeded);
             }
             let history = self
-                .verify_history_internal(store, verifier, &request.requests())
+                .verify_history_internal(store, verifier, batches)
                 .await?;
             // Do not derive writes from a changed inventory or accept a
             // substituted pin that appeared during native verification.
