@@ -179,3 +179,9 @@ adds a checked rotated-catalog reopen, actual distinct signer evidence,
 explicit revocation/unknown/stale/export-mismatch and missing-key
 rejections, and the old single-key API's rejection. No existing migration
 or external dependency version changes.
+
+The native rotation regression runs as its own mandatory named test, sharing
+the disposable-history fixture setup with the existing recovery regression.
+This avoids an oversized combined debug async test frame on Windows without
+raising stack limits or weakening any case. Returning to the old key pair
+is also tested against the staged catalog, with its checkpoint unchanged.
