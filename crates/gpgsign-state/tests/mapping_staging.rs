@@ -572,6 +572,20 @@ fn v4_pin_claims_bind_exact_recipes_and_prepared_checkpoint() {
     );
     let genesis = store.head().unwrap().clone();
     assert!(genesis.state().pins().is_some());
+
+    // A v4 checkpoint must not admit even an otherwise matching v3 state.
+    let old_root = directory.path().join("v3-state");
+    let old = StateStore::create_mapping_staging(&old_root).unwrap();
+    let old_checkpoint = old.mapping_state_checkpoint().unwrap();
+    assert_eq!(old_checkpoint.mapping(), genesis.state().mapping());
+    assert_eq!(old_checkpoint.audit(), genesis.state().audit());
+    drop(old);
+    assert_eq!(
+        StateStore::open_mapping_staging_exact(&old_root, genesis.state())
+            .unwrap_err()
+            .code(),
+        ErrorCode::UnsupportedSchema
+    );
     store.stage_configuration(&config, time(1)).unwrap();
     store.stage_resolution(&context, time(2)).unwrap();
     let proposal = plan(data);

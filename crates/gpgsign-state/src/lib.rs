@@ -183,6 +183,9 @@ impl StateStore {
         root: impl AsRef<Path>,
         checkpoint: &MappingStateCheckpoint,
     ) -> Result<Self> {
+        if checkpoint.pins().is_some() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
         Self::open_profile(
             root.as_ref(),
             Some(checkpoint.audit()),

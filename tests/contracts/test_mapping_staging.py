@@ -81,3 +81,69 @@ class MappingStagingSqlTests(unittest.TestCase):
                     db.execute(statement)
             self.assertEqual(db.execute("SELECT count(*) FROM staged_mapping_recipe").fetchone(), (1,))
             self.assertEqual(db.execute("SELECT count(*) FROM commit_mapping").fetchone(), (0,))
+
+
+def v3():
+    db = v2()
+    apply(db, "0003_mapping_staging.sql")
+    return db
+
+
+class PinStagingSqlTests(unittest.TestCase):
+    def test_fresh_v4_keeps_pause_and_seals_migration_history(self):
+        with v3() as db:
+            apply(db, "0004_pin_staging.sql")
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (4,))
+            self.assertEqual(
+                db.execute("SELECT version FROM schema_migration ORDER BY version").fetchall(),
+                [(1,), (2,), (3,), (4,)],
+            )
+            for statement in (
+                "UPDATE daemon_control SET paused=0",
+                "DELETE FROM schema_migration WHERE version=4",
+                "INSERT INTO schema_migration VALUES(4,'gpgsignsystem.storage.v4-pin-staging',0)",
+            ):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement)
+
+    def test_nonempty_v3_is_rejected(self):
+        with v3() as db:
+            put(db, "configuration_snapshot", digest=digest(1),
+                contract_version=1, canonical_bytes=b"{}", created_at=0)
+            with self.assertRaises(sqlite3.IntegrityError):
+                apply(db, "0004_pin_staging.sql")
+            db.rollback()
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(db.execute("SELECT count(*) FROM configuration_snapshot").fetchone(), (1,))
+            self.assertEqual(db.execute(
+                "SELECT count(*) FROM sqlite_schema WHERE name='staged_recovery_pin_set'"
+            ).fetchone(), (0,))
+
+    def test_immutable_pin_set_and_recipe_foreign_key(self):
+        with v3() as db:
+            apply(db, "0004_pin_staging.sql")
+            put(db, "configuration_snapshot", digest=digest(1),
+                contract_version=1, canonical_bytes=b"{}", created_at=0)
+            put(db, "staged_policy_resolution", id=ident(2),
+                configuration_digest=digest(1), policy_digest=digest(2),
+                context_bytes=b"{}", created_at=0)
+            put(db, "staged_mapping_recipe", position=1, plan_id=ident(3),
+                policy_id=ident(2), plan_digest=digest(3), plan_bytes=b"{}",
+                candidate_bytes=b"[]", created_at=0)
+            row = dict(plan_id=ident(3), store_id=ident(4), pin_bytes=b"[]", created_at=0)
+            with self.assertRaises(sqlite3.IntegrityError):
+                put(db, "staged_recovery_pin_set", **(row | dict(plan_id=ident(99))))
+            with self.assertRaises(sqlite3.IntegrityError):
+                put(db, "staged_recovery_pin_set", **(row | dict(store_id="bad")))
+            put(db, "staged_recovery_pin_set", **row)
+            db.execute("PRAGMA recursive_triggers=OFF")
+            for statement in (
+                "UPDATE staged_recovery_pin_set SET created_at=1",
+                "DELETE FROM staged_recovery_pin_set",
+                "INSERT OR REPLACE INTO staged_recovery_pin_set SELECT * FROM staged_recovery_pin_set",
+            ):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement)
+            self.assertEqual(db.execute("SELECT count(*) FROM staged_recovery_pin_set").fetchone(), (1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM recovery_pin").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM commit_mapping").fetchone(), (0,))
