@@ -487,7 +487,10 @@ fn prepared_journal_supports_all_scoped_mutations_and_noop_replay() {
     let genesis = store.head().unwrap().clone();
     assert_eq!(genesis.phase(), CheckpointPhase::Genesis);
     assert_eq!(
-        store.stage_resolution(&context, time(1)).unwrap_err().code(),
+        store
+            .stage_resolution(&context, time(1))
+            .unwrap_err()
+            .code(),
         ErrorCode::NotFound
     );
     assert_eq!(store.head().unwrap(), &genesis);
@@ -499,8 +502,16 @@ fn prepared_journal_supports_all_scoped_mutations_and_noop_replay() {
     assert!(store.stage_resolution(&context, time(4)).unwrap());
     let proposal = plan(data);
     let candidates = [pair(800), pair(810)];
-    assert!(store.stage_mapping_recipe(&proposal, &candidates, time(5)).unwrap());
-    assert!(!store.stage_mapping_recipe(&proposal, &candidates, time(6)).unwrap());
+    assert!(
+        store
+            .stage_mapping_recipe(&proposal, &candidates, time(5))
+            .unwrap()
+    );
+    assert!(
+        !store
+            .stage_mapping_recipe(&proposal, &candidates, time(6))
+            .unwrap()
+    );
     let actor = ActorId::new("synthetic-owner").unwrap();
     let request = pause_request(1, 0);
     let receipt = store.pause(&actor, &request, time(7)).unwrap();
@@ -510,19 +521,32 @@ fn prepared_journal_supports_all_scoped_mutations_and_noop_replay() {
     assert_eq!(head.sequence(), 9);
     assert_eq!(head.state().audit().sequence(), 1);
     assert_eq!(std::fs::read_dir(&anchor).unwrap().count(), 10);
-    assert_eq!(store.state().unwrap().mapping_state_checkpoint().unwrap(), *head.state());
+    assert_eq!(
+        store.state().unwrap().mapping_state_checkpoint().unwrap(),
+        *head.state()
+    );
     assert!(store.state().unwrap().control().unwrap().paused());
     drop(store);
     assert_eq!(
         PreparedMappingStore::recover(&root, &anchor, &id, genesis.digest())
-            .unwrap_err().code(),
+            .unwrap_err()
+            .code(),
         ErrorCode::CheckpointMismatch
     );
     assert_eq!(
-        AnchoredMappingStore::open(&root, &anchor, &id, None).unwrap_err().code(),
+        AnchoredMappingStore::open(&root, &anchor, &id, None)
+            .unwrap_err()
+            .code(),
         ErrorCode::UnsafePath
     );
     let store = PreparedMappingStore::open(&root, &anchor, &id, Some(head.digest())).unwrap();
     assert_eq!(store.head().unwrap(), &head);
-    assert!(store.state().unwrap().staged_mapping_recipe(&proposal.document().plan_id).unwrap().is_some());
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .staged_mapping_recipe(&proposal.document().plan_id)
+            .unwrap()
+            .is_some()
+    );
 }

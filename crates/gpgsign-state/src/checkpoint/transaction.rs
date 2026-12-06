@@ -22,8 +22,8 @@ use crate::{
 };
 
 use super::{
-    MAX_RECORD_BYTES, absent, candidate_root, check_journal_lock, check_state_transition,
-    separate, sync_directory, zero,
+    MAX_RECORD_BYTES, absent, candidate_root, check_journal_lock, check_state_transition, separate,
+    sync_directory, zero,
 };
 
 // Genesis plus 2047 two-record attempts. Always reserve the result slot.
@@ -181,10 +181,7 @@ fn validate_next(records: &[TransactionCheckpoint], next: &TransactionCheckpoint
         }
         return Ok(());
     };
-    if next.id != last.id
-        || next.sequence != last.sequence + 1
-        || next.previous != last.digest
-    {
+    if next.id != last.id || next.sequence != last.sequence + 1 || next.previous != last.digest {
         return Err(ErrorCode::CorruptState.into());
     }
     match (last.phase, next.phase) {
@@ -194,13 +191,17 @@ fn validate_next(records: &[TransactionCheckpoint], next: &TransactionCheckpoint
             }
         }
         (CheckpointPhase::Prepared, CheckpointPhase::Aborted) => {
-            let before = records.get(records.len() - 2).ok_or(ErrorCode::CorruptState)?;
+            let before = records
+                .get(records.len() - 2)
+                .ok_or(ErrorCode::CorruptState)?;
             if next.state != before.state {
                 return Err(ErrorCode::CorruptState.into());
             }
         }
-        (CheckpointPhase::Genesis | CheckpointPhase::Committed | CheckpointPhase::Aborted,
-         CheckpointPhase::Prepared) => {
+        (
+            CheckpointPhase::Genesis | CheckpointPhase::Committed | CheckpointPhase::Aborted,
+            CheckpointPhase::Prepared,
+        ) => {
             if next.sequence >= MAX_TX_RECORDS {
                 return Err(ErrorCode::BudgetExceeded.into());
             }
@@ -236,7 +237,11 @@ impl TransactionJournal {
         lock.sync_all()?;
         let genesis = TransactionCheckpoint::new(id, 1, zero(), CheckpointPhase::Genesis, state);
         validate_next(&[], &genesis)?;
-        let journal = Self { root, lock, records: vec![genesis] };
+        let journal = Self {
+            root,
+            lock,
+            records: vec![genesis],
+        };
         journal.write(journal.last())?;
         journal.check()?;
         Ok(journal)
@@ -248,7 +253,11 @@ impl TransactionJournal {
         let root = fs::canonicalize(root)?;
         let lock = filesystem::open_lock(&root, false)?;
         let records = Self::read(&root, &lock, id)?;
-        Ok(Self { root, lock, records })
+        Ok(Self {
+            root,
+            lock,
+            records,
+        })
     }
 
     fn read(root: &Path, lock: &File, id: &UuidId) -> Result<Vec<TransactionCheckpoint>> {
@@ -324,7 +333,11 @@ impl TransactionJournal {
         self.check()?;
         let last = self.last();
         let next = TransactionCheckpoint::new(
-            last.id(), last.sequence + 1, last.digest.clone(), phase, state,
+            last.id(),
+            last.sequence + 1,
+            last.digest.clone(),
+            phase,
+            state,
         );
         validate_next(&self.records, &next)?;
         self.write(&next)?;
@@ -397,7 +410,13 @@ impl StateStore {
         database::bound_writes(&connection)?;
         files.validate()?;
         Ok((
-            Self { connection, files, runtime, blocked: false, profile },
+            Self {
+                connection,
+                files,
+                runtime,
+                blocked: false,
+                profile,
+            },
             observed,
         ))
     }
@@ -454,10 +473,13 @@ impl PreparedMappingStore {
         absent(&state_root)?;
         absent(&journal_root)?;
         let state = StateStore::create_mapping_staging(&state_root)?;
-        let journal = TransactionJournal::create(
-            &journal_root, id, state.mapping_state_checkpoint()?,
-        )?;
-        Ok(Self { state, journal, blocked: false })
+        let journal =
+            TransactionJournal::create(&journal_root, id, state.mapping_state_checkpoint()?)?;
+        Ok(Self {
+            state,
+            journal,
+            blocked: false,
+        })
     }
 
     /// Ordinary open is exact and never settles a pending attempt.
@@ -476,10 +498,13 @@ impl PreparedMappingStore {
         if expected.is_some_and(|digest| digest != journal.last().digest()) {
             return Err(ErrorCode::CheckpointMismatch.into());
         }
-        let (state, _) = StateStore::open_prepared_mapping(
-            &state_root, journal.last().state(), None,
-        )?;
-        let store = Self { state, journal, blocked: false };
+        let (state, _) =
+            StateStore::open_prepared_mapping(&state_root, journal.last().state(), None)?;
+        let store = Self {
+            state,
+            journal,
+            blocked: false,
+        };
         store.check()?;
         Ok(store)
     }
@@ -505,9 +530,13 @@ impl PreparedMappingStore {
                 return Err(ErrorCode::CheckpointMismatch.into());
             }
             let (opened, observed) = StateStore::open_prepared_mapping(
-                &state_root, before.state(), Some(journal.last().state()),
+                &state_root,
+                before.state(),
+                Some(journal.last().state()),
             )?;
-            phase = journal.settle(observed).map_err(|_| ErrorCode::RecoveryRequired)?;
+            phase = journal
+                .settle(observed)
+                .map_err(|_| ErrorCode::RecoveryRequired)?;
             state = opened;
         } else {
             // An interruption after the result was durable but before the
@@ -520,11 +549,14 @@ impl PreparedMappingStore {
                 return Err(ErrorCode::CheckpointMismatch.into());
             }
             phase = journal.last().phase();
-            (state, _) = StateStore::open_prepared_mapping(
-                &state_root, journal.last().state(), None,
-            )?;
+            (state, _) =
+                StateStore::open_prepared_mapping(&state_root, journal.last().state(), None)?;
         }
-        let store = Self { state, journal, blocked: false };
+        let store = Self {
+            state,
+            journal,
+            blocked: false,
+        };
         store.check()?;
         Ok((store, phase))
     }
@@ -563,7 +595,9 @@ impl PreparedMappingStore {
         self.journal.require_slots()?;
         self.state.require_mapping()?;
         let before = self.journal.last().state.clone();
-        let transaction = self.state.connection
+        let transaction = self
+            .state
+            .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let outcome = (|| {
             if StateStore::read_mapping_state(&transaction)? != before {
@@ -583,7 +617,11 @@ impl PreparedMappingStore {
                 boundary(Boundary::BeforePrepare);
                 // The exact post-mutation pair is computed inside the same
                 // SQLite transaction, before it can become committed.
-                if self.journal.append(CheckpointPhase::Prepared, target.clone()).is_err() {
+                if self
+                    .journal
+                    .append(CheckpointPhase::Prepared, target.clone())
+                    .is_err()
+                {
                     let _ = transaction.rollback();
                     self.blocked = true;
                     return Err(ErrorCode::RecoveryRequired.into());
@@ -677,14 +715,17 @@ mod tests {
                 OperationId::parse("00000000-0000-4000-8000-000000000092").unwrap(),
                 RowVersion::new(0).unwrap(),
                 "prepared checkpoint test",
-            ).unwrap(),
+            )
+            .unwrap(),
             UtcSeconds::new(10).unwrap(),
         )
     }
 
     #[test]
     fn prepared_checkpoint_crash_child() {
-        let Ok(mode) = std::env::var("GPGSIGN_TEST_PREPARED_BOUNDARY") else { return; };
+        let Ok(mode) = std::env::var("GPGSIGN_TEST_PREPARED_BOUNDARY") else {
+            return;
+        };
         let boundary = match mode.as_str() {
             "before" => Boundary::BeforePrepare,
             "prepared" => Boundary::Prepared,
@@ -694,21 +735,22 @@ mod tests {
         };
         let root = PathBuf::from(std::env::var_os("GPGSIGN_TEST_PREPARED_DB").unwrap());
         let journal = PathBuf::from(std::env::var_os("GPGSIGN_TEST_PREPARED_JOURNAL").unwrap());
-        let expected = ContentDigest::parse(
-            &std::env::var("GPGSIGN_TEST_PREPARED_HEAD").unwrap(),
-        ).unwrap();
+        let expected =
+            ContentDigest::parse(&std::env::var("GPGSIGN_TEST_PREPARED_HEAD").unwrap()).unwrap();
         let mut store = PreparedMappingStore::open(root, journal, &id(), Some(&expected)).unwrap();
         let (actor, request, now) = pause();
-        store.apply_inner(
-            |connection| StateStore::pause_operation(connection, &actor, &request, now),
-            |observed| {
-                if observed == boundary {
-                    // Real process termination without dropping SQLite/journal
-                    // handles, at the actual implementation's boundary.
-                    std::process::exit(73);
-                }
-            },
-        ).unwrap();
+        store
+            .apply_inner(
+                |connection| StateStore::pause_operation(connection, &actor, &request, now),
+                |observed| {
+                    if observed == boundary {
+                        // Real process termination without dropping SQLite/journal
+                        // handles, at the actual implementation's boundary.
+                        std::process::exit(73);
+                    }
+                },
+            )
+            .unwrap();
         panic!("fixture did not reach requested boundary");
     }
 
@@ -739,7 +781,9 @@ mod tests {
             drop(store);
             crash(mode, &root, &journal, initial.digest());
             if mode == "before" {
-                let store = PreparedMappingStore::open(&root, &journal, &id(), Some(initial.digest())).unwrap();
+                let store =
+                    PreparedMappingStore::open(&root, &journal, &id(), Some(initial.digest()))
+                        .unwrap();
                 assert_eq!(store.head().unwrap(), &initial);
                 assert_eq!(fs::read_dir(&journal).unwrap().count(), 2);
                 continue;
@@ -751,33 +795,50 @@ mod tests {
             };
             assert_eq!(
                 PreparedMappingStore::open(&root, &journal, &id(), Some(initial.digest()))
-                    .unwrap_err().code(),
+                    .unwrap_err()
+                    .code(),
                 expected_error
             );
-            let (store, phase) = PreparedMappingStore::recover(
-                &root, &journal, &id(), initial.digest(),
-            ).unwrap();
+            let (store, phase) =
+                PreparedMappingStore::recover(&root, &journal, &id(), initial.digest()).unwrap();
             let aborted = mode == "prepared";
-            assert_eq!(phase, if aborted { CheckpointPhase::Aborted } else { CheckpointPhase::Committed });
+            assert_eq!(
+                phase,
+                if aborted {
+                    CheckpointPhase::Aborted
+                } else {
+                    CheckpointPhase::Committed
+                }
+            );
             let settled = store.head().unwrap().clone();
             assert_eq!(settled.sequence(), 3);
-            assert_eq!(settled.state().audit().sequence(), if aborted { 0 } else { 1 });
+            assert_eq!(
+                settled.state().audit().sequence(),
+                if aborted { 0 } else { 1 }
+            );
             assert_eq!(settled.state().mapping(), initial.state().mapping());
             let (actor, request, now) = pause();
             assert_eq!(
-                store.state().unwrap().receipt(&actor, request.operation_id()).unwrap().is_some(),
+                store
+                    .state()
+                    .unwrap()
+                    .receipt(&actor, request.operation_id())
+                    .unwrap()
+                    .is_some(),
                 !aborted
             );
             drop(store);
             // An already durable result is idempotently recognized.
-            let (mut store, again) = PreparedMappingStore::recover(
-                &root, &journal, &id(), initial.digest(),
-            ).unwrap();
+            let (mut store, again) =
+                PreparedMappingStore::recover(&root, &journal, &id(), initial.digest()).unwrap();
             assert_eq!(again, phase);
             assert_eq!(store.head().unwrap(), &settled);
             assert_eq!(fs::read_dir(&journal).unwrap().count(), 4);
             store.pause(&actor, &request, now).unwrap();
-            assert_eq!(store.head().unwrap().sequence(), if aborted { 5 } else { 3 });
+            assert_eq!(
+                store.head().unwrap().sequence(),
+                if aborted { 5 } else { 3 }
+            );
             assert!(store.state().unwrap().control().unwrap().paused());
         }
     }
@@ -795,7 +856,9 @@ mod tests {
         let bytes = fs::read(&intent).unwrap();
         fs::write(&intent, &bytes[..bytes.len() - 1]).unwrap();
         assert_eq!(
-            PreparedMappingStore::recover(&root, &journal, &id(), initial.digest()).unwrap_err().code(),
+            PreparedMappingStore::recover(&root, &journal, &id(), initial.digest())
+                .unwrap_err()
+                .code(),
             ErrorCode::CorruptState
         );
         fs::write(&intent, bytes).unwrap();
@@ -803,10 +866,13 @@ mod tests {
         // Recovery must never infer it was the prepared mutation.
         let mut bare = StateStore::open_mapping_staging_exact(&root, initial.state()).unwrap();
         let (actor, request, _) = pause();
-        bare.pause(&actor, &request, UtcSeconds::new(11).unwrap()).unwrap();
+        bare.pause(&actor, &request, UtcSeconds::new(11).unwrap())
+            .unwrap();
         drop(bare);
         assert_eq!(
-            PreparedMappingStore::recover(&root, &journal, &id(), initial.digest()).unwrap_err().code(),
+            PreparedMappingStore::recover(&root, &journal, &id(), initial.digest())
+                .unwrap_err()
+                .code(),
             ErrorCode::CheckpointMismatch
         );
         assert_eq!(fs::read_dir(&journal).unwrap().count(), 3);
