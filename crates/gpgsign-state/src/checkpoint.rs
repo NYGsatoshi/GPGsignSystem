@@ -207,7 +207,10 @@ impl Journal {
         if state.audit() != &AuditCheckpoint::genesis() {
             return Err(ErrorCode::InvalidInput.into());
         }
+        #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
