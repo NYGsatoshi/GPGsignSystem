@@ -1170,9 +1170,7 @@ async fn native_plan_continuation_verification() {
 #[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
 async fn native_aggregate_verification_evidence() {
     use gpgsign_contracts::ValidatedSigningPlan;
-    use gpgsign_git::{
-        CommitCandidate, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit,
-    };
+    use gpgsign_git::{CommitCandidate, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit};
 
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/openpgp-git-batch-v1.json")).unwrap();
@@ -1349,14 +1347,24 @@ async fn native_aggregate_verification_evidence() {
         } else {
             &selected[index - 1].signed_oid
         };
-        let source = if index == 0 { &first_source } else { &second_source };
+        let source = if index == 0 {
+            &first_source
+        } else {
+            &second_source
+        };
         let entry = &evidence.batch().results()[index];
         assert_eq!(&result.source_oid, source);
         assert_eq!(result.signed_oid, selected[index].signed_oid);
         assert_eq!(&result.signed_parent_oid, parent);
         assert_eq!(result.tree_oid, tree);
-        assert_eq!(result.signing_fingerprint, *entry.commit().signature().signer());
-        assert_eq!(entry.commit().signature().payload_digest(), &digest(&cases[index], "payload_sha256"));
+        assert_eq!(
+            result.signing_fingerprint,
+            *entry.commit().signature().signer()
+        );
+        assert_eq!(
+            entry.commit().signature().payload_digest(),
+            &digest(&cases[index], "payload_sha256")
+        );
     }
     let decoded_profile =
         ValidatedVerifierProfile::from_json(profile.document().canonical_bytes()).unwrap();
