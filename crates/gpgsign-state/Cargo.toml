@@ -12,6 +12,7 @@ description = "Daemon-owned durable pause receipts and verified SQLite audit sta
 gpgsign-config.workspace = true
 gpgsign-domain.workspace = true
 gpgsign-contracts.workspace = true
+gpgsign-git.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

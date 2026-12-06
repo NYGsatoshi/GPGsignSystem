@@ -9,6 +9,7 @@ mod audit;
 mod checkpoint;
 mod database;
 mod error;
+mod evidence_staging;
 mod filesystem;
 mod mapping;
 mod model;
@@ -20,6 +21,9 @@ pub use checkpoint::{
     PreparedMappingStore, TransactionCheckpoint,
 };
 pub use error::{ErrorCode, Result, StateError};
+pub use evidence_staging::{
+    EvidenceCatalogCheckpoint, StagedVerificationBatch, StagedVerifiedMapping,
+};
 pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingReplayHistory};
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
@@ -94,6 +98,9 @@ impl StateStore {
         }
         if profile.has_pins() {
             database::initialize_pins(&connection)?;
+        }
+        if profile.has_evidence() {
+            database::initialize_evidence(&connection)?;
         }
         let runtime = database::validate_database(&connection, profile)?;
         Self::check_catalogs(&connection, profile, None, None)?;
@@ -213,7 +220,10 @@ impl StateStore {
                     return Err(ErrorCode::CheckpointMismatch.into());
                 }
                 if profile.has_pins() {
-                    pin_staging::load(connection, &mapped)?;
+                    let pins = pin_staging::load(connection, &mapped)?;
+                    if profile.has_evidence() {
+                        evidence_staging::load(connection, &mapped, &pins)?;
+                    }
                 }
             }
         }
@@ -447,7 +457,10 @@ impl StateStore {
         let staged = staging::load(&self.connection)?;
         let catalog = mapping::load(&self.connection, &staged)?;
         if self.profile.has_pins() {
-            pin_staging::load(&self.connection, &catalog)?;
+            let pins = pin_staging::load(&self.connection, &catalog)?;
+            if self.profile.has_evidence() {
+                evidence_staging::load(&self.connection, &catalog, &pins)?;
+            }
         }
         mapping::history(catalog, staged, binding, checkpoint)
     }
@@ -478,12 +491,20 @@ impl StateStore {
         let audit = audit::verify(connection, None)?;
         let staged = staging::load(connection)?;
         let mapped = mapping::load(connection, &staged)?;
-        let pins = if profile.has_pins() {
-            Some(pin_staging::load(connection, &mapped)?.checkpoint)
+        let (pins, evidence) = if profile.has_pins() {
+            let pins = pin_staging::load(connection, &mapped)?;
+            let evidence = if profile.has_evidence() {
+                Some(evidence_staging::load(connection, &mapped, &pins)?.checkpoint)
+            } else {
+                None
+            };
+            (Some(pins.checkpoint), evidence)
         } else {
-            None
+            (None, None)
         };
-        Ok(MappingStateCheckpoint::new(audit, mapped.checkpoint).with_pins(pins))
+        Ok(MappingStateCheckpoint::new(audit, mapped.checkpoint)
+            .with_pins(pins)
+            .with_evidence(evidence))
     }
 
     /// All persisted non-authorizing pin claims in one checked v4 catalog.
@@ -496,7 +517,29 @@ impl StateStore {
         audit::verify(&self.connection, None)?;
         let staged = staging::load(&self.connection)?;
         let mapped = mapping::load(&self.connection, &staged)?;
-        Ok(pin_staging::load(&self.connection, &mapped)?.records)
+        let pins = pin_staging::load(&self.connection, &mapped)?;
+        if self.profile.has_evidence() {
+            evidence_staging::load(&self.connection, &mapped, &pins)?;
+        }
+        Ok(pins.records)
+    }
+
+    /// Structurally revalidated historical aggregate claims. Actual current
+    /// signatures, pins, trusted time and live authority are not implied.
+    pub fn staged_verification_batches(&self) -> Result<Vec<StagedVerificationBatch>> {
+        self.require_mapping()?;
+        if !self.profile.has_evidence() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        let transaction = self.connection.unchecked_transaction()?;
+        database::validate_database(&transaction, self.profile)?;
+        audit::verify(&transaction, None)?;
+        let staged = staging::load(&transaction)?;
+        let mapped = mapping::load(&transaction, &staged)?;
+        let pins = pin_staging::load(&transaction, &mapped)?;
+        let catalog = evidence_staging::load(&transaction, &mapped, &pins)?;
+        transaction.rollback()?;
+        Ok(catalog.records)
     }
 
     fn require_mapping(&self) -> Result<()> {
@@ -514,7 +557,10 @@ impl StateStore {
         let staged = staging::load(&self.connection)?;
         let mapped = mapping::load(&self.connection, &staged)?;
         if self.profile.has_pins() {
-            pin_staging::load(&self.connection, &mapped)?;
+            let pins = pin_staging::load(&self.connection, &mapped)?;
+            if self.profile.has_evidence() {
+                evidence_staging::load(&self.connection, &mapped, &pins)?;
+            }
         }
         Ok(mapped)
     }
@@ -536,7 +582,10 @@ impl StateStore {
         if self.profile.has_mapping() {
             let mapped = mapping::load(&self.connection, &staged)?;
             if self.profile.has_pins() {
-                pin_staging::load(&self.connection, &mapped)?;
+                let pins = pin_staging::load(&self.connection, &mapped)?;
+                if self.profile.has_evidence() {
+                    evidence_staging::load(&self.connection, &mapped, &pins)?;
+                }
             }
         }
         Ok(staged)

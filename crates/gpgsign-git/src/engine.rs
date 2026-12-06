@@ -317,18 +317,58 @@ impl GitEngine {
         request: PlanVerificationRequest<'_>,
     ) -> Result<NativeVerificationEvidence> {
         check_initial_plan(&request, &self.limits)?;
+        self.verify_evidence_internal(store, verifier, &request, false)
+            .await
+    }
+
+    /// Active initial-plan evidence with current keyed assessment and all
+    /// required recovery pins present throughout the locked operation.
+    /// Never creates a missing pin or accepts an expired historical plan.
+    pub async fn verify_retained_initial_evidence(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: KeyedHistoryVerificationRequest<'_>,
+    ) -> Result<NativeVerificationEvidence> {
+        if request.batches.len() != 1 {
+            return Err(GitError::UnsupportedAdapter);
+        }
+        let batches = check_keyed_history(&request, &self.limits)?;
+        let batch = &batches[0];
+        check_initial_plan(batch, &self.limits)?;
+        self.verify_evidence_internal(store, verifier, batch, true)
+            .await
+    }
+
+    async fn verify_evidence_internal(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: &PlanVerificationRequest<'_>,
+        require_pins: bool,
+    ) -> Result<NativeVerificationEvidence> {
         let _operation = store
             .operation
             .try_lock()
             .map_err(|_| GitError::StoreBusy)?;
-        timeout(self.batch_deadline(&request)?, async {
+        timeout(self.batch_deadline(request)?, async {
             store.validate(&self.limits)?;
+            let inventory = if require_pins {
+                let pins = expected_pins(std::slice::from_ref(request), self.limits.max_refs)?;
+                let refs = self.refs_internal(store).await?;
+                if !missing_pins(&pins, &refs)?.is_empty() {
+                    return Err(GitError::RecoveryPinMissing);
+                }
+                Some(refs)
+            } else {
+                None
+            };
             let before = self
                 .capture_verifier_profile(store, verifier, request.keyring)
                 .await?;
             let mut budget = ObjectBudget::default();
             let batch = self
-                .verify_batch_internal(store, verifier, &request, &mut budget)
+                .verify_batch_internal(store, verifier, request, &mut budget)
                 .await?;
             store.validate(&self.limits)?;
             let after = self
@@ -337,7 +377,12 @@ impl GitEngine {
             if !before.same_snapshot(&after) {
                 return Err(GitError::VerificationEvidenceMismatch);
             }
-            NativeVerificationEvidence::from_batch(&request, before, batch)
+            if let Some(inventory) = inventory
+                && self.refs_internal(store).await? != inventory
+            {
+                return Err(GitError::SourceChanged);
+            }
+            NativeVerificationEvidence::from_batch(request, before, batch)
         })
         .await
         .map_err(|_| GitError::Timeout)?

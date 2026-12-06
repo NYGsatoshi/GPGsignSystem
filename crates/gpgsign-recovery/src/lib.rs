@@ -6,7 +6,9 @@ mod ownership;
 
 pub use ownership::{
     PinOwnershipError, PinOwnershipRequest, PinReconciliation, RecordedRecoveryHistory,
-    inspect_pin_ownership, retain_and_record_keyed_history, reverify_recorded_keyed_history,
+    RecordedVerificationBatch, inspect_pin_ownership, retain_and_record_keyed_history,
+    reverify_persisted_initial_mapping, reverify_recorded_keyed_history,
+    verify_and_record_initial_mapping,
 };
 
 use std::collections::BTreeSet;

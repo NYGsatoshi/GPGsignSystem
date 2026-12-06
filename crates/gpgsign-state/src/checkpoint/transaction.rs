@@ -16,10 +16,10 @@ use rusqlite::{Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ActorId, AuditCheckpoint, ErrorCode, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
-    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint, RecoveryPinClaim,
-    Result, StateStore, database, database::StorageProfile, filesystem, mapping, pin_staging,
-    staging,
+    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, LOCK_FILE_NAME,
+    MappingCandidate, MappingCheckpoint, MappingStateCheckpoint, MutationReceipt, PauseRequest,
+    RecoveryPinCheckpoint, RecoveryPinClaim, Result, StateStore, database,
+    database::StorageProfile, evidence_staging, filesystem, mapping, pin_staging, staging,
 };
 
 use super::{
@@ -31,6 +31,7 @@ use super::{
 const MAX_TX_RECORDS: u64 = 4095;
 const MARKER: &str = "GPGsignSystem prepared checkpoint journal v1";
 const PIN_MARKER: &str = "GPGsignSystem prepared checkpoint journal v2";
+const EVIDENCE_MARKER: &str = "GPGsignSystem prepared checkpoint journal v3";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckpointPhase {
@@ -110,7 +111,9 @@ impl TransactionCheckpoint {
             digest: zero(),
         };
         let mut hash = Sha256::new();
-        if record.state.pins().is_some() {
+        if record.state.evidence().is_some() {
+            hash.update(b"GPGsignSystem\0prepared-checkpoint\0v3\0");
+        } else if record.state.pins().is_some() {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v2\0");
         } else {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v1\0");
@@ -121,7 +124,9 @@ impl TransactionCheckpoint {
     }
 
     fn payload(&self) -> String {
-        let marker = if self.state.pins().is_some() {
+        let marker = if self.state.evidence().is_some() {
+            EVIDENCE_MARKER
+        } else if self.state.pins().is_some() {
             PIN_MARKER
         } else {
             MARKER
@@ -140,6 +145,10 @@ impl TransactionCheckpoint {
             payload.push_str(pins.digest().as_str());
             payload.push('\n');
         }
+        if let Some(evidence) = self.state.evidence() {
+            payload.push_str(evidence.digest().as_str());
+            payload.push('\n');
+        }
         payload
     }
 
@@ -151,9 +160,10 @@ impl TransactionCheckpoint {
         let text = std::str::from_utf8(bytes).map_err(|_| ErrorCode::CorruptState)?;
         let mut fields = text.split_terminator('\n');
         let mut field = || fields.next().ok_or(ErrorCode::CorruptState);
-        let has_pins = match field()? {
-            MARKER => false,
-            PIN_MARKER => true,
+        let (has_pins, has_evidence) = match field()? {
+            MARKER => (false, false),
+            PIN_MARKER => (true, false),
+            EVIDENCE_MARKER => (true, true),
             _ => return Err(ErrorCode::CorruptState.into()),
         };
         let id = UuidId::parse(field()?).map_err(|_| ErrorCode::CorruptState)?;
@@ -170,12 +180,19 @@ impl TransactionCheckpoint {
         } else {
             None
         };
+        let evidence = if has_evidence {
+            Some(EvidenceCatalogCheckpoint::parse(field()?).map_err(|_| ErrorCode::CorruptState)?)
+        } else {
+            None
+        };
         let record = Self::new(
             &id,
             sequence,
             previous,
             phase,
-            MappingStateCheckpoint::new(audit, mapping).with_pins(pins),
+            MappingStateCheckpoint::new(audit, mapping)
+                .with_pins(pins)
+                .with_evidence(evidence),
         );
         // Re-encode the complete payload AND checksum; no trailing or
         // alternate representations can be admitted.
@@ -512,6 +529,20 @@ impl PreparedMappingStore {
         )
     }
 
+    /// Fresh-only v5 catalog, with native aggregate evidence staging.
+    pub fn create_evidence_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+    ) -> Result<Self> {
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::EvidenceStagingV5,
+        )
+    }
+
     fn create_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -564,6 +595,22 @@ impl PreparedMappingStore {
         )
     }
 
+    /// Exact externally anchored open; no older reader adopts this profile.
+    pub fn open_evidence_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected: &ContentDigest,
+    ) -> Result<Self> {
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            Some(expected),
+            StorageProfile::EvidenceStagingV5,
+        )
+    }
+
     fn open_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -573,7 +620,9 @@ impl PreparedMappingStore {
     ) -> Result<Self> {
         let (state_root, journal_root) = existing_roots(state_root, journal_root)?;
         let journal = TransactionJournal::open(&journal_root, id)?;
-        if journal.last().state().pins().is_some() != profile.has_pins() {
+        if journal.last().state().pins().is_some() != profile.has_pins()
+            || journal.last().state().evidence().is_some() != profile.has_evidence()
+        {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
         if journal.pending() {
@@ -627,6 +676,21 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn recover_evidence_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected_before: &ContentDigest,
+    ) -> Result<(Self, CheckpointPhase)> {
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::EvidenceStagingV5,
+        )
+    }
+
     fn recover_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -636,7 +700,9 @@ impl PreparedMappingStore {
     ) -> Result<(Self, CheckpointPhase)> {
         let (state_root, journal_root) = existing_roots(state_root, journal_root)?;
         let mut journal = TransactionJournal::open(&journal_root, id)?;
-        if journal.last().state().pins().is_some() != profile.has_pins() {
+        if journal.last().state().pins().is_some() != profile.has_pins()
+            || journal.last().state().evidence().is_some() != profile.has_evidence()
+        {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
         let state;
@@ -830,6 +896,27 @@ impl PreparedMappingStore {
         }
         self.apply(|connection| {
             let changed = pin_staging::insert(connection, binding, store_id, pins, now)?;
+            Ok((changed, changed))
+        })
+    }
+
+    /// Accept only the opaque native result, never arbitrary success
+    /// documents. The host still supplies time/store admission and must
+    /// freshly reconcile real pins before calling this local mutation.
+    pub fn stage_native_verification(
+        &mut self,
+        expected_head: &ContentDigest,
+        store_id: &UuidId,
+        evidence: &gpgsign_git::NativeVerificationEvidence,
+    ) -> Result<bool> {
+        if !self.state.profile.has_evidence() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        if self.head()?.digest() != expected_head {
+            return Err(ErrorCode::CheckpointMismatch.into());
+        }
+        self.apply(|connection| {
+            let changed = evidence_staging::insert(connection, store_id, evidence)?;
             Ok((changed, changed))
         })
     }
