@@ -93,6 +93,7 @@ def main():
             "native_public_only_verification",
             "native_signed_commit_verification",
             "native_plan_batch_verification",
+            "native_aggregate_verification_evidence",
             "native_multi_entry_batch_verification",
             "native_plan_continuation_verification",
         )
