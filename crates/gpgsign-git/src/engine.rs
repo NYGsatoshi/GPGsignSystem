@@ -9,9 +9,10 @@ use tokio::time::timeout;
 
 use crate::{
     Commit, CommitVerificationRequest, GitError, GitLimits, HistoryVerificationRequest,
-    KeyedHistoryVerificationRequest, LinearRange, ManagedStore, NativeVerificationEvidence, NativeVerifierProfile, OpenPgpVerifier,
-    PlanContinuationRequest, PlanVerificationRequest, RecoveryPin, Result, RetainedPlanHistory,
-    ReverifiedPlanHistory, TrustedGit, VerifiedCommit, VerifiedPlanBatch, VerifiedPlanContinuation,
+    KeyedHistoryVerificationRequest, LinearRange, ManagedStore, NativeVerificationEvidence,
+    NativeVerifierProfile, OpenPgpVerifier, PlanContinuationRequest, PlanVerificationRequest,
+    RecoveryPin, Result, RetainedPlanHistory, ReverifiedPlanHistory, TrustedGit, VerifiedCommit,
+    VerifiedPlanBatch, VerifiedPlanContinuation,
     object::{EntryKind, parse_commit, parse_oid, parse_tree},
     paths::git_path,
     plan_verification::{
@@ -316,19 +317,30 @@ impl GitEngine {
         request: PlanVerificationRequest<'_>,
     ) -> Result<NativeVerificationEvidence> {
         check_initial_plan(&request, &self.limits)?;
-        let _operation = store.operation.try_lock().map_err(|_| GitError::StoreBusy)?;
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
         timeout(self.batch_deadline(&request)?, async {
             store.validate(&self.limits)?;
-            let before = self.capture_verifier_profile(store, verifier, request.keyring).await?;
+            let before = self
+                .capture_verifier_profile(store, verifier, request.keyring)
+                .await?;
             let mut budget = ObjectBudget::default();
-            let batch = self.verify_batch_internal(store, verifier, &request, &mut budget).await?;
+            let batch = self
+                .verify_batch_internal(store, verifier, &request, &mut budget)
+                .await?;
             store.validate(&self.limits)?;
-            let after = self.capture_verifier_profile(store, verifier, request.keyring).await?;
+            let after = self
+                .capture_verifier_profile(store, verifier, request.keyring)
+                .await?;
             if !before.same_snapshot(&after) {
                 return Err(GitError::VerificationEvidenceMismatch);
             }
             NativeVerificationEvidence::from_batch(&request, before, batch)
-        }).await.map_err(|_| GitError::Timeout)?
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
     }
 
     async fn capture_verifier_profile(
@@ -337,7 +349,9 @@ impl GitEngine {
         verifier: &OpenPgpVerifier,
         keyring: &crate::PublicKeyring,
     ) -> Result<NativeVerifierProfile> {
-        let git = self.runner.verification_artifact(self.version_internal(store).await?)?;
+        let git = self
+            .runner
+            .verification_artifact(self.version_internal(store).await?)?;
         let gpg = verifier.verification_artifact().await?;
         NativeVerifierProfile::new(git, gpg, keyring)
     }

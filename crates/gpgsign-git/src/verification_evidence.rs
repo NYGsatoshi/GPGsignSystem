@@ -48,7 +48,8 @@ impl NativeVerifierProfile {
             "gpg_config_digest": hash(&gpg.config),
             "public_keyring_digest": keyring.digest(),
             "verification_rules_version": 1,
-        })).map_err(|_| GitError::VerificationEvidenceMismatch)?;
+        }))
+        .map_err(|_| GitError::VerificationEvidenceMismatch)?;
         Ok(Self {
             document,
             git_config: git.config,
@@ -113,7 +114,10 @@ impl NativeVerificationEvidence {
             let commit = entry.commit();
             let signature = commit.signature();
             let candidate = &request.candidates[index];
-            let transform = request.plan.resolve_transform(index, parent).map_err(|_| mismatch)?;
+            let transform = request
+                .plan
+                .resolve_transform(index, parent)
+                .map_err(|_| mismatch)?;
             if entry.transform().canonical_bytes() != transform.canonical_bytes()
                 || commit.unsigned_oid() != &candidate.unsigned_oid
                 || commit.signed_oid() != &candidate.signed_oid
@@ -125,7 +129,8 @@ impl NativeVerificationEvidence {
                 || signature.primary() != &plan.signing.primary_fingerprint
                 || signature.signer() != &plan.signing.signing_fingerprint
                 || signature.keyring_digest() != &profile.document.document().public_keyring_digest
-                || signature.executable_digest() != &profile.document.document().gpg.executable_digest
+                || signature.executable_digest()
+                    != &profile.document.document().gpg.executable_digest
             {
                 return Err(mismatch);
             }
@@ -142,15 +147,24 @@ impl NativeVerificationEvidence {
             }));
             parent = commit.signed_oid();
         }
-        let verification = ValidatedVerificationDocument::from_value(json!({
-            "contract_version": 1,
-            "plan_id": plan.plan_id,
-            "signing_plan_digest": request.plan.digest(),
-            "verifier_profile_digest": profile.document.digest(),
-            "verified_at": batch.verified_at(),
-            "results": results,
-        }), request.plan, &profile.document).map_err(|_| mismatch)?;
-        Ok(Self { profile, verification, batch })
+        let verification = ValidatedVerificationDocument::from_value(
+            json!({
+                "contract_version": 1,
+                "plan_id": plan.plan_id,
+                "signing_plan_digest": request.plan.digest(),
+                "verifier_profile_digest": profile.document.digest(),
+                "verified_at": batch.verified_at(),
+                "results": results,
+            }),
+            request.plan,
+            &profile.document,
+        )
+        .map_err(|_| mismatch)?;
+        Ok(Self {
+            profile,
+            verification,
+            batch,
+        })
     }
 
     pub fn profile(&self) -> &NativeVerifierProfile {

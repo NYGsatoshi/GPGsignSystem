@@ -305,7 +305,11 @@ impl Runner {
             "fixed_settings": GIT_SETTINGS,
             "verification_rules_version": 1,
         })).map_err(|_| GitError::VerificationEvidenceMismatch)?;
-        Ok(crate::verification_evidence::ArtifactSnapshot { version, digest, config })
+        Ok(crate::verification_evidence::ArtifactSnapshot {
+            version,
+            digest,
+            config,
+        })
     }
 
     pub async fn git(

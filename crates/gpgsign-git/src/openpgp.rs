@@ -40,15 +40,38 @@ const GPG_HOME_KEYS: &[&str] = &[
 ];
 const GPG_ENVIRONMENT: &[(&str, &str)] = &[("LC_ALL", "C"), ("LANG", "C"), ("TZ", "UTC")];
 const GPG_OPTIONS: &[&str] = &[
-    "--no-options", "--homedir", ".", "--batch", "--no-tty", "--no-autostart",
-    "--disable-dirmngr", "--no-auto-key-retrieve", "--no-auto-key-import",
-    "--no-auto-key-locate", "--no-default-keyring", "--keyring", "public.gpg",
-    "--trust-model", "always", "--no-auto-check-trustdb", "--weak-digest", "SHA1",
+    "--no-options",
+    "--homedir",
+    ".",
+    "--batch",
+    "--no-tty",
+    "--no-autostart",
+    "--disable-dirmngr",
+    "--no-auto-key-retrieve",
+    "--no-auto-key-import",
+    "--no-auto-key-locate",
+    "--no-default-keyring",
+    "--keyring",
+    "public.gpg",
+    "--trust-model",
+    "always",
+    "--no-auto-check-trustdb",
+    "--weak-digest",
+    "SHA1",
 ];
 const GPG_LIST_OPTIONS: &[&str] = &[
-    "--with-colons", "--with-fingerprint", "--with-subkey-fingerprint", "--list-keys",
+    "--with-colons",
+    "--with-fingerprint",
+    "--with-subkey-fingerprint",
+    "--list-keys",
 ];
-const GPG_VERIFY_OPTIONS: &[&str] = &["--status-fd", "1", "--verify", "signature.bin", "payload.bin"];
+const GPG_VERIFY_OPTIONS: &[&str] = &[
+    "--status-fd",
+    "1",
+    "--verify",
+    "signature.bin",
+    "payload.bin",
+];
 
 fn hash(bytes: &[u8]) -> ContentDigest {
     ContentDigest::from_sha256(Sha256::digest(bytes).into())
@@ -292,7 +315,9 @@ impl OpenPgpVerifier {
             }
             let version = std::str::from_utf8(&output.stdout)
                 .map_err(|_| GitError::ProcessFailed)?
-                .lines().next().ok_or(GitError::ProcessFailed)?;
+                .lines()
+                .next()
+                .ok_or(GitError::ProcessFailed)?;
             if !version.starts_with("gpg (GnuPG) ")
                 || version.len() > 128
                 || version.chars().any(char::is_control)
@@ -318,13 +343,16 @@ impl OpenPgpVerifier {
                 "list_argument_role": "exact selected primary fingerprint",
                 "verify_options": GPG_VERIFY_OPTIONS,
                 "verification_rules_version": 1,
-            })).map_err(|_| GitError::VerificationEvidenceMismatch)?;
+            }))
+            .map_err(|_| GitError::VerificationEvidenceMismatch)?;
             Ok(crate::verification_evidence::ArtifactSnapshot {
                 version: version.to_owned(),
                 digest: self.digest.clone(),
                 config,
             })
-        }).await.map_err(|_| GitError::Timeout)?
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
     }
 
     fn command(&self, home: &Path) -> Result<Command> {
