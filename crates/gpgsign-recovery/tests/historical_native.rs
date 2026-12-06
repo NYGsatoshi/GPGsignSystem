@@ -1897,13 +1897,13 @@ async fn continuation_key_denials(
             },
         ];
         assert_eq!(
-            verify_and_record_mapping_continuation(
+            Box::pin(verify_and_record_mapping_continuation(
                 &fixture.history.engine,
                 &fixture.history.store,
                 &fixture.history.verifier,
                 state,
                 fixture.request(head.digest(), &keys, fixture.now),
-            )
+            ))
             .await
             .unwrap_err(),
             PinOwnershipError::Git(expected)
@@ -1917,12 +1917,12 @@ async fn continuation_pin_denial(
     state: &mut PreparedMappingStore,
     head: &TransactionCheckpoint,
 ) {
-    let pins = inspect_pin_ownership(
+    let pins = Box::pin(inspect_pin_ownership(
         &fixture.history.engine,
         &fixture.history.store,
         state,
         &fixture.store_id,
-    )
+    ))
     .await
     .unwrap();
     let pin = pins
@@ -1941,13 +1941,13 @@ async fn continuation_pin_denial(
     );
     let keys = fixture.keys();
     assert_eq!(
-        verify_and_record_mapping_continuation(
+        Box::pin(verify_and_record_mapping_continuation(
             &fixture.history.engine,
             &fixture.history.store,
             &fixture.history.verifier,
             state,
             fixture.request(head.digest(), &keys, fixture.now),
-        )
+        ))
         .await
         .unwrap_err(),
         PinOwnershipError::MissingRecordedPins
@@ -1981,13 +1981,13 @@ async fn continuation_time_denial(
         },
     ];
     assert_eq!(
-        reverify_persisted_mapping_history(
+        Box::pin(reverify_persisted_mapping_history(
             &fixture.history.engine,
             &fixture.history.store,
             &fixture.history.verifier,
             state,
             fixture.request(head.digest(), &keys, before_recording),
-        )
+        ))
         .await
         .unwrap_err(),
         PinOwnershipError::Git(GitError::PlanWindowInvalid)
@@ -2031,6 +2031,7 @@ async fn finish_continuation_evidence(
     initial_record: StagedVerificationBatch,
     next_record: StagedVerificationBatch,
 ) {
+    eprintln!("Continuation evidence phase: reopen, expiry and corruption");
     let (root, journal) = fixture.paths("continuation");
     let after = state.head().unwrap().clone();
     drop(state);
@@ -2058,11 +2059,10 @@ async fn finish_continuation_evidence(
     } = fixture;
     drop(store);
     fixture_command(&git, &control, &["prune", "--expire=2099-01-01"]);
-    let store = engine.open_store(&control).await.unwrap();
+    let store = Box::pin(engine.open_store(&control)).await.unwrap();
     // The competing old-key second output had no recovery pin.
     assert_eq!(
-        engine
-            .read_commit(&store, &candidates[1].signed_oid)
+        Box::pin(engine.read_commit(&store, &candidates[1].signed_oid))
             .await
             .unwrap_err(),
         GitError::MissingObject
@@ -2091,20 +2091,20 @@ async fn finish_continuation_evidence(
         now: later,
     };
     assert_eq!(
-        verify_and_record_mapping_continuation(&engine, &store, &verifier, &mut state, request())
+        Box::pin(verify_and_record_mapping_continuation(&engine, &store, &verifier, &mut state, request()))
             .await
             .unwrap_err(),
         PinOwnershipError::Git(GitError::PlanWindowInvalid)
     );
     let recovered =
-        reverify_persisted_mapping_history(&engine, &store, &verifier, &state, request())
+        Box::pin(reverify_persisted_mapping_history(&engine, &store, &verifier, &state, request()))
             .await
             .unwrap();
     assert_eq!(recovered.len(), 2);
     assert_same_staged_batch(&recovered[0], &initial_record);
     assert_same_staged_batch(&recovered[1], &next_record);
     assert_eq!(state.head().unwrap(), &after);
-    let pins = inspect_pin_ownership(&engine, &store, &state, &store_id)
+    let pins = Box::pin(inspect_pin_ownership(&engine, &store, &state, &store_id))
         .await
         .unwrap();
     assert!(pins.is_consistent());
@@ -2119,7 +2119,7 @@ async fn finish_continuation_evidence(
     let reference = missing.reference();
     fixture_command(&git, &control, &["update-ref", "-d", &reference]);
     assert_eq!(
-        reverify_persisted_mapping_history(&engine, &store, &verifier, &state, request())
+        Box::pin(reverify_persisted_mapping_history(&engine, &store, &verifier, &state, request()))
             .await
             .unwrap_err(),
         PinOwnershipError::MissingRecordedPins
@@ -2140,127 +2140,146 @@ async fn finish_continuation_evidence(
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
 
-#[tokio::test]
-#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
-async fn native_persisted_continuation_mapping() {
-    let fixture = ContinuationEvidenceFixture::new(Box::pin(prepare_history()).await);
-    let mut state = fixture.create_state("continuation");
+async fn continuation_initial_evidence(
+    fixture: &ContinuationEvidenceFixture,
+    state: &mut PreparedMappingStore,
+) -> StagedVerificationBatch {
+    eprintln!("Continuation evidence phase: initial aggregate");
     let initial_key = evidence_key(&fixture.initial, &fixture.history.ring, fixture.history.now);
     let initial_keys = [HistoricalPublicKey {
         assessment: &initial_key,
         keyring: &fixture.history.ring,
     }];
     let before_pins = state.head().unwrap().clone();
-    retain_and_record_keyed_history(
+    Box::pin(retain_and_record_keyed_history(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &mut state,
+        state,
         fixture.request(before_pins.digest(), &initial_keys, fixture.history.now),
-    )
+    ))
     .await
     .unwrap();
     let before_initial = state.head().unwrap().clone();
-    verify_and_record_initial_mapping(
+    Box::pin(verify_and_record_initial_mapping(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &mut state,
+        state,
         fixture.request(before_initial.digest(), &initial_keys, fixture.history.now),
-    )
+    ))
     .await
     .unwrap();
-    let initial_record = state
+    state
         .state()
         .unwrap()
         .staged_verification_batches()
         .unwrap()
-        .remove(0);
-    fixture.append(&mut state);
+        .remove(0)
+}
+
+async fn continuation_prefix_revalidation(
+    fixture: &ContinuationEvidenceFixture,
+    state: &mut PreparedMappingStore,
+    initial_record: &StagedVerificationBatch,
+) -> TransactionCheckpoint {
+    eprintln!("Continuation evidence phase: appended prefix and denials");
+    fixture.append(state);
     let keys = fixture.keys();
     let before_retention = state.head().unwrap().clone();
-    retain_and_record_keyed_history(
+    Box::pin(retain_and_record_keyed_history(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &mut state,
+        state,
         fixture.request(before_retention.digest(), &keys, fixture.now),
-    )
+    ))
     .await
     .unwrap();
     let before = state.head().unwrap().clone();
     assert_eq!(
-        verify_and_record_mapping_continuation(
+        Box::pin(verify_and_record_mapping_continuation(
             &fixture.history.engine,
             &fixture.history.store,
             &fixture.history.verifier,
-            &mut state,
+            state,
             fixture.request(before_retention.digest(), &keys, fixture.now),
-        )
+        ))
         .await
         .unwrap_err(),
         PinOwnershipError::State(ErrorCode::CheckpointMismatch.into())
     );
     // Appending an unverified tip must preserve read-only access to the
     // exact old record while rechecking the complete rotated history.
-    let prefix = reverify_persisted_mapping_history(
+    let prefix = Box::pin(reverify_persisted_mapping_history(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &state,
+        state,
         fixture.request(before.digest(), &keys, fixture.now),
-    )
+    ))
     .await
     .unwrap();
     assert_eq!(prefix.len(), 1);
-    assert_same_staged_batch(&prefix[0], &initial_record);
-    let first = reverify_persisted_initial_mapping(
+    assert_same_staged_batch(&prefix[0], initial_record);
+    let first = Box::pin(reverify_persisted_initial_mapping(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &state,
+        state,
         fixture.request(before.digest(), &keys, fixture.now),
-    )
+    ))
     .await
     .unwrap();
-    assert_same_staged_batch(&first, &initial_record);
+    assert_same_staged_batch(&first, initial_record);
     assert_eq!(state.head().unwrap(), &before);
-    Box::pin(continuation_key_denials(&fixture, &mut state, &before)).await;
-    Box::pin(continuation_pin_denial(&fixture, &mut state, &before)).await;
+    Box::pin(continuation_key_denials(fixture, state, &before)).await;
+    Box::pin(continuation_pin_denial(fixture, state, &before)).await;
 
+    before
+}
+
+async fn continuation_write_evidence(
+    fixture: &ContinuationEvidenceFixture,
+    state: &mut PreparedMappingStore,
+    initial_record: &StagedVerificationBatch,
+    before: &TransactionCheckpoint,
+) -> StagedVerificationBatch {
+    eprintln!("Continuation evidence phase: continuation aggregate and replay");
+    let keys = fixture.keys();
     let mut gap = fixture.create_state("continuation-gap");
     fixture.append(&mut gap);
     let gap_head = gap.head().unwrap().clone();
-    retain_and_record_keyed_history(
+    Box::pin(retain_and_record_keyed_history(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
         &mut gap,
         fixture.request(gap_head.digest(), &keys, fixture.now),
-    )
+    ))
     .await
     .unwrap();
     let gap_head = gap.head().unwrap().clone();
     assert_eq!(
-        verify_and_record_mapping_continuation(
+        Box::pin(verify_and_record_mapping_continuation(
             &fixture.history.engine,
             &fixture.history.store,
             &fixture.history.verifier,
             &mut gap,
             fixture.request(gap_head.digest(), &keys, fixture.now),
-        )
+        ))
         .await
         .unwrap_err(),
         PinOwnershipError::UnrecordedVerification
     );
     assert_eq!(gap.head().unwrap(), &gap_head);
-    let recorded = verify_and_record_mapping_continuation(
+    let recorded = Box::pin(verify_and_record_mapping_continuation(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &mut state,
+        state,
         fixture.request(before.digest(), &keys, fixture.now),
-    )
+    ))
     .await
     .unwrap();
     let after = recorded.checkpoint().clone();
@@ -2288,27 +2307,27 @@ async fn native_persisted_continuation_mapping() {
     );
     assert_eq!(gap.head().unwrap(), &gap_head);
     drop(gap);
-    let replay = verify_and_record_mapping_continuation(
+    let replay = Box::pin(verify_and_record_mapping_continuation(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &mut state,
+        state,
         fixture.request(after.digest(), &keys, fixture.now),
-    )
+    ))
     .await
     .unwrap();
     assert_eq!(replay.checkpoint(), &after);
-    let records = reverify_persisted_mapping_history(
+    let records = Box::pin(reverify_persisted_mapping_history(
         &fixture.history.engine,
         &fixture.history.store,
         &fixture.history.verifier,
-        &state,
+        state,
         fixture.request(after.digest(), &keys, fixture.now),
-    )
+    ))
     .await
     .unwrap();
     assert_eq!(records.len(), 2);
-    assert_same_staged_batch(&records[0], &initial_record);
+    assert_same_staged_batch(&records[0], initial_record);
     assert_eq!(records[1].plan_id(), &fixture.next.document().plan_id);
     assert_eq!(
         records[1].mappings()[0].parent_oid(),
@@ -2319,12 +2338,50 @@ async fn native_persisted_continuation_mapping() {
         &fixture.rotation.signed_oid
     );
     assert_eq!(state.head().unwrap(), &after);
-    Box::pin(continuation_time_denial(&fixture, &state, &after)).await;
-    Box::pin(finish_continuation_evidence(
-        fixture,
-        state,
-        initial_record,
-        records[1].clone(),
-    ))
-    .await;
+    Box::pin(continuation_time_denial(fixture, state, &after)).await;
+    records[1].clone()
+}
+
+async fn run_persisted_continuation_mapping() {
+    let fixture = ContinuationEvidenceFixture::new(Box::pin(prepare_history()).await);
+    let mut state = fixture.create_state("continuation");
+    let initial = Box::pin(continuation_initial_evidence(&fixture, &mut state)).await;
+    let before = Box::pin(continuation_prefix_revalidation(&fixture, &mut state, &initial)).await;
+    let next = Box::pin(continuation_write_evidence(&fixture, &mut state, &initial, &before)).await;
+    Box::pin(finish_continuation_evidence(fixture, state, initial, next)).await;
+}
+
+// Infer the opaque async return type without constructing a future or running
+// an operation. These bounded diagnostics distinguish test-frame composition
+// from a large production future under the runner's unchanged default stack.
+fn async_future_size<Args, Output>(_: impl FnOnce(Args) -> Output) -> usize {
+    std::mem::size_of::<Output>()
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG and Git executables"]
+async fn native_persisted_continuation_mapping() {
+    let runner_size = async_future_size(|()| run_persisted_continuation_mapping());
+    let operation_size = async_future_size(
+        |(engine, store, verifier, state, request): (
+            &'static GitEngine,
+            &'static gpgsign_git::ManagedStore,
+            &'static OpenPgpVerifier,
+            &'static mut PreparedMappingStore,
+            PinOwnershipRequest<'static>,
+        )| verify_and_record_mapping_continuation(engine, store, verifier, state, request),
+    );
+    let initial_size = async_future_size(
+        |(engine, store, verifier, state, request): (
+            &'static GitEngine,
+            &'static gpgsign_git::ManagedStore,
+            &'static OpenPgpVerifier,
+            &'static mut PreparedMappingStore,
+            PinOwnershipRequest<'static>,
+        )| verify_and_record_initial_mapping(engine, store, verifier, state, request),
+    );
+    eprintln!(
+        "Continuation future bytes: runner={runner_size}, initial={initial_size}, continuation={operation_size}"
+    );
+    Box::pin(run_persisted_continuation_mapping()).await;
 }
