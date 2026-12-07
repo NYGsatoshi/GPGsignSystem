@@ -488,7 +488,7 @@ async fn native_plan_batch_verification() {
     let first = &fixture["cases"][0];
     let unsigned = decode_field(first, "unsigned_b64");
     let signed = decode_field(first, "signed_b64");
-    let unsigned_oid = write_object(&git, &control, "commit", &unsigned);
+    let unsigned_oid = gpgsign_domain::GitOid::sha1(first["unsigned_oid"].as_str().unwrap()).unwrap();
     let signed_oid = write_object(&git, &control, "commit", &signed);
     // The source differs in its committer. Only the planned output matches
     // the public fixture's real signature, so this is a genuine transformation.
@@ -522,6 +522,12 @@ async fn native_plan_batch_verification() {
         now,
     );
     let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
+    assert_eq!(
+        Box::pin(engine.preflight_initial_entry(&store, &plan, &resolved, now))
+            .await
+            .unwrap(),
+        unsigned_oid
+    );
     let candidates = [CommitCandidate {
         unsigned_oid,
         signed_oid,
@@ -1422,4 +1428,112 @@ async fn native_aggregate_verification_evidence() {
     );
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
     assert!(engine.list_heads(&store).await.unwrap().is_empty());
+}
+
+// Real Git reconstruction from independent signed-object vectors, without
+// pre-populating the expected unsigned objects or requiring a private key.
+#[tokio::test]
+async fn initial_preflight_reconstructs_exact_bytes_and_preserves_refs() {
+    use gpgsign_contracts::ValidatedSigningPlan;
+    use gpgsign_domain::GitOid;
+    use gpgsign_git::{GitEngine, GitLimits, TrustedGit};
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/openpgp-git-commit-v1.json")).unwrap();
+    let resolved = batch_policy(&fixture, true);
+    let git = fixture_git();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = engine.create_store(&control).await.unwrap();
+    let tree = write_object(&git, &control, "tree", b"");
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
+    let now = UtcSeconds::new(1700000600).unwrap();
+    let initial_heads = engine.list_heads(&store).await.unwrap();
+    let initial_pins = engine.list_recovery_pins(&store).await.unwrap();
+
+    for case in fixture["cases"].as_array().unwrap() {
+        let unsigned = decode_field(case, "unsigned_b64");
+        let expected_oid = GitOid::sha1(case["unsigned_oid"].as_str().unwrap()).unwrap();
+        let message_offset = unsigned.windows(2).position(|pair| pair == b"\n\n").unwrap() + 2;
+        let message = unsigned[message_offset..].to_vec();
+        let source_bytes = String::from_utf8(unsigned).unwrap().replacen(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+            1,
+        );
+        let source = write_object(&git, &control, "commit", source_bytes.as_bytes());
+        let suffix = write_object(
+            &git,
+            &control,
+            "commit",
+            source_bytes
+                .replacen(
+                    &format!("parent {}", base.hex()),
+                    &format!("parent {}", source.hex()),
+                    1,
+                )
+                .as_bytes(),
+        );
+        let data = batch_plan(
+            &resolved,
+            &base,
+            &source,
+            &suffix,
+            &tree,
+            &message,
+            now,
+        );
+        let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
+        assert!(matches!(
+            Box::pin(engine.read_commit(&store, &expected_oid)).await,
+            Err(GitError::MissingObject)
+        ));
+        let created = Box::pin(engine.preflight_initial_entry(&store, &plan, &resolved, now))
+            .await
+            .unwrap();
+        assert_eq!(created, expected_oid);
+        let commit = Box::pin(engine.read_commit(&store, &created)).await.unwrap();
+        assert_eq!(commit.message_bytes(), message.as_slice());
+        assert!(commit.source_signature_bytes().is_none());
+        assert_eq!(
+            Box::pin(engine.preflight_initial_entry(&store, &plan, &resolved, now))
+                .await
+                .unwrap(),
+            created
+        );
+
+        let mut wrong_policy = data.clone();
+        wrong_policy["policy"]["revision_id"] = json!("00000000-0000-4000-8000-000000000099");
+        let mut wrong_source = data.clone();
+        wrong_source["commits"][0]["source_message_b64"] = json!(STANDARD.encode(b"changed"));
+        wrong_source["commits"][0]["output_message_b64"] =
+            wrong_source["commits"][0]["source_message_b64"].clone();
+        let mut wrong_suffix = data.clone();
+        wrong_suffix["observed_source_head_oid"] = json!(expected_oid);
+        wrong_suffix["eligible_source_oids"][1] = json!(expected_oid);
+        let mut expired = data;
+        expired["authorization"]["expires_at"] = json!(now);
+        for (bad, expected) in [
+            (wrong_policy, GitError::PlanPolicyMismatch),
+            (wrong_source, GitError::CommitMetadataMismatch),
+            (wrong_suffix, GitError::HistoryNotLinear),
+            (expired, GitError::PlanWindowInvalid),
+        ] {
+            let bad = ValidatedSigningPlan::from_value(bad).unwrap();
+            assert_eq!(
+                Box::pin(engine.preflight_initial_entry(&store, &bad, &resolved, now))
+                    .await
+                    .unwrap_err(),
+                expected
+            );
+        }
+    }
+    assert_eq!(engine.list_heads(&store).await.unwrap(), initial_heads);
+    assert_eq!(engine.list_recovery_pins(&store).await.unwrap(), initial_pins);
 }

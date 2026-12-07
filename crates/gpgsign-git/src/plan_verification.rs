@@ -241,6 +241,16 @@ pub(crate) fn check_active_plan(
     check_plan(request, limits, PlanWindow::Active)
 }
 
+pub(crate) fn check_initial_preflight(
+    plan: &ValidatedSigningPlan,
+    policy: &ResolvedPolicy,
+    now: UtcSeconds,
+    limits: &GitLimits,
+) -> Result<()> {
+    check_plan_claims(plan, policy, now, limits, PlanWindow::Active)?;
+    check_initial_anchor(plan)
+}
+
 fn check_initial_anchor(plan: &ValidatedSigningPlan) -> Result<()> {
     let plan = plan.document();
     if plan.base_oid != plan.source_anchor_oid
@@ -516,12 +526,40 @@ fn check_plan(
     limits: &GitLimits,
     window: PlanWindow,
 ) -> Result<()> {
+    check_plan_claims(request.plan, request.policy, request.now, limits, window)?;
     let plan = request.plan.document();
-    let context = request.policy.context().document();
-    let effective = request.policy.policy().document();
+    if request.candidates.len() != plan.commits.len() {
+        return Err(GitError::InvalidSelection);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for candidate in request.candidates {
+        for oid in [&candidate.unsigned_oid, &candidate.signed_oid] {
+            oid.require_v1()
+                .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        }
+        if !seen.insert(&candidate.signed_oid)
+            || candidate.signed_oid == plan.base_oid
+            || plan.eligible_source_oids.contains(&candidate.signed_oid)
+        {
+            return Err(GitError::CommitMetadataMismatch);
+        }
+    }
+    Ok(())
+}
+
+fn check_plan_claims(
+    signing_plan: &ValidatedSigningPlan,
+    policy: &ResolvedPolicy,
+    now: UtcSeconds,
+    limits: &GitLimits,
+    window: PlanWindow,
+) -> Result<()> {
+    let plan = signing_plan.document();
+    let context = policy.context().document();
+    let effective = policy.policy().document();
     let configured = &effective["limits"];
     let mismatch = GitError::PlanPolicyMismatch;
-    if plan.policy.digest != *request.policy.policy().digest()
+    if plan.policy.digest != *policy.policy().digest()
         || context["policy_revision_id"].as_str() != Some(plan.policy.revision_id.as_str())
         || context["binding_id"].as_str() != Some(plan.binding_id.as_str())
         || effective["mode"].as_str() != Some(plan.policy.mode.as_str())
@@ -599,8 +637,8 @@ fn check_plan(
     {
         return Err(mismatch);
     }
-    if request.now < plan.authorization.created_at
-        || (matches!(window, PlanWindow::Active) && request.now >= plan.authorization.expires_at)
+    if now < plan.authorization.created_at
+        || (matches!(window, PlanWindow::Active) && now >= plan.authorization.expires_at)
         || plan.authorization.expires_at.as_u64() - plan.authorization.created_at.as_u64()
             > effective["approval_expiration_seconds"]
                 .as_u64()
@@ -613,29 +651,13 @@ fn check_plan(
     let max_message = configured["commitMessageBytes"].as_u64().ok_or(mismatch)?;
     if plan.eligible_source_oids.len() > limits.max_commits
         || plan.eligible_source_oids.len() as u64 > max_commits
-        || request.plan.canonical_bytes().len() as u64 > max_plan
+        || signing_plan.canonical_bytes().len() as u64 > max_plan
         || plan.commits.iter().any(|entry| {
             entry.source_message_b64.len() as u64 > max_message
                 || entry.output_message_b64.len() as u64 > max_message
         })
     {
         return Err(GitError::BudgetExceeded);
-    }
-    if request.candidates.len() != plan.commits.len() {
-        return Err(GitError::InvalidSelection);
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    for candidate in request.candidates {
-        for oid in [&candidate.unsigned_oid, &candidate.signed_oid] {
-            oid.require_v1()
-                .map_err(|_| GitError::UnsupportedObjectFormat)?;
-        }
-        if !seen.insert(&candidate.signed_oid)
-            || candidate.signed_oid == plan.base_oid
-            || plan.eligible_source_oids.contains(&candidate.signed_oid)
-        {
-            return Err(GitError::CommitMetadataMismatch);
-        }
     }
     Ok(())
 }

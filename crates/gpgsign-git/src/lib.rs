@@ -1,4 +1,4 @@
-//! Read-only Git diagnostics for explicitly trusted, isolated managed stores.
+//! Git diagnostics and unsigned preflight for explicitly trusted managed stores.
 //!
 //! The host must provide a private application directory. Windows owner/DACL
 //! admission is a separate, still-unqualified daemon gate; these diagnostics do
@@ -13,6 +13,7 @@ mod openpgp;
 mod openpgp_status;
 mod paths;
 mod plan_verification;
+mod preflight;
 mod process;
 mod public_packets;
 mod recovery_pins;

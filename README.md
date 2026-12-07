@@ -45,6 +45,10 @@ checks real managed Git objects and native OpenPGP signatures against an
 immutable plan for a restricted initial-binding batch. It is diagnostic;
 trusted admission, live approval and signing remain incomplete.
 
+The [unsigned preflight increment](specs/implementation/unsigned-preflight.md)
+constructs the first planned output in a managed bare store and verifies its
+exact unsigned bytes using real Git. It cannot invoke a signer or publish refs.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

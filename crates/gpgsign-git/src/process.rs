@@ -21,7 +21,7 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{GitError, GitLimits, Result, paths::git_path};
+use crate::{GitError, GitLimits, Result, paths::git_path, preflight::UnsignedPreflight};
 
 /// An explicitly admitted local executable, not a trust claim based on a version string.
 ///
@@ -320,6 +320,47 @@ impl Runner {
         input: Option<&[u8]>,
         stdout_limit: usize,
     ) -> Result<ProcessOutput> {
+        self.git_with_identity(control, git_dir, arguments, input, stdout_limit, None)
+            .await
+    }
+
+    pub(crate) async fn preflight(
+        &self,
+        control: &Path,
+        git_dir: &Path,
+        transform: &gpgsign_contracts::ValidatedTransformDocument,
+        preflight: &UnsignedPreflight,
+    ) -> Result<ProcessOutput> {
+        let document = transform.document();
+        let arguments = args(&[
+            "commit-tree",
+            document.tree_oid.hex(),
+            "-p",
+            document.parent_oids[0].hex(),
+            "--no-gpg-sign",
+            "-F",
+            "-",
+        ]);
+        self.git_with_identity(
+            control,
+            Some(git_dir),
+            &arguments,
+            Some(document.output_message_b64.as_bytes()),
+            128,
+            Some(preflight),
+        )
+        .await
+    }
+
+    async fn git_with_identity(
+        &self,
+        control: &Path,
+        git_dir: Option<&Path>,
+        arguments: &[OsString],
+        input: Option<&[u8]>,
+        stdout_limit: usize,
+        identity: Option<&UnsignedPreflight>,
+    ) -> Result<ProcessOutput> {
         if arguments.len() > 32
             || arguments.iter().any(|value| value.len() > 8192)
             || input.is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024)
@@ -353,6 +394,9 @@ impl Runner {
             }
             for &(key, value) in GIT_ENVIRONMENT {
                 command.env(key, value);
+            }
+            if let Some(identity) = identity {
+                command.envs(identity.environment());
             }
             let configuration_argument = git_path(&control.join("empty-config"))?;
             let empty_argument = git_path(&control.join("empty"))?;
