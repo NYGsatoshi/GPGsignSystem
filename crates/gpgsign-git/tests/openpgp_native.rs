@@ -488,7 +488,8 @@ async fn native_plan_batch_verification() {
     let first = &fixture["cases"][0];
     let unsigned = decode_field(first, "unsigned_b64");
     let signed = decode_field(first, "signed_b64");
-    let unsigned_oid = gpgsign_domain::GitOid::sha1(first["unsigned_oid"].as_str().unwrap()).unwrap();
+    let unsigned_oid =
+        gpgsign_domain::GitOid::sha1(first["unsigned_oid"].as_str().unwrap()).unwrap();
     let signed_oid = write_object(&git, &control, "commit", &signed);
     // The source differs in its committer. Only the planned output matches
     // the public fixture's real signature, so this is a genuine transformation.
@@ -1460,7 +1461,11 @@ async fn initial_preflight_reconstructs_exact_bytes_and_preserves_refs() {
     for case in fixture["cases"].as_array().unwrap() {
         let unsigned = decode_field(case, "unsigned_b64");
         let expected_oid = GitOid::sha1(case["unsigned_oid"].as_str().unwrap()).unwrap();
-        let message_offset = unsigned.windows(2).position(|pair| pair == b"\n\n").unwrap() + 2;
+        let message_offset = unsigned
+            .windows(2)
+            .position(|pair| pair == b"\n\n")
+            .unwrap()
+            + 2;
         let message = unsigned[message_offset..].to_vec();
         let source_bytes = String::from_utf8(unsigned).unwrap().replacen(
             "committer Synthetic Committer",
@@ -1480,15 +1485,7 @@ async fn initial_preflight_reconstructs_exact_bytes_and_preserves_refs() {
                 )
                 .as_bytes(),
         );
-        let data = batch_plan(
-            &resolved,
-            &base,
-            &source,
-            &suffix,
-            &tree,
-            &message,
-            now,
-        );
+        let data = batch_plan(&resolved, &base, &source, &suffix, &tree, &message, now);
         let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
         assert!(matches!(
             Box::pin(engine.read_commit(&store, &expected_oid)).await,
@@ -1498,7 +1495,9 @@ async fn initial_preflight_reconstructs_exact_bytes_and_preserves_refs() {
             .await
             .unwrap();
         assert_eq!(created, expected_oid);
-        let commit = Box::pin(engine.read_commit(&store, &created)).await.unwrap();
+        let commit = Box::pin(engine.read_commit(&store, &created))
+            .await
+            .unwrap();
         assert_eq!(commit.message_bytes(), message.as_slice());
         assert!(commit.source_signature_bytes().is_none());
         assert_eq!(
@@ -1535,5 +1534,8 @@ async fn initial_preflight_reconstructs_exact_bytes_and_preserves_refs() {
         }
     }
     assert_eq!(engine.list_heads(&store).await.unwrap(), initial_heads);
-    assert_eq!(engine.list_recovery_pins(&store).await.unwrap(), initial_pins);
+    assert_eq!(
+        engine.list_recovery_pins(&store).await.unwrap(),
+        initial_pins
+    );
 }

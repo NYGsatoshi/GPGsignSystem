@@ -19,7 +19,8 @@ use crate::{
     paths::git_path,
     plan_verification::{
         VerifiedPlanEntry, check_active_plan, check_continuation, check_history,
-        check_initial_plan, check_initial_preflight, check_keyed_history, check_output, check_source,
+        check_initial_plan, check_initial_preflight, check_keyed_history, check_output,
+        check_source,
     },
     preflight::UnsignedPreflight,
     process::{Runner, args},

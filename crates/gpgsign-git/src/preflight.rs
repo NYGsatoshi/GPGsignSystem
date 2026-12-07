@@ -12,10 +12,7 @@ pub(crate) struct UnsignedPreflight {
 }
 
 impl UnsignedPreflight {
-    pub(crate) fn new(
-        transform: &ValidatedTransformDocument,
-        limits: &GitLimits,
-    ) -> Result<Self> {
+    pub(crate) fn new(transform: &ValidatedTransformDocument, limits: &GitLimits) -> Result<Self> {
         let document = transform.document();
         if document.action != CommitAction::Rebuild || document.parent_oids.len() != 1 {
             return Err(GitError::UnsupportedAdapter);
@@ -31,15 +28,11 @@ impl UnsignedPreflight {
         if std::str::from_utf8(message).is_err() || message.contains(&0) {
             return Err(GitError::UnsupportedAdapter);
         }
-        let (person_date, zone) = author
-            .rsplit_once(' ')
-            .ok_or(GitError::InvalidObject)?;
+        let (person_date, zone) = author.rsplit_once(' ').ok_or(GitError::InvalidObject)?;
         let (person, timestamp) = person_date
             .rsplit_once(' ')
             .ok_or(GitError::InvalidObject)?;
-        let (name, email) = person
-            .split_once(" <")
-            .ok_or(GitError::InvalidObject)?;
+        let (name, email) = person.split_once(" <").ok_or(GitError::InvalidObject)?;
         let email = email.strip_suffix('>').ok_or(GitError::InvalidObject)?;
         let seconds = timestamp
             .parse::<i64>()
