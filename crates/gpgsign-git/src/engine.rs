@@ -4,7 +4,9 @@ use std::{
     path::Path,
 };
 
-use gpgsign_domain::{GitOid, HeadRef};
+use gpgsign_config::ResolvedPolicy;
+use gpgsign_contracts::ValidatedSigningPlan;
+use gpgsign_domain::{GitOid, HeadRef, UtcSeconds};
 use tokio::time::timeout;
 
 use crate::{
@@ -17,8 +19,10 @@ use crate::{
     paths::git_path,
     plan_verification::{
         VerifiedPlanEntry, check_active_plan, check_continuation, check_history,
-        check_initial_plan, check_keyed_history, check_output, check_source,
+        check_initial_plan, check_initial_preflight, check_keyed_history, check_output,
+        check_source,
     },
+    preflight::UnsignedPreflight,
     process::{Runner, args},
     recovery_pins::{RECOVERY_PREFIX, create_transaction, expected_pins, missing_pins},
     signed_commit::check_preflight,
@@ -60,7 +64,7 @@ impl Snapshot {
     }
 }
 
-/// Only typed, read-only repository operations and private retention refs exist.
+/// Typed repository inspection, unsigned preflight and private retention refs.
 /// Network transports, arbitrary repository enrollment, signing and publication
 /// have no executable entry point in this crate.
 #[derive(Clone)]
@@ -216,6 +220,75 @@ impl GitEngine {
             self.validate_trees(store, vec![commit.tree.clone()], &mut budget)
                 .await?;
             Ok(commit)
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Create only the unsigned first output of an active initial-binding plan.
+    /// Recheck the complete observed source range, then compare the real Git
+    /// object with the exact transform bytes. This is a diagnostic write to
+    /// an isolated managed object store, not a signing/dispatch capability.
+    /// No refs are created or moved. The returned object is unretained; a
+    /// failed operation may leave an unreachable diagnostic object.
+    pub async fn preflight_initial_entry(
+        &self,
+        store: &ManagedStore,
+        plan: &ValidatedSigningPlan,
+        policy: &ResolvedPolicy,
+        now: UtcSeconds,
+    ) -> Result<GitOid> {
+        check_initial_preflight(plan, policy, now, &self.limits)?;
+        let transform = plan
+            .resolve_transform(0, &plan.document().destination_anchor_oid)
+            .map_err(|_| GitError::CommitMetadataMismatch)?;
+        let preflight = UnsignedPreflight::new(&transform, &self.limits)?;
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        timeout(self.policy_deadline(policy)?, async {
+            store.validate(&self.limits)?;
+            let refs = self.refs_internal(store).await?;
+            let mut budget = ObjectBudget::default();
+            self.inspect_plan_source(store, plan, policy, &mut budget)
+                .await?;
+            store.validate_control(&self.limits)?;
+            let output = self
+                .runner
+                .preflight(store.path(), store.git_dir(), &transform, &preflight)
+                .await?;
+            if !output.status.success() {
+                return Err(GitError::ProcessFailed);
+            }
+            let oid = parse_oid(
+                output
+                    .stdout
+                    .strip_suffix(b"\n")
+                    .ok_or(GitError::InvalidObject)?,
+            )?;
+            let bytes = self
+                .raw_object(
+                    store,
+                    &oid,
+                    "commit",
+                    self.limits.max_commit_bytes,
+                    &mut budget,
+                )
+                .await?;
+            if bytes != preflight.expected_bytes() {
+                return Err(GitError::CommitMetadataMismatch);
+            }
+            let commit = parse_commit(oid.clone(), &bytes, &self.limits)?;
+            if commit.source_signature_bytes().is_some() {
+                return Err(GitError::CommitMetadataMismatch);
+            }
+            check_output(&commit, &transform)?;
+            store.validate(&self.limits)?;
+            if self.refs_internal(store).await? != refs {
+                return Err(GitError::SourceChanged);
+            }
+            Ok(oid)
         })
         .await
         .map_err(|_| GitError::Timeout)?
@@ -692,7 +765,11 @@ impl GitEngine {
     }
 
     fn batch_deadline(&self, request: &PlanVerificationRequest<'_>) -> Result<std::time::Duration> {
-        let seconds = request.policy.policy().document()["limits"]["operationTimeoutSeconds"]
+        self.policy_deadline(request.policy)
+    }
+
+    fn policy_deadline(&self, policy: &ResolvedPolicy) -> Result<std::time::Duration> {
+        let seconds = policy.policy().document()["limits"]["operationTimeoutSeconds"]
             .as_u64()
             .ok_or(GitError::PlanPolicyMismatch)?;
         Ok(self
@@ -701,15 +778,16 @@ impl GitEngine {
             .min(std::time::Duration::from_secs(seconds)))
     }
 
-    // Only reachable after the caller has established the anchor profile.
-    async fn verify_batch_internal(
+    // Shared by preflight and verification: do not trust a selected prefix
+    // without checking the complete observed source range and tree closure.
+    async fn inspect_plan_source(
         &self,
         store: &ManagedStore,
-        verifier: &OpenPgpVerifier,
-        request: &PlanVerificationRequest<'_>,
+        signing_plan: &ValidatedSigningPlan,
+        policy: &ResolvedPolicy,
         budget: &mut ObjectBudget,
-    ) -> Result<VerifiedPlanBatch> {
-        let plan = request.plan.document();
+    ) -> Result<()> {
+        let plan = signing_plan.document();
         let anchor = self
             .commit_internal(store, &plan.source_anchor_oid, budget)
             .await?;
@@ -723,12 +801,25 @@ impl GitEngine {
                 return Err(GitError::HistoryNotLinear);
             }
             if let Some(entry) = plan.commits.get(index) {
-                check_source(&source, entry, request.policy)?;
+                check_source(&source, entry, policy)?;
             }
             trees.push(source.tree().clone());
             parent = oid.clone();
         }
-        self.validate_trees(store, trees, budget).await?;
+        self.validate_trees(store, trees, budget).await
+    }
+
+    // Only reachable after the caller has established the anchor profile.
+    async fn verify_batch_internal(
+        &self,
+        store: &ManagedStore,
+        verifier: &OpenPgpVerifier,
+        request: &PlanVerificationRequest<'_>,
+        budget: &mut ObjectBudget,
+    ) -> Result<VerifiedPlanBatch> {
+        let plan = request.plan.document();
+        self.inspect_plan_source(store, request.plan, request.policy, budget)
+            .await?;
         let mut parent = plan.destination_anchor_oid.clone();
         let mut results = Vec::with_capacity(request.candidates.len());
         for (index, candidate) in request.candidates.iter().enumerate() {

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Bounded read-only Git inspection in isolated managed stores"
+description = "Bounded Git inspection and unsigned preflight in isolated managed stores"
 
 [dependencies]
 base64.workspace = true
