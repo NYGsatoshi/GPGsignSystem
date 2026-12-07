@@ -10,7 +10,7 @@ executed checker result and advisory database revision are recorded in the
 | Crate | Exact version | Purpose |
 |---|---|---|
 | serde | 1.0.229 | DTO serialization with additional strict wire visitors |
-| serde_json | 1.0.154 | JSON value/token decoding after bounded preflight |
+| serde_json | 1.0.157 | JSON value/token decoding after bounded preflight |
 | sha2 | 0.11.3 | Established SHA-256 implementation for document/executable identity |
 | base64 | 0.23.1 | Exact raw metadata encoding with canonical round-trip validation |
 | tokio | 1.54.1 | Bounded concurrent subprocess I/O, deadlines and capacity control |
@@ -30,6 +30,31 @@ process-wrap source confirmed Windows suspended creation followed by Job Object
 assignment/resume; the first-party cancellation guard owns the wrapped child so
 Unix cancellation targets its process group. Behavior still requires direct tests
 on the supported OS and is not inferred solely from those source descriptions.
+
+## serde_json security update, 2026-12-08 (JST)
+
+The post-merge dependency check for PR #26 rejected the previously pinned
+`serde_json` 1.0.154 after retrieving two upstream advisories:
+[RUSTSEC-2026-0649](https://github.com/RustSec/advisory-db/blob/main/crates/serde_json/RUSTSEC-2026-0649.md)
+and [RUSTSEC-2026-0650](https://github.com/RustSec/advisory-db/blob/main/crates/serde_json/RUSTSEC-2026-0650.md).
+They describe invalid JSON accepted through `RawValue` deserialization and
+excessive recursion while parsing crafted nested values. Both advisories mark
+1.0.157 as patched; the [upstream release](https://github.com/serde-rs/json/releases/tag/v1.0.157)
+records both fixes.
+
+The workspace pins exactly 1.0.157. Its published archive checksum is
+`debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc`,
+read from the official crates.io index. The upstream runtime dependency
+requirements, optional feature definitions, MIT/Apache-2.0 licensing and Rust
+1.71 minimum are unchanged. No other locked package is upgraded.
+
+The workspace does not request `raw_value` or `unbounded_depth` and has no
+first-party `RawValue` deserialization path. Its strict JSON parser retains
+the existing document/depth limits. These observations are not an advisory
+exception or a proof that every future caller is unaffected: the patched
+dependency is required, with the full locked Windows/Ubuntu runtime,
+interoperability and dependency-policy gates. Historical admission snapshots
+remain evidence of their original revisions and are not rewritten.
 
 ## Automated policy
 
