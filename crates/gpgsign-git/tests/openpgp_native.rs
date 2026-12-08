@@ -1551,7 +1551,9 @@ async fn native_disposable_signing_roundtrip() {
     use disposable_signer::{DisposableSigner, hash};
     use gpgsign_contracts::ValidatedSigningPlan;
     use gpgsign_domain::GitOid;
-    use gpgsign_git::{CommitVerificationRequest, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit};
+    use gpgsign_git::{
+        CommitVerificationRequest, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit,
+    };
 
     fn clock_now() -> UtcSeconds {
         UtcSeconds::new(
@@ -1590,7 +1592,12 @@ async fn native_disposable_signing_roundtrip() {
     let initial_refs = signer.refs(&control).await.unwrap();
     assert!(initial_refs.is_empty());
     let tree = write_object(&git, &control, "tree", b"");
-    let base = write_object(&git, &control, "commit", &decode_field(&fixture, "parent_b64"));
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
     assert_eq!(base.hex(), fixture["parent_oid"].as_str().unwrap());
     assert_eq!(tree.hex(), fixture["tree_oid"].as_str().unwrap());
     let missing = "2222222222222222222222222222222222222222";
@@ -1605,16 +1612,30 @@ async fn native_disposable_signing_roundtrip() {
     for (index, case) in cases.iter().enumerate() {
         let unsigned = decode_field(case, "unsigned_b64");
         let expected_oid = GitOid::sha1(case["unsigned_oid"].as_str().unwrap()).unwrap();
-        let message_offset = unsigned.windows(2).position(|pair| pair == b"\n\n").unwrap() + 2;
+        let message_offset = unsigned
+            .windows(2)
+            .position(|pair| pair == b"\n\n")
+            .unwrap()
+            + 2;
         let message = &unsigned[message_offset..];
         let source_bytes = String::from_utf8(unsigned.clone()).unwrap().replacen(
-            "committer Synthetic Committer", "committer Source Committer", 1,
+            "committer Synthetic Committer",
+            "committer Source Committer",
+            1,
         );
         let source = write_object(&git, &control, "commit", source_bytes.as_bytes());
-        let suffix = write_object(&git, &control, "commit", source_bytes.replacen(
-            &format!("parent {}", base.hex()),
-            &format!("parent {}", source.hex()), 1,
-        ).as_bytes());
+        let suffix = write_object(
+            &git,
+            &control,
+            "commit",
+            source_bytes
+                .replacen(
+                    &format!("parent {}", base.hex()),
+                    &format!("parent {}", source.hex()),
+                    1,
+                )
+                .as_bytes(),
+        );
         let now = clock_now();
         let data = batch_plan(&resolved, &base, &source, &suffix, &tree, message, now);
         let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
@@ -1639,7 +1660,8 @@ async fn native_disposable_signing_roundtrip() {
             let before = signer.invocations();
             assert_eq!(
                 Box::pin(signer.sign_initial(&engine, &store, &denied, &resolved, now))
-                    .await.unwrap_err(),
+                    .await
+                    .unwrap_err(),
                 expected
             );
             assert_eq!(signer.invocations(), before);
@@ -1647,47 +1669,92 @@ async fn native_disposable_signing_roundtrip() {
 
         let before = signer.invocations();
         let candidate = Box::pin(signer.sign_initial(&engine, &store, &plan, &resolved, now))
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(signer.invocations(), before + 1);
         assert_eq!(candidate.unsigned_oid, expected_oid);
         assert_ne!(candidate.signed_oid, candidate.unsigned_oid);
-        assert_eq!(signer.commit_bytes(&control, &candidate.unsigned_oid).await.unwrap(), unsigned);
-        let signed_bytes = signer.commit_bytes(&control, &candidate.signed_oid).await.unwrap();
+        assert_eq!(
+            signer
+                .commit_bytes(&control, &candidate.unsigned_oid)
+                .await
+                .unwrap(),
+            unsigned
+        );
+        let signed_bytes = signer
+            .commit_bytes(&control, &candidate.signed_oid)
+            .await
+            .unwrap();
         let verified_now = clock_now();
-        let verified = Box::pin(engine.verify_signed_commit(&store, &verifier, CommitVerificationRequest {
-            unsigned_oid: &candidate.unsigned_oid,
-            signed_oid: &candidate.signed_oid,
-            policy: &resolved,
-            keyring: &ring,
-            now: verified_now,
-        })).await.unwrap();
+        let verified = Box::pin(engine.verify_signed_commit(
+            &store,
+            &verifier,
+            CommitVerificationRequest {
+                unsigned_oid: &candidate.unsigned_oid,
+                signed_oid: &candidate.signed_oid,
+                policy: &resolved,
+                keyring: &ring,
+                now: verified_now,
+            },
+        ))
+        .await
+        .unwrap();
         assert_eq!(verified.unsigned_oid(), &expected_oid);
         assert_eq!(verified.signed_oid(), &candidate.signed_oid);
         assert_eq!(verified.tree_oid(), &tree);
         assert_eq!(verified.parent_oid(), &base);
         assert_eq!(verified.signature().primary().as_str(), signer.primary());
         assert_eq!(verified.signature().signer().as_str(), signer.signer());
-        assert_eq!(verified.signature().payload_digest(), &digest(case, "payload_sha256"));
-        let commit = Box::pin(engine.read_commit(&store, &candidate.signed_oid)).await.unwrap();
+        assert_eq!(
+            verified.signature().payload_digest(),
+            &digest(case, "payload_sha256")
+        );
+        let commit = Box::pin(engine.read_commit(&store, &candidate.signed_oid))
+            .await
+            .unwrap();
         assert_eq!(commit.message_bytes(), message);
-        assert_eq!(commit.author_bytes(), b"Synthetic Author <author@example.invalid> 1700000000 +0000");
-        assert_eq!(commit.committer_bytes(), b"Synthetic Committer <committer@example.invalid> 1700000000 +0000");
+        assert_eq!(
+            commit.author_bytes(),
+            b"Synthetic Author <author@example.invalid> 1700000000 +0000"
+        );
+        assert_eq!(
+            commit.committer_bytes(),
+            b"Synthetic Committer <committer@example.invalid> 1700000000 +0000"
+        );
         assert!(commit.source_signature_bytes().is_some());
-        let batch = Box::pin(engine.verify_plan_batch(&store, &verifier, PlanVerificationRequest {
-            plan: &plan, policy: &resolved, keyring: &ring,
-            candidates: std::slice::from_ref(&candidate), now: verified_now,
-        })).await.unwrap();
+        let batch = Box::pin(engine.verify_plan_batch(
+            &store,
+            &verifier,
+            PlanVerificationRequest {
+                plan: &plan,
+                policy: &resolved,
+                keyring: &ring,
+                candidates: std::slice::from_ref(&candidate),
+                now: verified_now,
+            },
+        ))
+        .await
+        .unwrap();
         assert_eq!(batch.plan_digest(), plan.digest());
         assert_eq!(batch.results().len(), 1);
         assert_eq!(batch.results()[0].commit(), &verified);
 
-        assert_eq!(Box::pin(engine.verify_signed_commit(&store, &verifier, CommitVerificationRequest {
-            unsigned_oid: &candidate.unsigned_oid,
-            signed_oid: &candidate.signed_oid,
-            policy: &wrong_policy,
-            keyring: &ring,
-            now: verified_now,
-        })).await.unwrap_err(), GitError::OpenPgpProfileMismatch);
+        assert_eq!(
+            Box::pin(engine.verify_signed_commit(
+                &store,
+                &verifier,
+                CommitVerificationRequest {
+                    unsigned_oid: &candidate.unsigned_oid,
+                    signed_oid: &candidate.signed_oid,
+                    policy: &wrong_policy,
+                    keyring: &ring,
+                    now: verified_now,
+                }
+            ))
+            .await
+            .unwrap_err(),
+            GitError::OpenPgpProfileMismatch
+        );
         // Alter both payload copies so exact-byte comparison still agrees;
         // the captured fresh signature must then fail cryptographically.
         let mut tampered_unsigned = unsigned;
@@ -1696,18 +1763,32 @@ async fn native_disposable_signing_roundtrip() {
         tampered_signed.push(b'!');
         let tampered_unsigned_oid = write_object(&git, &control, "commit", &tampered_unsigned);
         let tampered_signed_oid = write_object(&git, &control, "commit", &tampered_signed);
-        assert_eq!(Box::pin(engine.verify_signed_commit(&store, &verifier, CommitVerificationRequest {
-            unsigned_oid: &tampered_unsigned_oid,
-            signed_oid: &tampered_signed_oid,
-            policy: &resolved,
-            keyring: &ring,
-            now: verified_now,
-        })).await.unwrap_err(), GitError::OpenPgpSignatureRejected);
+        assert_eq!(
+            Box::pin(engine.verify_signed_commit(
+                &store,
+                &verifier,
+                CommitVerificationRequest {
+                    unsigned_oid: &tampered_unsigned_oid,
+                    signed_oid: &tampered_signed_oid,
+                    policy: &resolved,
+                    keyring: &ring,
+                    now: verified_now,
+                }
+            ))
+            .await
+            .unwrap_err(),
+            GitError::OpenPgpSignatureRejected
+        );
 
         if index == 0 {
             let transform = plan.resolve_transform(0, &base).unwrap();
             let before = signer.invocations();
-            assert_eq!(Box::pin(signer.sign(&control, &transform, missing)).await.unwrap_err(), GitError::ProcessFailed);
+            assert_eq!(
+                Box::pin(signer.sign(&control, &transform, missing))
+                    .await
+                    .unwrap_err(),
+                GitError::ProcessFailed
+            );
             assert_eq!(signer.invocations(), before + 1);
         }
         assert_eq!(signer.refs(&control).await.unwrap(), initial_refs);

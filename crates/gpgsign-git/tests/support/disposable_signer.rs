@@ -105,8 +105,7 @@ impl DisposableSigner {
         let git_digest = ContentDigest::parse(&format!("sha256:{}", admitted.sha256()))
             .map_err(|_| GitError::UntrustedExecutable)?;
         let gpg = Program::selected("GPGSIGN_TEST_GPG", "GPGSIGN_TEST_GPG_SHA256")?;
-        let gpgconf =
-            Program::selected("GPGSIGN_TEST_GPGCONF", "GPGSIGN_TEST_GPGCONF_SHA256")?;
+        let gpgconf = Program::selected("GPGSIGN_TEST_GPGCONF", "GPGSIGN_TEST_GPGCONF_SHA256")?;
         if gpg.path.parent() != gpgconf.path.parent() {
             return Err(GitError::UntrustedExecutable);
         }
@@ -133,20 +132,31 @@ impl DisposableSigner {
             owned.home().join("gpg.conf"),
             b"batch\nno-tty\npinentry-mode loopback\nno-auto-key-retrieve\nno-auto-key-import\nauto-key-locate clear\ndisable-dirmngr\n",
         )?;
-        fs::write(owned.home().join("gpg-agent.conf"), b"allow-loopback-pinentry\n")?;
+        fs::write(
+            owned.home().join("gpg-agent.conf"),
+            b"allow-loopback-pinentry\n",
+        )?;
         owned.check_selected_home().await.inspect_err(|error| {
             eprintln!("Disposable fixture home selection failed: {}", error.code());
         })?;
         owned
             .gpg(&[
-                "--pinentry-mode", "loopback", "--passphrase", "",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
                 "--quick-generate-key",
                 "GPGsign disposable fixture <fixture@example.invalid>",
-                "ed25519", "cert", "1d",
+                "ed25519",
+                "cert",
+                "1d",
             ])
             .await
             .inspect_err(|error| {
-                eprintln!("Disposable fixture primary generation failed: {}", error.code());
+                eprintln!(
+                    "Disposable fixture primary generation failed: {}",
+                    error.code()
+                );
             })?;
         let primary = owned.public_fingerprints().await?;
         if primary.len() != 1 {
@@ -155,12 +165,22 @@ impl DisposableSigner {
         owned.primary = primary[0].clone();
         owned
             .gpg(&[
-                "--pinentry-mode", "loopback", "--passphrase", "",
-                "--quick-add-key", &owned.primary, "ed25519", "sign", "1d",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+                "--quick-add-key",
+                &owned.primary,
+                "ed25519",
+                "sign",
+                "1d",
             ])
             .await
             .inspect_err(|error| {
-                eprintln!("Disposable fixture subkey generation failed: {}", error.code());
+                eprintln!(
+                    "Disposable fixture subkey generation failed: {}",
+                    error.code()
+                );
             })?;
         let fingerprints = owned.public_fingerprints().await?;
         if fingerprints.len() != 2
@@ -170,9 +190,12 @@ impl DisposableSigner {
             return Err(GitError::OpenPgpProfileMismatch);
         }
         owned.signer = fingerprints[1].clone();
-        owned.public = owned.gpg(&["--export", &owned.primary]).await.inspect_err(|error| {
-            eprintln!("Disposable fixture public export failed: {}", error.code());
-        })?;
+        owned.public = owned
+            .gpg(&["--export", &owned.primary])
+            .await
+            .inspect_err(|error| {
+                eprintln!("Disposable fixture public export failed: {}", error.code());
+            })?;
         Ok(owned)
     }
 
@@ -201,8 +224,14 @@ impl DisposableSigner {
         let mut command = Command::new(&program.path);
         command.env_clear().current_dir(self.home());
         for key in [
-            "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME",
-            "TMPDIR", "TMP", "TEMP",
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+            "TMPDIR",
+            "TMP",
+            "TEMP",
         ] {
             command.env(key, render(self.home())?);
         }
@@ -211,13 +240,26 @@ impl DisposableSigner {
         command.env(
             "PATH",
             std::env::join_paths([
-                render(self.gpg.path.parent().ok_or(GitError::UntrustedExecutable)?)?,
-                render(self.git.path.parent().ok_or(GitError::UntrustedExecutable)?)?,
+                render(
+                    self.gpg
+                        .path
+                        .parent()
+                        .ok_or(GitError::UntrustedExecutable)?,
+                )?,
+                render(
+                    self.git
+                        .path
+                        .parent()
+                        .ok_or(GitError::UntrustedExecutable)?,
+                )?,
             ])
             .map_err(|_| GitError::InvalidInput)?,
         );
         #[cfg(windows)]
-        command.env("SystemRoot", std::env::var_os("SystemRoot").ok_or(GitError::Io)?);
+        command.env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").ok_or(GitError::Io)?,
+        );
         Ok(command)
     }
 
@@ -231,13 +273,18 @@ impl DisposableSigner {
         if !output.status.success() {
             return Err(GitError::ProcessFailed);
         }
-        let value = output.stdout.strip_suffix(b"\n").ok_or(GitError::InvalidInput)?;
+        let value = output
+            .stdout
+            .strip_suffix(b"\n")
+            .ok_or(GitError::InvalidInput)?;
         let value = value.strip_suffix(b"\r").unwrap_or(value);
         let mut decoded = Vec::with_capacity(value.len());
         let mut offset = 0;
         while offset < value.len() {
             if value[offset] == b'%' {
-                let pair = value.get(offset + 1..offset + 3).ok_or(GitError::InvalidInput)?;
+                let pair = value
+                    .get(offset + 1..offset + 3)
+                    .ok_or(GitError::InvalidInput)?;
                 let pair = std::str::from_utf8(pair).map_err(|_| GitError::InvalidInput)?;
                 decoded.push(u8::from_str_radix(pair, 16).map_err(|_| GitError::InvalidInput)?);
                 offset += 3;
@@ -247,7 +294,11 @@ impl DisposableSigner {
             }
         }
         let path = PathBuf::from(String::from_utf8(decoded).map_err(|_| GitError::InvalidInput)?);
-        let path = if path.is_absolute() { path } else { self.home().join(path) };
+        let path = if path.is_absolute() {
+            path
+        } else {
+            self.home().join(path)
+        };
         if fs::canonicalize(path)? != fs::canonicalize(self.home())? {
             return Err(GitError::OpenPgpProfileMismatch);
         }
@@ -257,9 +308,15 @@ impl DisposableSigner {
     async fn gpg(&self, arguments: &[&str]) -> Result<Vec<u8>> {
         let mut command = self.command(&self.gpg)?;
         command.args([
-            "--no-options", "--homedir", ".", "--batch", "--no-tty",
-            "--disable-dirmngr", "--no-auto-key-retrieve",
-            "--no-auto-key-import", "--no-auto-key-locate",
+            "--no-options",
+            "--homedir",
+            ".",
+            "--batch",
+            "--no-tty",
+            "--disable-dirmngr",
+            "--no-auto-key-retrieve",
+            "--no-auto-key-import",
+            "--no-auto-key-locate",
         ]);
         command.args(arguments);
         let output = run(command, None, OUTPUT_LIMIT).await?;
@@ -272,7 +329,9 @@ impl DisposableSigner {
     async fn public_fingerprints(&self) -> Result<Vec<String>> {
         let listing = self
             .gpg(&[
-                "--with-colons", "--with-fingerprint", "--with-subkey-fingerprint",
+                "--with-colons",
+                "--with-fingerprint",
+                "--with-subkey-fingerprint",
                 "--list-keys",
             ])
             .await?;
@@ -290,10 +349,15 @@ impl DisposableSigner {
     fn git_command(&self, control: &Path) -> Result<Command> {
         let mut command = self.command(&self.git)?;
         for (key, value) in [
-            ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_ATTR_NOSYSTEM", "1"),
-            ("GIT_NO_REPLACE_OBJECTS", "1"), ("GIT_NO_LAZY_FETCH", "1"),
-            ("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "Never"),
-            ("GIT_ALLOW_PROTOCOL", ""), ("GIT_PAGER", ""), ("GIT_DEFAULT_HASH", "sha1"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_ATTR_NOSYSTEM", "1"),
+            ("GIT_NO_REPLACE_OBJECTS", "1"),
+            ("GIT_NO_LAZY_FETCH", "1"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("GCM_INTERACTIVE", "Never"),
+            ("GIT_ALLOW_PROTOCOL", ""),
+            ("GIT_PAGER", ""),
+            ("GIT_DEFAULT_HASH", "sha1"),
         ] {
             command.env(key, value);
         }
@@ -301,16 +365,29 @@ impl DisposableSigner {
         command.env("GIT_CONFIG_SYSTEM", render(&control.join("empty-config"))?);
         command.env("GIT_EXEC_PATH", render(&control.join("empty"))?);
         command.arg("--no-pager");
-        command.arg(format!("--git-dir={}", render(&control.join("objects.git"))?));
-        command.arg("-c").arg(format!("core.hooksPath={}", render(&control.join("empty"))?));
+        command.arg(format!(
+            "--git-dir={}",
+            render(&control.join("objects.git"))?
+        ));
+        command.arg("-c").arg(format!(
+            "core.hooksPath={}",
+            render(&control.join("empty"))?
+        ));
         for setting in [
-            "core.fsmonitor=false", "gc.auto=0", "maintenance.auto=false",
-            "credential.helper=", "protocol.allow=never", "commit.gpgsign=false",
-            "tag.gpgsign=false", "gpg.format=openpgp",
+            "core.fsmonitor=false",
+            "gc.auto=0",
+            "maintenance.auto=false",
+            "credential.helper=",
+            "protocol.allow=never",
+            "commit.gpgsign=false",
+            "tag.gpgsign=false",
+            "gpg.format=openpgp",
         ] {
             command.arg("-c").arg(setting);
         }
-        command.arg("-c").arg(format!("gpg.openpgp.program={}", render(&self.gpg.path)?));
+        command
+            .arg("-c")
+            .arg(format!("gpg.openpgp.program={}", render(&self.gpg.path)?));
         Ok(command)
     }
 
@@ -322,12 +399,17 @@ impl DisposableSigner {
         policy: &ResolvedPolicy,
         now: UtcSeconds,
     ) -> Result<CommitCandidate> {
-        let unsigned_oid = Box::pin(engine.preflight_initial_entry(store, plan, policy, now)).await?;
-        let transform = plan.resolve_transform(0, &plan.document().destination_anchor_oid)
+        let unsigned_oid =
+            Box::pin(engine.preflight_initial_entry(store, plan, policy, now)).await?;
+        let transform = plan
+            .resolve_transform(0, &plan.document().destination_anchor_oid)
             .map_err(|_| GitError::InvalidInput)?;
         let selector = self.signer.clone();
         let signed_oid = self.sign(store.path(), &transform, &selector).await?;
-        Ok(CommitCandidate { unsigned_oid, signed_oid })
+        Ok(CommitCandidate {
+            unsigned_oid,
+            signed_oid,
+        })
     }
 
     pub(super) async fn sign(
@@ -362,14 +444,22 @@ impl DisposableSigner {
             ("GIT_COMMITTER_EMAIL", "committer@example.invalid"),
             ("GIT_COMMITTER_DATE", "@1700000000 +0000"),
         ]);
-        command.args(["commit-tree", document.tree_oid.hex(), "-p", document.parent_oids[0].hex()]);
+        command.args([
+            "commit-tree",
+            document.tree_oid.hex(),
+            "-p",
+            document.parent_oids[0].hex(),
+        ]);
         command.arg(format!("-S{selector}!")).args(["-F", "-"]);
         self.invocations += 1;
         let output = run(command, Some(document.output_message_b64.as_bytes()), 128).await?;
         if !output.status.success() {
             return Err(GitError::ProcessFailed);
         }
-        let value = output.stdout.strip_suffix(b"\n").ok_or(GitError::InvalidObject)?;
+        let value = output
+            .stdout
+            .strip_suffix(b"\n")
+            .ok_or(GitError::InvalidObject)?;
         GitOid::sha1(std::str::from_utf8(value).map_err(|_| GitError::InvalidObject)?)
             .map_err(|_| GitError::InvalidObject)
     }
@@ -405,12 +495,19 @@ impl DisposableSigner {
             }
         }
         command.args(["--homedir", ".", "--kill", "all"]);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         let mut guard = CleanupChild(command.spawn()?);
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(status) = guard.0.try_wait()? {
-                return if status.success() { Ok(()) } else { Err(GitError::ProcessFailed) };
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(GitError::ProcessFailed)
+                };
             }
             if Instant::now() >= deadline {
                 let _ = guard.0.kill();
@@ -488,7 +585,11 @@ async fn read_bounded(mut reader: impl AsyncRead + Unpin, limit: usize) -> Resul
 }
 
 async fn run(mut command: Command, input: Option<&[u8]>, limit: usize) -> Result<Output> {
-    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    command.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut wrapped = CommandWrap::from(command);
     wrapped.wrap(KillOnDrop);
@@ -496,7 +597,10 @@ async fn run(mut command: Command, input: Option<&[u8]>, limit: usize) -> Result
     wrapped.wrap(ProcessGroup::leader());
     #[cfg(windows)]
     wrapped.wrap(JobObject);
-    let mut guard = ChildGuard { child: wrapped.spawn()?, armed: true };
+    let mut guard = ChildGuard {
+        child: wrapped.spawn()?,
+        armed: true,
+    };
     let stdout = guard.child.stdout().take().ok_or(GitError::Io)?;
     let stderr = guard.child.stderr().take().ok_or(GitError::Io)?;
     let stdin = guard.child.stdin().take();
@@ -513,7 +617,8 @@ async fn run(mut command: Command, input: Option<&[u8]>, limit: usize) -> Result
                 Ok::<(), GitError>(())
             },
         )
-    }).await;
+    })
+    .await;
     match work {
         Ok(Ok((status, stdout, _, ()))) => {
             guard.armed = false;
