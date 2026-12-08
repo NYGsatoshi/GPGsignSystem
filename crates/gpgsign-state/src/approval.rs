@@ -311,7 +311,7 @@ impl ApprovalRecord {
         {
             return Err(ErrorCode::ApprovalInactive.into());
         }
-        if request.authorization_id != row.id || &request.signing_plan_digest != &self.plan_digest {
+        if request.authorization_id != row.id || request.signing_plan_digest != self.plan_digest {
             return Err(ErrorCode::ApprovalMismatch.into());
         }
         match target {
