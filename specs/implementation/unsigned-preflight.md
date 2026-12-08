@@ -33,8 +33,10 @@ and unchanged heads and recovery pins. The existing mandatory native batch
 test also uses the newly constructed unsigned object as the payload for
 verification against a previously generated public signature fixture.
 
-The fixture signature is not a new signature created by this code. Runtime
-signing with a disposable private key, durable signing intents, authenticated
+The fixture signature is not a new signature created by this code. Fresh
+synthetic signing is covered separately by the test-only
+[disposable-key qualification](disposable-signing-qualification.md).
+Operational signing, durable signing intents, authenticated
 host/time/key admission, production quota qualification, and publication remain
 separate work. The normal workspace and mandatory native gates must qualify
 the new code on Windows and Ubuntu before merge. No dependency or contract

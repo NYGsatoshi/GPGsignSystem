@@ -1,4 +1,4 @@
-"""Exercise the native provider adapter with the committed public-only vector.
+"""Exercise native verification and a fresh disposable-key signing roundtrip.
 
 The runner's installed GnuPG is diagnostic input, not a production-qualified
 distribution. Fail rather than silently skip when it is missing.
@@ -82,17 +82,31 @@ def main():
     digest = hashlib.sha256(executable.read_bytes()).hexdigest()
     print(f"Diagnostic GnuPG executable: {executable}; sha256:{digest}", flush=True)
     subprocess.run([str(executable), "--version"], check=True, timeout=15)
+    # Cleanup may address only the home created by the synthetic signer test.
+    # Select the companion from this installation, never another PATH entry.
+    companion = executable.with_name("gpgconf.exe" if os.name == "nt" else "gpgconf")
+    if not companion.is_file():
+        raise SystemExit("The selected GnuPG installation must provide gpgconf")
+    companion = companion.resolve(strict=True)
+    if companion.parent != executable.parent or companion.is_relative_to(ROOT):
+        raise SystemExit("GnuPG cleanup companion must belong to the selected installation")
+    companion_digest = hashlib.sha256(companion.read_bytes()).hexdigest()
+    print(f"Diagnostic gpgconf executable: {companion}; sha256:{companion_digest}", flush=True)
+    subprocess.run([str(companion), "--version"], check=True, timeout=15)
     if os.name == "nt":
         probe_windows(executable)
     env = os.environ.copy()
     env["GPGSIGN_TEST_GPG"] = str(executable)
     env["GPGSIGN_TEST_GPG_SHA256"] = "sha256:" + digest
+    env["GPGSIGN_TEST_GPGCONF"] = str(companion)
+    env["GPGSIGN_TEST_GPGCONF_SHA256"] = "sha256:" + companion_digest
     cases = [
         ("gpgsign-git", "openpgp_native", case)
         for case in (
             "native_public_only_verification",
             "native_signed_commit_verification",
             "native_plan_batch_verification",
+            "native_disposable_signing_roundtrip",
             "native_aggregate_verification_evidence",
             "native_multi_entry_batch_verification",
             "native_plan_continuation_verification",

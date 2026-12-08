@@ -112,7 +112,7 @@ jobs:
         run: cargo build --workspace --locked
       - name: Test runtime crates and CLI
         run: cargo test --workspace --all-targets --locked
-      - name: Exercise native public-only OpenPGP verification
+      - name: Exercise native OpenPGP verification and disposable signing
         run: python tools/check_native_openpgp.py
       - name: Test documentation
         run: cargo test --workspace --doc --locked
