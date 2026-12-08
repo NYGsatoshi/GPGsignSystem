@@ -58,6 +58,9 @@ pub enum ErrorCode {
     VerificationDigestMismatch,
     VerificationResultMismatch,
     CommitIndexInvalid,
+    IntentRecordMismatch,
+    IntentTargetMismatch,
+    IntentRetryMismatch,
 }
 
 impl ErrorCode {
@@ -118,6 +121,9 @@ impl ErrorCode {
             Self::VerificationDigestMismatch => "VERIFICATION_DIGEST_MISMATCH",
             Self::VerificationResultMismatch => "VERIFICATION_RESULT_MISMATCH",
             Self::CommitIndexInvalid => "COMMIT_INDEX_INVALID",
+            Self::IntentRecordMismatch => "INTENT_RECORD_MISMATCH",
+            Self::IntentTargetMismatch => "INTENT_TARGET_MISMATCH",
+            Self::IntentRetryMismatch => "INTENT_RETRY_MISMATCH",
         }
     }
 }
