@@ -106,7 +106,10 @@ impl ValidatedOperationIntent {
             return Err(ErrorCode::ApprovalWindowInvalid.into());
         }
         let index = usize::from(request.step_index);
-        let commit = data.commits.get(index).ok_or(ErrorCode::CommitIndexInvalid)?;
+        let commit = data
+            .commits
+            .get(index)
+            .ok_or(ErrorCode::CommitIndexInvalid)?;
         if commit.action != CommitAction::Rebuild {
             return Err(ErrorCode::IntentTargetMismatch.into());
         }

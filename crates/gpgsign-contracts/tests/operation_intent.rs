@@ -62,7 +62,9 @@ fn independent_canonical_vectors_and_persisted_bytes() {
         assert_eq!(checked.digest(), &digest);
         let pretty = serde_json::to_vec_pretty(&parse_strict(bytes).unwrap()).unwrap();
         assert_eq!(
-            ValidatedOperationIntent::from_json(&pretty).unwrap().digest(),
+            ValidatedOperationIntent::from_json(&pretty)
+                .unwrap()
+                .digest(),
             &digest
         );
         assert_eq!(
@@ -111,7 +113,10 @@ fn exact_required_object_and_variant_shapes() {
         ("step_index", json!(256)),
         ("created_at", json!(-1)),
         ("transform_digest", Value::Null),
-        ("publication_digest", json!(format!("sha256:{}", "a".repeat(64)))),
+        (
+            "publication_digest",
+            json!(format!("sha256:{}", "a".repeat(64))),
+        ),
     ] {
         assert!(
             ValidatedOperationIntent::from_value(changed(SIGN, key, value)).is_err(),
@@ -132,9 +137,7 @@ fn exact_required_object_and_variant_shapes() {
             .code(),
         "DUPLICATE_MEMBER"
     );
-    assert!(
-        ValidatedOperationIntent::from_value(changed(SIGN, "step_index", json!(255))).is_ok()
-    );
+    assert!(ValidatedOperationIntent::from_value(changed(SIGN, "step_index", json!(255))).is_ok());
     assert!(
         ValidatedOperationIntent::from_value(changed(SIGN, "attempt", json!(9007199254740991_u64)))
             .is_ok()
@@ -160,8 +163,14 @@ fn exact_plan_step_and_publication_linkage() {
     let other = GitOid::sha1(&"a".repeat(40)).unwrap();
     assert!(sign.check_signing_step(&plan, &other).is_err());
     for (key, value) in [
-        ("signing_plan_digest", json!(format!("sha256:{}", "a".repeat(64)))),
-        ("transform_digest", json!(format!("sha256:{}", "a".repeat(64)))),
+        (
+            "signing_plan_digest",
+            json!(format!("sha256:{}", "a".repeat(64))),
+        ),
+        (
+            "transform_digest",
+            json!(format!("sha256:{}", "a".repeat(64))),
+        ),
         ("step_index", json!(255)),
         ("created_at", json!(1796255999)),
         ("created_at", json!(1796342400)),
@@ -179,8 +188,14 @@ fn exact_plan_step_and_publication_linkage() {
     assert!(candidate.check_signing_step(&plan, parent).is_err());
 
     for (key, value) in [
-        ("signing_plan_digest", json!(format!("sha256:{}", "a".repeat(64)))),
-        ("publication_digest", json!(format!("sha256:{}", "a".repeat(64)))),
+        (
+            "signing_plan_digest",
+            json!(format!("sha256:{}", "a".repeat(64))),
+        ),
+        (
+            "publication_digest",
+            json!(format!("sha256:{}", "a".repeat(64))),
+        ),
         ("created_at", json!(1796256059)),
         ("created_at", json!(1796342400)),
     ] {
@@ -228,7 +243,10 @@ fn retry_counter_continuity_does_not_grant_authority() {
         ("intent_id", sign()["intent_id"].clone()),
         ("job_id", json!("00000000-0000-4000-8000-000000000014")),
         ("step_index", json!(1)),
-        ("signing_plan_digest", json!(format!("sha256:{}", "a".repeat(64)))),
+        (
+            "signing_plan_digest",
+            json!(format!("sha256:{}", "a".repeat(64))),
+        ),
         ("attempt", json!(3)),
         ("created_at", json!(1796256059)),
     ] {
@@ -237,11 +255,8 @@ fn retry_counter_continuity_does_not_grant_authority() {
         let candidate = ValidatedOperationIntent::from_value(bad).unwrap();
         assert!(candidate.check_retry_sequence(&first).is_err());
     }
-    let exhausted = ValidatedOperationIntent::from_value(changed(
-        SIGN,
-        "attempt",
-        json!(9007199254740991_u64),
-    ))
-    .unwrap();
+    let exhausted =
+        ValidatedOperationIntent::from_value(changed(SIGN, "attempt", json!(9007199254740991_u64)))
+            .unwrap();
     assert!(candidate.check_retry_sequence(&exhausted).is_err());
 }

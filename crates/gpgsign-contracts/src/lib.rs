@@ -14,8 +14,8 @@ mod validation;
 
 pub use canonical::{canonicalize, digest};
 pub use error::{ContractError, ErrorCode};
-pub use intent::ValidatedOperationIntent;
 pub use gpgsign_domain::DigestDomain;
+pub use intent::ValidatedOperationIntent;
 pub use model::*;
 pub use parser::{MAX_DOCUMENT_BYTES, MAX_JSON_DEPTH, MAX_SAFE_INTEGER, parse_strict};
 pub use validation::{
