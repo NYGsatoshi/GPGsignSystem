@@ -97,8 +97,7 @@ fn approval_projection(bytes: &[u8]) -> Result<ApprovalProjection> {
     let invalid = ErrorCode::CorruptState;
     Ok(ApprovalProjection {
         id: ApprovalId::parse(field(&value, "approval_id")?).map_err(|_| invalid)?,
-        signing_plan_id: PlanId::parse(field(&value, "signing_plan_id")?)
-            .map_err(|_| invalid)?,
+        signing_plan_id: PlanId::parse(field(&value, "signing_plan_id")?).map_err(|_| invalid)?,
         publication_plan_id: None,
         gate: ApprovalGate::SignAndPublish,
         actor_kind: ApprovalActorKind::Human,
@@ -129,7 +128,11 @@ fn build(
     staged: &staging::Catalog,
     mapped: &mapping::Catalog,
 ) -> Result<StagedInitialIntent> {
-    size(plan.canonical_bytes(), approval_bytes, intent.canonical_bytes())?;
+    size(
+        plan.canonical_bytes(),
+        approval_bytes,
+        intent.canonical_bytes(),
+    )?;
     let data = plan.document();
     let request = intent.document();
     // No later parent, adopted destination, retry, automatic grant or DCO
@@ -216,8 +219,8 @@ pub(crate) fn load(
         if bytes > MAX_CATALOG_BYTES {
             return Err(ErrorCode::BudgetExceeded.into());
         }
-        let staged_at = time(u64::try_from(row.get::<_, i64>(11)?)
-            .map_err(|_| ErrorCode::CorruptState)?)?;
+        let staged_at =
+            time(u64::try_from(row.get::<_, i64>(11)?).map_err(|_| ErrorCode::CorruptState)?)?;
         let plan = ValidatedSigningPlan::from_json(&plan_bytes)?;
         let request_digest = OperationIntentDigest::parse(&row.get::<_, String>(7)?)
             .map_err(|_| ErrorCode::CorruptState)?;
@@ -298,7 +301,14 @@ pub(crate) fn insert(
     if catalog.records.len() >= MAX_RECORDS {
         return Err(ErrorCode::BudgetExceeded.into());
     }
-    let bundle = build(plan, approval.evidence_bytes(), intent, now, &staged, &mapped)?;
+    let bundle = build(
+        plan,
+        approval.evidence_bytes(),
+        intent,
+        now,
+        &staged,
+        &mapped,
+    )?;
     if bundle.approval.projection() != projection {
         return Err(ErrorCode::ApprovalMismatch.into());
     }

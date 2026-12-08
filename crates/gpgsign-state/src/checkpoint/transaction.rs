@@ -16,10 +16,11 @@ use rusqlite::{Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ActorId, ApprovalRecord, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, InitialIntentCheckpoint, LOCK_FILE_NAME,
-    MappingCandidate, MappingCheckpoint, MappingStateCheckpoint, MutationReceipt, PauseRequest,
-    RecoveryPinCheckpoint, RecoveryPinClaim, Result, StateStore, database,
-    database::StorageProfile, evidence_staging, filesystem, intent_staging, mapping, pin_staging, staging,
+    ActorId, ApprovalRecord, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint,
+    InitialIntentCheckpoint, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
+    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint, RecoveryPinClaim,
+    Result, StateStore, database, database::StorageProfile, evidence_staging, filesystem,
+    intent_staging, mapping, pin_staging, staging,
 };
 
 use super::{

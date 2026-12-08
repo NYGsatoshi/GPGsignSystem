@@ -63,12 +63,18 @@ impl StorageProfile {
     pub(crate) fn has_mapping(self) -> bool {
         matches!(
             self,
-            Self::MappingStagingV3 | Self::PinStagingV4 | Self::EvidenceStagingV5 | Self::IntentStagingV6
+            Self::MappingStagingV3
+                | Self::PinStagingV4
+                | Self::EvidenceStagingV5
+                | Self::IntentStagingV6
         )
     }
 
     pub(crate) fn has_pins(self) -> bool {
-        matches!(self, Self::PinStagingV4 | Self::EvidenceStagingV5 | Self::IntentStagingV6)
+        matches!(
+            self,
+            Self::PinStagingV4 | Self::EvidenceStagingV5 | Self::IntentStagingV6
+        )
     }
 
     pub(crate) fn has_evidence(self) -> bool {
