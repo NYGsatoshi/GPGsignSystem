@@ -10,7 +10,9 @@ use gpgsign_contracts::{
     AuthorizationScope, DcoMode, OperationIntentKind, ValidatedOperationIntent,
     ValidatedPublicationDocument, ValidatedSigningPlan, canonicalize, parse_strict,
 };
-use gpgsign_domain::{ApprovalId, ContentDigest, GitBytes, GitOid, PlanDigest, PlanId, UtcSeconds, UuidId};
+use gpgsign_domain::{
+    ApprovalId, ContentDigest, GitBytes, GitOid, PlanDigest, PlanId, UtcSeconds, UuidId,
+};
 use serde_json::{Value, json};
 
 use crate::{ActorId, ErrorCode, Result};
@@ -151,7 +153,9 @@ impl ApprovalRecord {
             || projection.expires_at > plan.authorization.expires_at
             || projection.expires_at <= projection.created_at
             || plan.authorization.expires_at.as_u64() - plan.authorization.created_at.as_u64()
-                > policy["approval_expiration_seconds"].as_u64().ok_or(mismatch)?
+                > policy["approval_expiration_seconds"]
+                    .as_u64()
+                    .ok_or(mismatch)?
         {
             return Err(mismatch.into());
         }
@@ -319,7 +323,10 @@ impl ApprovalRecord {
             }
             IntentTarget::Publish(publication)
                 if request.kind == OperationIntentKind::Publish
-                    && matches!(row.gate, ApprovalGate::Publish | ApprovalGate::SignAndPublish) =>
+                    && matches!(
+                        row.gate,
+                        ApprovalGate::Publish | ApprovalGate::SignAndPublish
+                    ) =>
             {
                 if row.gate == ApprovalGate::Publish
                     && (row.publication_plan_id.as_ref() != Some(publication.id)
