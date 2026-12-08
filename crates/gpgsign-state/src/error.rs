@@ -24,6 +24,9 @@ pub enum ErrorCode {
     RevisionExhausted,
     RecoveryRequired,
     BudgetExceeded,
+    ApprovalMismatch,
+    ApprovalInactive,
+    RevocationMismatch,
 }
 
 impl ErrorCode {
@@ -49,6 +52,9 @@ impl ErrorCode {
             Self::RevisionExhausted => "REVISION_EXHAUSTED",
             Self::RecoveryRequired => "STATE_RECOVERY_REQUIRED",
             Self::BudgetExceeded => "STATE_BUDGET_EXCEEDED",
+            Self::ApprovalMismatch => "APPROVAL_MISMATCH",
+            Self::ApprovalInactive => "APPROVAL_INACTIVE",
+            Self::RevocationMismatch => "REVOCATION_MISMATCH",
         }
     }
 }
