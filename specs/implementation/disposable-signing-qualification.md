@@ -29,7 +29,14 @@ dot anchors the reference to the owned directory. Comparing the provider's own
 path representations avoids interpreting Git-for-Windows MSYS paths with Windows
 filesystem APIs.
 
-Agent shutdown always uses `--homedir . --kill all` from that owned directory,
+On Windows, the helper retains its Job Object while awaiting the command
+leader, then terminates remaining job members and waits for the job to become
+empty. The command's own exit status remains the result. This prevents a
+long-lived fixture agent from consuming the deadline after the command exits.
+The bounded stdout/stderr drains remain concurrent, and the same 30-second
+deadline covers this sequence. Unix process-group handling is unchanged.
+
+Final cleanup invokes `gpgconf --homedir . --kill all` from that owned directory,
 including after a failed home-selection check; it never targets
 the user's default agent. Explicit successful cleanup is checked, with bounded
 best-effort fallback cleanup on failure. This does not qualify production

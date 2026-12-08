@@ -604,7 +604,23 @@ async fn run(mut command: Command, input: Option<&[u8]>, limit: usize) -> Result
     let stdin = guard.child.stdin().take();
     let work = timeout(DEADLINE, async {
         tokio::try_join!(
-            async { guard.child.wait().await.map_err(GitError::from) },
+            async {
+                #[cfg(windows)]
+                {
+                    // JobObject is the outer wrapper and waits for every job
+                    // member, including the agent that outlives a GPG command.
+                    // Keep its ownership while awaiting the command leader,
+                    // then terminate and reap the remaining owned processes.
+                    let status = guard.child.inner_mut().wait().await?;
+                    guard.child.start_kill()?;
+                    guard.child.wait().await?;
+                    Ok::<ExitStatus, GitError>(status)
+                }
+                #[cfg(not(windows))]
+                {
+                    guard.child.wait().await.map_err(GitError::from)
+                }
+            },
             read_bounded(stdout, limit),
             read_bounded(stderr, OUTPUT_LIMIT),
             async {
