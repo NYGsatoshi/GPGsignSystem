@@ -49,6 +49,11 @@ The [unsigned preflight increment](specs/implementation/unsigned-preflight.md)
 constructs the first planned output in a managed bare store and verifies its
 exact unsigned bytes using real Git. It cannot invoke a signer or publish refs.
 
+The [disposable-key qualification](specs/implementation/disposable-signing-qualification.md)
+adds mandatory Rust integration coverage of fresh synthetic signing followed
+by public-only verification. The signing helper is test-only; the production
+approval, intent and signing path remains unimplemented.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

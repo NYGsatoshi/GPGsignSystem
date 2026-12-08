@@ -1,4 +1,4 @@
-//! Native public-only verification with disposable, public fixture material.
+//! Native verification and synthetic signing with isolated, disposable fixtures.
 use std::{
     fs,
     time::{SystemTime, UNIX_EPOCH},
@@ -11,6 +11,9 @@ use gpgsign_config::{
 use gpgsign_domain::{ContentDigest, UtcSeconds};
 use gpgsign_git::{GitError, OpenPgpVerifier, PublicKeyring};
 use serde_json::{Value, json};
+
+#[path = "support/disposable_signer.rs"]
+mod disposable_signer;
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/openpgp-detached-v1.json")).unwrap()
@@ -1538,4 +1541,260 @@ async fn initial_preflight_reconstructs_exact_bytes_and_preserves_refs() {
         engine.list_recovery_pins(&store).await.unwrap(),
         initial_pins
     );
+}
+
+/// Fresh key generation and signing exist only in this test binary. The
+/// mandatory driver explicitly executes this case on both supported runners.
+#[tokio::test]
+#[ignore = "requires explicitly selected diagnostic GnuPG, gpgconf and Git executables"]
+async fn native_disposable_signing_roundtrip() {
+    use disposable_signer::{DisposableSigner, hash};
+    use gpgsign_contracts::ValidatedSigningPlan;
+    use gpgsign_domain::GitOid;
+    use gpgsign_git::{
+        CommitVerificationRequest, GitEngine, GitLimits, PlanVerificationRequest, TrustedGit,
+    };
+
+    fn clock_now() -> UtcSeconds {
+        UtcSeconds::new(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap()
+    }
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/openpgp-git-commit-v1.json")).unwrap();
+    let git = fixture_git();
+    let mut signer = Box::pin(DisposableSigner::new(&git)).await.unwrap();
+    let owned_home = signer.home().to_path_buf();
+    let key_fixture = json!({"primary": signer.primary(), "signer": signer.signer()});
+    assert_ne!(signer.primary(), signer.signer());
+    let resolved = batch_policy(&key_fixture, true);
+    let ring = PublicKeyring::from_export(signer.public(), &hash(signer.public())).unwrap();
+    let executable = std::env::var_os("GPGSIGN_TEST_GPG").expect("explicit diagnostic GnuPG");
+    let pin = ContentDigest::parse(&std::env::var("GPGSIGN_TEST_GPG_SHA256").unwrap()).unwrap();
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("gpgsign fresh public verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().unwrap();
+    let verifier = OpenPgpVerifier::new(executable, &pin, scratch.path()).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("cache");
+    let engine = GitEngine::new(TrustedGit::new(&git).unwrap(), GitLimits::default()).unwrap();
+    let store = Box::pin(engine.create_store(&control)).await.unwrap();
+    let initial_refs = signer.refs(&control).await.unwrap();
+    assert!(initial_refs.is_empty());
+    let tree = write_object(&git, &control, "tree", b"");
+    let base = write_object(
+        &git,
+        &control,
+        "commit",
+        &decode_field(&fixture, "parent_b64"),
+    );
+    assert_eq!(base.hex(), fixture["parent_oid"].as_str().unwrap());
+    assert_eq!(tree.hex(), fixture["tree_oid"].as_str().unwrap());
+    let missing = "2222222222222222222222222222222222222222";
+    assert_ne!(missing, signer.primary());
+    assert_ne!(missing, signer.signer());
+    let mut wrong_key = key_fixture.clone();
+    wrong_key["signer"] = json!(missing);
+    let wrong_policy = batch_policy(&wrong_key, true);
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+
+    for (index, case) in cases.iter().enumerate() {
+        let unsigned = decode_field(case, "unsigned_b64");
+        let expected_oid = GitOid::sha1(case["unsigned_oid"].as_str().unwrap()).unwrap();
+        let message_offset = unsigned
+            .windows(2)
+            .position(|pair| pair == b"\n\n")
+            .unwrap()
+            + 2;
+        let message = &unsigned[message_offset..];
+        let source_bytes = String::from_utf8(unsigned.clone()).unwrap().replacen(
+            "committer Synthetic Committer",
+            "committer Source Committer",
+            1,
+        );
+        let source = write_object(&git, &control, "commit", source_bytes.as_bytes());
+        let suffix = write_object(
+            &git,
+            &control,
+            "commit",
+            source_bytes
+                .replacen(
+                    &format!("parent {}", base.hex()),
+                    &format!("parent {}", source.hex()),
+                    1,
+                )
+                .as_bytes(),
+        );
+        let now = clock_now();
+        let data = batch_plan(&resolved, &base, &source, &suffix, &tree, message, now);
+        let plan = ValidatedSigningPlan::from_value(data.clone()).unwrap();
+        assert!(matches!(
+            Box::pin(engine.read_commit(&store, &expected_oid)).await,
+            Err(GitError::MissingObject)
+        ));
+
+        // The test-only sequence must stop before invoking Git signing when
+        // the actual Rust preflight rejects either policy or input bytes.
+        let mut stale_policy = data.clone();
+        stale_policy["policy"]["revision_id"] = json!("00000000-0000-4000-8000-000000000099");
+        let mut invalid_message = data;
+        invalid_message["commits"][0]["source_message_b64"] = json!(STANDARD.encode([0xff]));
+        invalid_message["commits"][0]["output_message_b64"] =
+            invalid_message["commits"][0]["source_message_b64"].clone();
+        for (denied, expected) in [
+            (stale_policy, GitError::PlanPolicyMismatch),
+            (invalid_message, GitError::UnsupportedAdapter),
+        ] {
+            let denied = ValidatedSigningPlan::from_value(denied).unwrap();
+            let before = signer.invocations();
+            assert_eq!(
+                Box::pin(signer.sign_initial(&engine, &store, &denied, &resolved, now))
+                    .await
+                    .unwrap_err(),
+                expected
+            );
+            assert_eq!(signer.invocations(), before);
+        }
+
+        let before = signer.invocations();
+        let candidate = Box::pin(signer.sign_initial(&engine, &store, &plan, &resolved, now))
+            .await
+            .unwrap();
+        assert_eq!(signer.invocations(), before + 1);
+        assert_eq!(candidate.unsigned_oid, expected_oid);
+        assert_ne!(candidate.signed_oid, candidate.unsigned_oid);
+        assert_eq!(
+            signer
+                .commit_bytes(&control, &candidate.unsigned_oid)
+                .await
+                .unwrap(),
+            unsigned
+        );
+        let signed_bytes = signer
+            .commit_bytes(&control, &candidate.signed_oid)
+            .await
+            .unwrap();
+        let verified_now = clock_now();
+        let verified = Box::pin(engine.verify_signed_commit(
+            &store,
+            &verifier,
+            CommitVerificationRequest {
+                unsigned_oid: &candidate.unsigned_oid,
+                signed_oid: &candidate.signed_oid,
+                policy: &resolved,
+                keyring: &ring,
+                now: verified_now,
+            },
+        ))
+        .await
+        .unwrap();
+        assert_eq!(verified.unsigned_oid(), &expected_oid);
+        assert_eq!(verified.signed_oid(), &candidate.signed_oid);
+        assert_eq!(verified.tree_oid(), &tree);
+        assert_eq!(verified.parent_oid(), &base);
+        assert_eq!(verified.signature().primary().as_str(), signer.primary());
+        assert_eq!(verified.signature().signer().as_str(), signer.signer());
+        assert_eq!(
+            verified.signature().payload_digest(),
+            &digest(case, "payload_sha256")
+        );
+        let commit = Box::pin(engine.read_commit(&store, &candidate.signed_oid))
+            .await
+            .unwrap();
+        assert_eq!(commit.message_bytes(), message);
+        assert_eq!(
+            commit.author_bytes(),
+            b"Synthetic Author <author@example.invalid> 1700000000 +0000"
+        );
+        assert_eq!(
+            commit.committer_bytes(),
+            b"Synthetic Committer <committer@example.invalid> 1700000000 +0000"
+        );
+        assert!(commit.source_signature_bytes().is_some());
+        let batch = Box::pin(engine.verify_plan_batch(
+            &store,
+            &verifier,
+            PlanVerificationRequest {
+                plan: &plan,
+                policy: &resolved,
+                keyring: &ring,
+                candidates: std::slice::from_ref(&candidate),
+                now: verified_now,
+            },
+        ))
+        .await
+        .unwrap();
+        assert_eq!(batch.plan_digest(), plan.digest());
+        assert_eq!(batch.results().len(), 1);
+        assert_eq!(batch.results()[0].commit(), &verified);
+
+        assert_eq!(
+            Box::pin(engine.verify_signed_commit(
+                &store,
+                &verifier,
+                CommitVerificationRequest {
+                    unsigned_oid: &candidate.unsigned_oid,
+                    signed_oid: &candidate.signed_oid,
+                    policy: &wrong_policy,
+                    keyring: &ring,
+                    now: verified_now,
+                }
+            ))
+            .await
+            .unwrap_err(),
+            GitError::OpenPgpProfileMismatch
+        );
+        // Alter both payload copies so exact-byte comparison still agrees;
+        // the captured fresh signature must then fail cryptographically.
+        let mut tampered_unsigned = unsigned;
+        tampered_unsigned.push(b'!');
+        let mut tampered_signed = signed_bytes;
+        tampered_signed.push(b'!');
+        let tampered_unsigned_oid = write_object(&git, &control, "commit", &tampered_unsigned);
+        let tampered_signed_oid = write_object(&git, &control, "commit", &tampered_signed);
+        assert_eq!(
+            Box::pin(engine.verify_signed_commit(
+                &store,
+                &verifier,
+                CommitVerificationRequest {
+                    unsigned_oid: &tampered_unsigned_oid,
+                    signed_oid: &tampered_signed_oid,
+                    policy: &resolved,
+                    keyring: &ring,
+                    now: verified_now,
+                }
+            ))
+            .await
+            .unwrap_err(),
+            GitError::OpenPgpSignatureRejected
+        );
+
+        if index == 0 {
+            let transform = plan.resolve_transform(0, &base).unwrap();
+            let before = signer.invocations();
+            assert_eq!(
+                Box::pin(signer.sign(&control, &transform, missing))
+                    .await
+                    .unwrap_err(),
+                GitError::ProcessFailed
+            );
+            assert_eq!(signer.invocations(), before + 1);
+        }
+        assert_eq!(signer.refs(&control).await.unwrap(), initial_refs);
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+    }
+    assert_eq!(signer.invocations(), 4);
+    signer.close().unwrap();
+    assert!(!owned_home.exists());
 }

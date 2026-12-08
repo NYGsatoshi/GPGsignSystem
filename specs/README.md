@@ -42,6 +42,11 @@ comparison and [plan-bound verification](implementation/plan-bound-verification.
 for an initial-binding batch. These results are not authorization or product
 acceptance.
 
+The [disposable-key signing qualification](implementation/disposable-signing-qualification.md)
+extends the mandatory native tests with a freshly generated synthetic key and
+signature. It exercises the Rust unsigned preflight and verification APIs;
+it does not expose a runtime signer or authorize production signing.
+
 The owner chose Rust (J02) instead of the proposed C# core and approved the
 remaining recommended decisions J01 and J03–J50. The existing approved
 Avalonia desktop choice is retained as a non-secret presentation client; all
