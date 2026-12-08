@@ -267,7 +267,23 @@ impl DisposableSigner {
         // Git invokes GPG without a homedir argument. Confirm this diagnostic
         // provider honors the isolated environment before any secret operation.
         // This is a directory metadata query, not a read of another keyring.
+        let selected = self.reported_home(false).await?;
+        let explicit = self.reported_home(true).await?;
+        // Git-for-Windows reports MSYS paths, which Windows std::fs cannot
+        // canonicalize. Compare the provider's own directory representations
+        // against an explicit dot resolved from our fixed, privately owned CWD.
+        if selected != explicit {
+            eprintln!("Disposable home mismatch: selected={selected:?}; owned={explicit:?}");
+            return Err(GitError::OpenPgpProfileMismatch);
+        }
+        Ok(())
+    }
+
+    async fn reported_home(&self, explicit: bool) -> Result<String> {
         let mut command = self.command(&self.gpgconf)?;
+        if explicit {
+            command.args(["--homedir", "."]);
+        }
         command.args(["--list-dirs", "homedir"]);
         let output = run(command, None, 4096).await?;
         if !output.status.success() {
@@ -278,31 +294,13 @@ impl DisposableSigner {
             .strip_suffix(b"\n")
             .ok_or(GitError::InvalidInput)?;
         let value = value.strip_suffix(b"\r").unwrap_or(value);
-        let mut decoded = Vec::with_capacity(value.len());
-        let mut offset = 0;
-        while offset < value.len() {
-            if value[offset] == b'%' {
-                let pair = value
-                    .get(offset + 1..offset + 3)
-                    .ok_or(GitError::InvalidInput)?;
-                let pair = std::str::from_utf8(pair).map_err(|_| GitError::InvalidInput)?;
-                decoded.push(u8::from_str_radix(pair, 16).map_err(|_| GitError::InvalidInput)?);
-                offset += 3;
-            } else {
-                decoded.push(value[offset]);
-                offset += 1;
-            }
+        // A named --list-dirs query returns unescaped path data. A literal
+        // percent sign belongs to the path and must not be decoded.
+        let path = std::str::from_utf8(value).map_err(|_| GitError::InvalidInput)?;
+        if path.is_empty() || path.chars().any(char::is_control) {
+            return Err(GitError::InvalidInput);
         }
-        let path = PathBuf::from(String::from_utf8(decoded).map_err(|_| GitError::InvalidInput)?);
-        let path = if path.is_absolute() {
-            path
-        } else {
-            self.home().join(path)
-        };
-        if fs::canonicalize(path)? != fs::canonicalize(self.home())? {
-            return Err(GitError::OpenPgpProfileMismatch);
-        }
-        Ok(())
+        Ok(path.to_owned())
     }
 
     async fn gpg(&self, arguments: &[&str]) -> Result<Vec<u8>> {

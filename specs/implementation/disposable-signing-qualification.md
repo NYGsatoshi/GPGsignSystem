@@ -15,9 +15,22 @@ the policy and verification APIs. Unprotected synthetic keys are limited to
 this fixture, as permitted by [the signing specification](../04-security-signing.md).
 
 The signing helper's commands use fixed argument forms, a cleared environment,
-owned working directories, bounded input/output and process deadlines. The test driver pins
-both GnuPG and its adjacent `gpgconf` executable by their observed SHA-256
-digests. Agent shutdown always identifies the owned test home; it never targets
+owned working directories, bounded input/output and process deadlines. The test
+driver pins both GnuPG and its adjacent `gpgconf` executable by their observed
+SHA-256 digests.
+
+Before key generation and each signing invocation, the helper compares
+`gpgconf --list-dirs homedir` with `gpgconf --homedir . --list-dirs homedir`
+under the same isolated environment and owned working directory. Both bounded,
+unescaped UTF-8 directory values must be nonempty, contain no control
+characters, and match exactly after removing the line terminator. Named queries
+return unescaped paths, so literal percent signs remain path data. The explicit
+dot anchors the reference to the owned directory. Comparing the provider's own
+path representations avoids interpreting Git-for-Windows MSYS paths with Windows
+filesystem APIs.
+
+Agent shutdown always uses `--homedir . --kill all` from that owned directory,
+including after a failed home-selection check; it never targets
 the user's default agent. Explicit successful cleanup is checked, with bounded
 best-effort fallback cleanup on failure. This does not qualify production
 Pinentry, user key custody, or behavior after abrupt process termination.
