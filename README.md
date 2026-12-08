@@ -54,6 +54,10 @@ adds mandatory Rust integration coverage of fresh synthetic signing followed
 by public-only verification. The signing helper is test-only; the production
 approval, intent and signing path remains unimplemented.
 
+The [diagnostic approval-record increment](specs/implementation/approval-records.md)
+checks canonical evidence, policy gates, validity and revocation linkage
+against an exact intent without granting operational approval authority.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

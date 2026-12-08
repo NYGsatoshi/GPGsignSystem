@@ -5,6 +5,7 @@
 //! filesystem locality, authorize a signing operation, or implement live IPC.
 //! CLI and GUI clients must not open the live state for writes.
 
+mod approval;
 mod audit;
 mod checkpoint;
 mod database;
@@ -16,6 +17,11 @@ mod model;
 mod pin_staging;
 mod staging;
 
+pub use approval::{
+    ApprovalActorKind, ApprovalDecision, ApprovalGate, ApprovalProjection, ApprovalRecord,
+    ApprovalRecordContext, ApprovalRevocation, IntentTarget, PlanRevocation, PublicationTarget,
+    RevocationSnapshot,
+};
 pub use checkpoint::{
     AnchoredMappingStore, CheckpointHead, CheckpointPhase, MappingStateCheckpoint,
     PreparedMappingStore, TransactionCheckpoint,
