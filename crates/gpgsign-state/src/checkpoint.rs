@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, LOCK_FILE_NAME,
-    MappingCandidate, MappingCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint,
+    InitialIntentCheckpoint, MappingCandidate, MappingCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint,
     Result, StateStore, filesystem,
 };
 
@@ -35,6 +35,7 @@ pub struct MappingStateCheckpoint {
     mapping: MappingCheckpoint,
     pins: Option<RecoveryPinCheckpoint>,
     evidence: Option<EvidenceCatalogCheckpoint>,
+    intents: Option<InitialIntentCheckpoint>,
 }
 
 impl MappingStateCheckpoint {
@@ -44,6 +45,7 @@ impl MappingStateCheckpoint {
             mapping,
             pins: None,
             evidence: None,
+            intents: None,
         }
     }
 
@@ -55,6 +57,15 @@ impl MappingStateCheckpoint {
     pub(crate) fn with_evidence(mut self, evidence: Option<EvidenceCatalogCheckpoint>) -> Self {
         self.evidence = evidence;
         self
+    }
+
+    pub(crate) fn with_intents(mut self, intents: Option<InitialIntentCheckpoint>) -> Self {
+        self.intents = intents;
+        self
+    }
+
+    pub fn intents(&self) -> Option<&InitialIntentCheckpoint> {
+        self.intents.as_ref()
     }
 
     pub fn evidence(&self) -> Option<&EvidenceCatalogCheckpoint> {
@@ -189,6 +200,7 @@ fn check_state_transition(
 ) -> Result<()> {
     if next.pins().is_some() != prior.pins().is_some()
         || next.evidence().is_some() != prior.evidence().is_some()
+        || next.intents().is_some() != prior.intents().is_some()
     {
         return Err(ErrorCode::CorruptState.into());
     }
@@ -196,7 +208,8 @@ fn check_state_transition(
     let new_audit = next.audit();
     let changes = usize::from(next.mapping() != prior.mapping())
         + usize::from(next.pins() != prior.pins())
-        + usize::from(next.evidence() != prior.evidence());
+        + usize::from(next.evidence() != prior.evidence())
+        + usize::from(next.intents() != prior.intents());
     if new_audit.sequence() == old_audit.sequence() {
         if new_audit != old_audit || changes != 1 {
             return Err(ErrorCode::CorruptState.into());

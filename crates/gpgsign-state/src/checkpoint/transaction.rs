@@ -10,16 +10,16 @@ use std::{
 };
 
 use gpgsign_config::{ValidatedConfiguration, ValidatedResolutionContext};
-use gpgsign_contracts::ValidatedSigningPlan;
+use gpgsign_contracts::{ValidatedOperationIntent, ValidatedSigningPlan};
 use gpgsign_domain::{AuditDigest, BindingId, ContentDigest, UtcSeconds, UuidId};
 use rusqlite::{Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, LOCK_FILE_NAME,
+    ActorId, ApprovalRecord, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, InitialIntentCheckpoint, LOCK_FILE_NAME,
     MappingCandidate, MappingCheckpoint, MappingStateCheckpoint, MutationReceipt, PauseRequest,
     RecoveryPinCheckpoint, RecoveryPinClaim, Result, StateStore, database,
-    database::StorageProfile, evidence_staging, filesystem, mapping, pin_staging, staging,
+    database::StorageProfile, evidence_staging, filesystem, intent_staging, mapping, pin_staging, staging,
 };
 
 use super::{
@@ -32,6 +32,7 @@ const MAX_TX_RECORDS: u64 = 4095;
 const MARKER: &str = "GPGsignSystem prepared checkpoint journal v1";
 const PIN_MARKER: &str = "GPGsignSystem prepared checkpoint journal v2";
 const EVIDENCE_MARKER: &str = "GPGsignSystem prepared checkpoint journal v3";
+const INTENT_MARKER: &str = "GPGsignSystem prepared checkpoint journal v4";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckpointPhase {
@@ -111,7 +112,9 @@ impl TransactionCheckpoint {
             digest: zero(),
         };
         let mut hash = Sha256::new();
-        if record.state.evidence().is_some() {
+        if record.state.intents().is_some() {
+            hash.update(b"GPGsignSystem\0prepared-checkpoint\0v4\0");
+        } else if record.state.evidence().is_some() {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v3\0");
         } else if record.state.pins().is_some() {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v2\0");
@@ -124,7 +127,9 @@ impl TransactionCheckpoint {
     }
 
     fn payload(&self) -> String {
-        let marker = if self.state.evidence().is_some() {
+        let marker = if self.state.intents().is_some() {
+            INTENT_MARKER
+        } else if self.state.evidence().is_some() {
             EVIDENCE_MARKER
         } else if self.state.pins().is_some() {
             PIN_MARKER
@@ -149,6 +154,10 @@ impl TransactionCheckpoint {
             payload.push_str(evidence.digest().as_str());
             payload.push('\n');
         }
+        if let Some(intents) = self.state.intents() {
+            payload.push_str(intents.digest().as_str());
+            payload.push('\n');
+        }
         payload
     }
 
@@ -160,10 +169,11 @@ impl TransactionCheckpoint {
         let text = std::str::from_utf8(bytes).map_err(|_| ErrorCode::CorruptState)?;
         let mut fields = text.split_terminator('\n');
         let mut field = || fields.next().ok_or(ErrorCode::CorruptState);
-        let (has_pins, has_evidence) = match field()? {
-            MARKER => (false, false),
-            PIN_MARKER => (true, false),
-            EVIDENCE_MARKER => (true, true),
+        let (has_pins, has_evidence, has_intents) = match field()? {
+            MARKER => (false, false, false),
+            PIN_MARKER => (true, false, false),
+            EVIDENCE_MARKER => (true, true, false),
+            INTENT_MARKER => (true, true, true),
             _ => return Err(ErrorCode::CorruptState.into()),
         };
         let id = UuidId::parse(field()?).map_err(|_| ErrorCode::CorruptState)?;
@@ -185,6 +195,11 @@ impl TransactionCheckpoint {
         } else {
             None
         };
+        let intents = if has_intents {
+            Some(InitialIntentCheckpoint::parse(field()?).map_err(|_| ErrorCode::CorruptState)?)
+        } else {
+            None
+        };
         let record = Self::new(
             &id,
             sequence,
@@ -192,7 +207,8 @@ impl TransactionCheckpoint {
             phase,
             MappingStateCheckpoint::new(audit, mapping)
                 .with_pins(pins)
-                .with_evidence(evidence),
+                .with_evidence(evidence)
+                .with_intents(intents),
         );
         // Re-encode the complete payload AND checksum; no trailing or
         // alternate representations can be admitted.
@@ -543,6 +559,20 @@ impl PreparedMappingStore {
         )
     }
 
+    /// Fresh-only v6 diagnostic intent catalog with an independent journal.
+    pub fn create_intent_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+    ) -> Result<Self> {
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::IntentStagingV6,
+        )
+    }
+
     fn create_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -611,6 +641,21 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn open_intent_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected: &ContentDigest,
+    ) -> Result<Self> {
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            Some(expected),
+            StorageProfile::IntentStagingV6,
+        )
+    }
+
     fn open_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -622,6 +667,7 @@ impl PreparedMappingStore {
         let journal = TransactionJournal::open(&journal_root, id)?;
         if journal.last().state().pins().is_some() != profile.has_pins()
             || journal.last().state().evidence().is_some() != profile.has_evidence()
+            || journal.last().state().intents().is_some() != profile.has_intents()
         {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
@@ -691,6 +737,21 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn recover_intent_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected_before: &ContentDigest,
+    ) -> Result<(Self, CheckpointPhase)> {
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::IntentStagingV6,
+        )
+    }
+
     fn recover_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -702,6 +763,7 @@ impl PreparedMappingStore {
         let mut journal = TransactionJournal::open(&journal_root, id)?;
         if journal.last().state().pins().is_some() != profile.has_pins()
             || journal.last().state().evidence().is_some() != profile.has_evidence()
+            || journal.last().state().intents().is_some() != profile.has_intents()
         {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
@@ -917,6 +979,28 @@ impl PreparedMappingStore {
         }
         self.apply(|connection| {
             let changed = evidence_staging::insert(connection, store_id, evidence)?;
+            Ok((changed, changed))
+        })
+    }
+
+    /// Retain a checked first-step proposal and claimed approval atomically.
+    /// This never creates an operational intent, invokes a signer or grants authority.
+    pub fn stage_initial_intent(
+        &mut self,
+        expected_head: &ContentDigest,
+        plan: &ValidatedSigningPlan,
+        approval: &ApprovalRecord,
+        intent: &ValidatedOperationIntent,
+        now: UtcSeconds,
+    ) -> Result<bool> {
+        if !self.state.profile.has_intents() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        if self.head()?.digest() != expected_head {
+            return Err(ErrorCode::CheckpointMismatch.into());
+        }
+        self.apply(|connection| {
+            let changed = intent_staging::insert(connection, plan, approval, intent, now)?;
             Ok((changed, changed))
         })
     }
