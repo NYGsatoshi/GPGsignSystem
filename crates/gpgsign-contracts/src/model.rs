@@ -422,3 +422,29 @@ pub struct TransformDocument {
     pub reuse_oid: Option<GitOid>,
 }
 }
+
+strict_string_enum! {
+pub enum OperationIntentKind {
+    Sign => "sign",
+    Publish => "publish",
+}
+}
+
+strict_object! {
+/// Exact v1 operation request envelope, not an authorization or a dispatch token.
+pub struct OperationIntentDocument {
+    pub contract_version: u8,
+    pub intent_id: gpgsign_domain::IntentId,
+    pub job_id: gpgsign_domain::JobId,
+    pub signing_plan_digest: PlanDigest,
+    pub kind: OperationIntentKind,
+    pub step_index: u8,
+    pub attempt: u64,
+    pub authorization_id: gpgsign_domain::ApprovalId,
+    #[serde(deserialize_with = "required_nullable")]
+    pub publication_digest: Option<gpgsign_domain::PublicationDigest>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub transform_digest: Option<gpgsign_domain::TransformDigest>,
+    pub created_at: UtcSeconds,
+}
+}
