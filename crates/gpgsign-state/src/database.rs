@@ -26,6 +26,9 @@ const MIGRATION_V5_HASH: &str =
 const MIGRATION_V6: &str = include_str!("../../../contracts/sqlite/0006_intent_staging.sql");
 const MIGRATION_V6_HASH: &str =
     "sha256:03120c2d386fc5ebd9e678f9aca5e09224c60f6672e9ff4dc20628578c7049ef";
+const MIGRATION_V7: &str = include_str!("../../../contracts/sqlite/0007_revocation_staging.sql");
+const MIGRATION_V7_HASH: &str =
+    "sha256:3614b841b0b9a623c8bbe0a6f1a199e64f1ee0ab0222d8738d8b49a1729c987e";
 const SQLITE_VERSION: i32 = 3_054_001;
 const SQLITE_SOURCE_ID: &str =
     "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76";
@@ -44,6 +47,7 @@ static TRUSTED_MAPPING_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new()
 static TRUSTED_PIN_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 static TRUSTED_EVIDENCE_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 static TRUSTED_INTENT_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
+static TRUSTED_REVOCATION_SCHEMA: OnceLock<Result<TrustedSchema>> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StorageProfile {
@@ -53,6 +57,7 @@ pub(crate) enum StorageProfile {
     PinStagingV4,
     EvidenceStagingV5,
     IntentStagingV6,
+    RevocationStagingV7,
 }
 
 impl StorageProfile {
@@ -67,22 +72,27 @@ impl StorageProfile {
                 | Self::PinStagingV4
                 | Self::EvidenceStagingV5
                 | Self::IntentStagingV6
+                | Self::RevocationStagingV7
         )
     }
 
     pub(crate) fn has_pins(self) -> bool {
         matches!(
             self,
-            Self::PinStagingV4 | Self::EvidenceStagingV5 | Self::IntentStagingV6
+            Self::PinStagingV4 | Self::EvidenceStagingV5 | Self::IntentStagingV6 | Self::RevocationStagingV7
         )
     }
 
     pub(crate) fn has_evidence(self) -> bool {
-        matches!(self, Self::EvidenceStagingV5 | Self::IntentStagingV6)
+        matches!(self, Self::EvidenceStagingV5 | Self::IntentStagingV6 | Self::RevocationStagingV7)
     }
 
     pub(crate) fn has_intents(self) -> bool {
-        self == Self::IntentStagingV6
+        matches!(self, Self::IntentStagingV6 | Self::RevocationStagingV7)
+    }
+
+    pub(crate) fn has_revocations(self) -> bool {
+        self == Self::RevocationStagingV7
     }
 
     fn version(self) -> i64 {
@@ -93,6 +103,7 @@ impl StorageProfile {
             Self::PinStagingV4 => 4,
             Self::EvidenceStagingV5 => 5,
             Self::IntentStagingV6 => 6,
+            Self::RevocationStagingV7 => 7,
         }
     }
 }
@@ -134,6 +145,14 @@ pub(crate) fn initialize_intents(connection: &Connection) -> Result<()> {
         return Err(ErrorCode::SchemaMismatch.into());
     }
     connection.execute_batch(MIGRATION_V6)?;
+    Ok(())
+}
+
+pub(crate) fn initialize_revocations(connection: &Connection) -> Result<()> {
+    if hash(MIGRATION_V7.as_bytes()).as_str() != MIGRATION_V7_HASH {
+        return Err(ErrorCode::SchemaMismatch.into());
+    }
+    connection.execute_batch(MIGRATION_V7)?;
     Ok(())
 }
 
@@ -368,6 +387,7 @@ fn trusted_schema(profile: StorageProfile) -> Result<&'static TrustedSchema> {
         StorageProfile::PinStagingV4 => &TRUSTED_PIN_SCHEMA,
         StorageProfile::EvidenceStagingV5 => &TRUSTED_EVIDENCE_SCHEMA,
         StorageProfile::IntentStagingV6 => &TRUSTED_INTENT_SCHEMA,
+        StorageProfile::RevocationStagingV7 => &TRUSTED_REVOCATION_SCHEMA,
     };
     cache
         .get_or_init(|| {
@@ -389,6 +409,9 @@ fn trusted_schema(profile: StorageProfile) -> Result<&'static TrustedSchema> {
             }
             if profile.has_intents() {
                 initialize_intents(&memory)?;
+            }
+            if profile.has_revocations() {
+                initialize_revocations(&memory)?;
             }
             let schema = schema(&memory)?;
             let digest = hash(
@@ -419,7 +442,7 @@ pub(crate) fn validate_database(
         return Err(ErrorCode::SchemaMismatch.into());
     }
     let mut statement = connection.prepare(
-        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 7",
+        "SELECT version,contract_name,applied_at FROM schema_migration ORDER BY version LIMIT 8",
     )?;
     let mut rows = statement.query([])?;
     for version in 1..=profile.version() {
@@ -432,6 +455,7 @@ pub(crate) fn validate_database(
             4 => "gpgsignsystem.storage.v4-pin-staging",
             5 => "gpgsignsystem.storage.v5-evidence-staging",
             6 => "gpgsignsystem.storage.v6-intent-staging",
+            7 => "gpgsignsystem.storage.v7-revocation-staging",
             _ => return Err(ErrorCode::SchemaMismatch.into()),
         };
         let applied =
@@ -488,6 +512,7 @@ pub(crate) fn validate_database(
             .has_evidence()
             .then(|| hash(MIGRATION_V5.as_bytes())),
         intent_migration_digest: profile.has_intents().then(|| hash(MIGRATION_V6.as_bytes())),
+        revocation_migration_digest: profile.has_revocations().then(|| hash(MIGRATION_V7.as_bytes())),
         sqlite_version: rusqlite::version().to_owned(),
         sqlite_source_id,
         migration_digest: hash(MIGRATION.as_bytes()),

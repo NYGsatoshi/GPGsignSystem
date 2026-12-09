@@ -19,7 +19,7 @@ use gpgsign_domain::{AuditDigest, ContentDigest, UtcSeconds, UuidId};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, InitialIntentCheckpoint,
+    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, InitialIntentCheckpoint, InitialRevocationCheckpoint,
     LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint, MutationReceipt, PauseRequest,
     RecoveryPinCheckpoint, Result, StateStore, filesystem,
 };
@@ -36,6 +36,7 @@ pub struct MappingStateCheckpoint {
     pins: Option<RecoveryPinCheckpoint>,
     evidence: Option<EvidenceCatalogCheckpoint>,
     intents: Option<InitialIntentCheckpoint>,
+    revocations: Option<InitialRevocationCheckpoint>,
 }
 
 impl MappingStateCheckpoint {
@@ -46,6 +47,7 @@ impl MappingStateCheckpoint {
             pins: None,
             evidence: None,
             intents: None,
+            revocations: None,
         }
     }
 
@@ -62,6 +64,15 @@ impl MappingStateCheckpoint {
     pub(crate) fn with_intents(mut self, intents: Option<InitialIntentCheckpoint>) -> Self {
         self.intents = intents;
         self
+    }
+
+    pub(crate) fn with_revocations(mut self, revocations: Option<InitialRevocationCheckpoint>) -> Self {
+        self.revocations = revocations;
+        self
+    }
+
+    pub fn revocations(&self) -> Option<&InitialRevocationCheckpoint> {
+        self.revocations.as_ref()
     }
 
     pub fn intents(&self) -> Option<&InitialIntentCheckpoint> {
@@ -201,6 +212,7 @@ fn check_state_transition(
     if next.pins().is_some() != prior.pins().is_some()
         || next.evidence().is_some() != prior.evidence().is_some()
         || next.intents().is_some() != prior.intents().is_some()
+        || next.revocations().is_some() != prior.revocations().is_some()
     {
         return Err(ErrorCode::CorruptState.into());
     }
@@ -209,7 +221,8 @@ fn check_state_transition(
     let changes = usize::from(next.mapping() != prior.mapping())
         + usize::from(next.pins() != prior.pins())
         + usize::from(next.evidence() != prior.evidence())
-        + usize::from(next.intents() != prior.intents());
+        + usize::from(next.intents() != prior.intents())
+        + usize::from(next.revocations() != prior.revocations());
     if new_audit.sequence() == old_audit.sequence() {
         if new_audit != old_audit || changes != 1 {
             return Err(ErrorCode::CorruptState.into());
