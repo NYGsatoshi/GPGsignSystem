@@ -784,3 +784,260 @@ fn v5_genesis_and_prepared_checkpoint_keep_older_formats_separate() {
             .is_empty()
     );
 }
+
+fn initial_intent(
+    plan: &ValidatedSigningPlan,
+    context: &ValidatedResolutionContext,
+    config: &ValidatedConfiguration,
+) -> (
+    gpgsign_state::ApprovalRecord,
+    gpgsign_contracts::ValidatedOperationIntent,
+) {
+    use gpgsign_contracts::{ValidatedOperationIntent, canonicalize};
+    use gpgsign_domain::ApprovalId;
+    use gpgsign_state::{
+        ApprovalActorKind, ApprovalDecision, ApprovalGate, ApprovalProjection, ApprovalRecord,
+        ApprovalRecordContext,
+    };
+    let resolved = resolve_policy(config, context).unwrap();
+    let data = plan.document();
+    let row = ApprovalProjection {
+        id: ApprovalId::parse("00000000-0000-4000-8000-000000000901").unwrap(),
+        signing_plan_id: data.plan_id.clone(),
+        publication_plan_id: None,
+        gate: ApprovalGate::SignAndPublish,
+        actor_kind: ApprovalActorKind::Human,
+        actor_id: ActorId::new("synthetic-owner").unwrap(),
+        decision: ApprovalDecision::Approved,
+        subject_digest: plan.digest().as_content().clone(),
+        created_at: data.authorization.created_at,
+        expires_at: data.authorization.expires_at,
+    };
+    let evidence = canonicalize(&json!({
+        "contract_version": 1,
+        "approval_id": row.id,
+        "signing_plan_id": row.signing_plan_id,
+        "publication_plan_id": null,
+        "gate": row.gate.as_str(),
+        "actor_kind": row.actor_kind.as_str(),
+        "actor_id": row.actor_id.as_str(),
+        "decision": row.decision.as_str(),
+        "subject_digest": row.subject_digest,
+        "created_at": row.created_at,
+        "expires_at": row.expires_at,
+        "policy_revision_id": data.policy.revision_id,
+        "policy_digest": data.policy.digest,
+        "reason": "synthetic diagnostic record",
+        "dco_attestation": null,
+    }))
+    .unwrap();
+    let approval = ApprovalRecord::from_record(
+        row,
+        &evidence,
+        &ApprovalRecordContext {
+            plan,
+            policy: resolved.policy(),
+            publication: None,
+            actor_attestor: None,
+        },
+    )
+    .unwrap();
+    let transform = plan
+        .resolve_transform(0, &data.destination_anchor_oid)
+        .unwrap();
+    let intent = ValidatedOperationIntent::from_value(json!({
+        "contract_version": 1,
+        "intent_id": "00000000-0000-4000-8000-000000000902",
+        "job_id": "00000000-0000-4000-8000-000000000903",
+        "signing_plan_digest": plan.digest(),
+        "kind": "sign",
+        "step_index": 0,
+        "attempt": 1,
+        "authorization_id": approval.projection().id,
+        "publication_digest": null,
+        "transform_digest": transform.digest(),
+        "created_at": data.authorization.created_at,
+    }))
+    .unwrap();
+    (approval, intent)
+}
+
+#[test]
+fn v6_initial_intent_is_atomic_replayable_and_externally_anchored() {
+    use gpgsign_contracts::ValidatedOperationIntent;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let anchor = dir.path().join("journal");
+    let id = journal_id();
+    let (config, context, data) = fixture();
+    let plan = plan(data);
+    let (approval, intent) = initial_intent(&plan, &context, &config);
+    let now = plan.document().authorization.created_at;
+    let mut store = PreparedMappingStore::create_intent_staging(&root, &anchor, &id).unwrap();
+    assert_eq!(store.state().unwrap().runtime().storage_version(), 6);
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .runtime()
+            .intent_migration_digest()
+            .is_some()
+    );
+    let genesis = store.head().unwrap().clone();
+    assert!(genesis.state().intents().is_some());
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .staged_initial_intents()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .stage_initial_intent(genesis.digest(), &plan, &approval, &intent, now)
+            .is_err()
+    );
+    assert_eq!(store.head().unwrap(), &genesis);
+    store.stage_configuration(&config, time(1)).unwrap();
+    store.stage_resolution(&context, time(2)).unwrap();
+    let before = store.head().unwrap().clone();
+    assert_eq!(before.state().intents(), genesis.state().intents());
+    assert!(
+        store
+            .stage_initial_intent(
+                before.digest(),
+                &plan,
+                &approval,
+                &intent,
+                plan.document().authorization.expires_at
+            )
+            .is_err()
+    );
+    assert_eq!(store.head().unwrap(), &before);
+    let mut bad = gpgsign_contracts::parse_strict(intent.canonical_bytes()).unwrap();
+    bad["attempt"] = json!(2);
+    let wrong = ValidatedOperationIntent::from_value(bad).unwrap();
+    assert!(
+        store
+            .stage_initial_intent(before.digest(), &plan, &approval, &wrong, now)
+            .is_err()
+    );
+    assert_eq!(store.head().unwrap(), &before);
+    assert!(
+        store
+            .stage_initial_intent(before.digest(), &plan, &approval, &intent, now)
+            .unwrap()
+    );
+    let after = store.head().unwrap().clone();
+    assert_ne!(after.state().intents(), before.state().intents());
+    assert_eq!(after.state().mapping(), before.state().mapping());
+    assert_eq!(after.state().audit(), before.state().audit());
+    assert!(
+        !store
+            .stage_initial_intent(
+                after.digest(),
+                &plan,
+                &approval,
+                &intent,
+                plan.document().authorization.expires_at
+            )
+            .unwrap()
+    );
+    assert_eq!(store.head().unwrap(), &after);
+    assert_eq!(
+        store
+            .stage_initial_intent(after.digest(), &plan, &approval, &wrong, now)
+            .unwrap_err()
+            .code(),
+        ErrorCode::IdempotencyConflict
+    );
+    assert_eq!(store.head().unwrap(), &after);
+    let state = store.state().unwrap();
+    let bundles = state.staged_initial_intents().unwrap();
+    assert_eq!(bundles.len(), 1);
+    assert_eq!(bundles[0].plan().canonical_bytes(), plan.canonical_bytes());
+    assert_eq!(
+        bundles[0].approval().evidence_bytes(),
+        approval.evidence_bytes()
+    );
+    assert_eq!(
+        bundles[0].intent().canonical_bytes(),
+        intent.canonical_bytes()
+    );
+    assert_eq!(bundles[0].staged_at(), now);
+    assert!(state.control().unwrap().paused());
+    assert!(
+        state
+            .control()
+            .unwrap()
+            .active_configuration_digest()
+            .is_none()
+    );
+    drop(store);
+
+    assert_eq!(
+        PreparedMappingStore::open_evidence_staging(&root, &anchor, &id, after.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::UnsupportedSchema
+    );
+    assert_eq!(
+        PreparedMappingStore::open_intent_staging(&root, &anchor, &id, before.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    let (store, phase) =
+        PreparedMappingStore::recover_intent_staging(&root, &anchor, &id, before.digest()).unwrap();
+    assert_eq!(phase, CheckpointPhase::Committed);
+    assert_eq!(store.head().unwrap(), &after);
+    drop(store);
+    let store =
+        PreparedMappingStore::open_intent_staging(&root, &anchor, &id, after.digest()).unwrap();
+    assert_eq!(
+        store
+            .state()
+            .unwrap()
+            .staged_initial_intents()
+            .unwrap()
+            .len(),
+        1
+    );
+    drop(store);
+    let db = Connection::open(root.join(DATABASE_FILE_NAME)).unwrap();
+    for table in [
+        "approval_record",
+        "operation_intent",
+        "signing_job",
+        "audit_event",
+    ] {
+        let count: i64 = db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    assert!(db.execute("DELETE FROM staged_initial_intent", []).is_err());
+    // Even a coherent removal after restoring the trigger is caught by the
+    // independently retained journal, not merely by the SQL constraints.
+    let original: String = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='staged_initial_intent_delete'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    db.execute_batch(&format!(
+        "DROP TRIGGER staged_initial_intent_delete; DELETE FROM staged_initial_intent; {original};"
+    ))
+    .unwrap();
+    drop(db);
+    assert_eq!(
+        PreparedMappingStore::open_intent_staging(&root, &anchor, &id, after.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+}

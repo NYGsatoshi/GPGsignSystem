@@ -58,6 +58,10 @@ The [diagnostic approval-record increment](specs/implementation/approval-records
 checks canonical evidence, policy gates, validity and revocation linkage
 against an exact intent without granting operational approval authority.
 
+The [initial signing-intent staging increment](specs/implementation/initial-intent-staging.md)
+retains the first diagnostic approval/intent bundle in a fresh paused SQLite
+profile with independent prepared checkpoints. It does not authorize dispatch.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

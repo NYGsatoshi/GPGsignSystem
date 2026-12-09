@@ -155,7 +155,7 @@ fn hash(bytes: &[u8]) -> ContentDigest {
     ContentDigest::from_sha256(Sha256::digest(bytes).into())
 }
 
-fn check_policy(plan: &ValidatedSigningPlan, resolved: &ResolvedPolicy) -> Result<()> {
+pub(crate) fn check_policy(plan: &ValidatedSigningPlan, resolved: &ResolvedPolicy) -> Result<()> {
     let data = plan.document();
     let context = resolved.context().document();
     let policy = resolved.policy().document();
