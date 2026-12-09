@@ -19,9 +19,9 @@ use gpgsign_domain::{AuditDigest, ContentDigest, UtcSeconds, UuidId};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, InitialIntentCheckpoint, InitialRevocationCheckpoint,
-    LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint, MutationReceipt, PauseRequest,
-    RecoveryPinCheckpoint, Result, StateStore, filesystem,
+    ActorId, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint, InitialIntentCheckpoint,
+    InitialRevocationCheckpoint, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
+    MutationReceipt, PauseRequest, RecoveryPinCheckpoint, Result, StateStore, filesystem,
 };
 
 const MAX_RECORDS: u64 = 4096;
@@ -66,7 +66,10 @@ impl MappingStateCheckpoint {
         self
     }
 
-    pub(crate) fn with_revocations(mut self, revocations: Option<InitialRevocationCheckpoint>) -> Self {
+    pub(crate) fn with_revocations(
+        mut self,
+        revocations: Option<InitialRevocationCheckpoint>,
+    ) -> Self {
         self.revocations = revocations;
         self
     }

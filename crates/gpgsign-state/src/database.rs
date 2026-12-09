@@ -79,12 +79,18 @@ impl StorageProfile {
     pub(crate) fn has_pins(self) -> bool {
         matches!(
             self,
-            Self::PinStagingV4 | Self::EvidenceStagingV5 | Self::IntentStagingV6 | Self::RevocationStagingV7
+            Self::PinStagingV4
+                | Self::EvidenceStagingV5
+                | Self::IntentStagingV6
+                | Self::RevocationStagingV7
         )
     }
 
     pub(crate) fn has_evidence(self) -> bool {
-        matches!(self, Self::EvidenceStagingV5 | Self::IntentStagingV6 | Self::RevocationStagingV7)
+        matches!(
+            self,
+            Self::EvidenceStagingV5 | Self::IntentStagingV6 | Self::RevocationStagingV7
+        )
     }
 
     pub(crate) fn has_intents(self) -> bool {
@@ -512,7 +518,9 @@ pub(crate) fn validate_database(
             .has_evidence()
             .then(|| hash(MIGRATION_V5.as_bytes())),
         intent_migration_digest: profile.has_intents().then(|| hash(MIGRATION_V6.as_bytes())),
-        revocation_migration_digest: profile.has_revocations().then(|| hash(MIGRATION_V7.as_bytes())),
+        revocation_migration_digest: profile
+            .has_revocations()
+            .then(|| hash(MIGRATION_V7.as_bytes())),
         sqlite_version: rusqlite::version().to_owned(),
         sqlite_source_id,
         migration_digest: hash(MIGRATION.as_bytes()),

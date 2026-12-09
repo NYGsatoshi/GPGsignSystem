@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, ApprovalActorKind, ApprovalDecision, ApprovalGate, ApprovalProjection, ApprovalRecord,
-    ApprovalRecordContext, ApprovalRevocation, ErrorCode, IntentTarget, PlanRevocation, Result, RevocationSnapshot, mapping, staging,
+    ApprovalRecordContext, ApprovalRevocation, ErrorCode, IntentTarget, PlanRevocation, Result,
+    RevocationSnapshot, mapping, staging,
 };
 
 const MAX_RECORDS: usize = 128;
@@ -74,10 +75,16 @@ impl InitialRevocation {
     fn fields(&self) -> (&str, &ActorId, &str, UtcSeconds) {
         match self {
             Self::Approval(record) => (
-                record.approval_id.as_str(), &record.actor_id, &record.reason_code, record.revoked_at,
+                record.approval_id.as_str(),
+                &record.actor_id,
+                &record.reason_code,
+                record.revoked_at,
             ),
             Self::Plan(record) => (
-                record.signing_plan_id.as_str(), &record.actor_id, &record.reason_code, record.revoked_at,
+                record.signing_plan_id.as_str(),
+                &record.actor_id,
+                &record.reason_code,
+                record.revoked_at,
             ),
         }
     }
@@ -101,7 +108,10 @@ impl StagedInitialRevocations {
     }
 
     fn snapshot(&self) -> RevocationSnapshot<'_> {
-        RevocationSnapshot { approval: self.approval(), plan: self.plan() }
+        RevocationSnapshot {
+            approval: self.approval(),
+            plan: self.plan(),
+        }
     }
 }
 
@@ -147,7 +157,10 @@ impl StagedInitialIntent {
     /// Read again from the anchored store for updated facts. No live approval,
     /// current policy or dispatch capability can be derived from this result.
     pub fn check_snapshot_at(&self, now: UtcSeconds) -> Result<()> {
-        let revocations = self.revocations.as_ref().ok_or(ErrorCode::UnsupportedSchema)?;
+        let revocations = self
+            .revocations
+            .as_ref()
+            .ok_or(ErrorCode::UnsupportedSchema)?;
         if now < self.staged_at {
             return Err(ErrorCode::ApprovalInactive.into());
         }
@@ -166,8 +179,14 @@ impl StagedInitialIntent {
             return Err(ErrorCode::RevocationMismatch.into());
         }
         let snapshot = match revocation {
-            InitialRevocation::Approval(record) => RevocationSnapshot { approval: Some(record), plan: None },
-            InitialRevocation::Plan(record) => RevocationSnapshot { approval: None, plan: Some(record) },
+            InitialRevocation::Approval(record) => RevocationSnapshot {
+                approval: Some(record),
+                plan: None,
+            },
+            InitialRevocation::Plan(record) => RevocationSnapshot {
+                approval: None,
+                plan: Some(record),
+            },
         };
         self.approval.check_revocations(&self.plan, snapshot)
     }
@@ -459,15 +478,14 @@ fn load_revocations(
         if manifest.len() >= 2 * MAX_RECORDS {
             return Err(ErrorCode::BudgetExceeded.into());
         }
-        let plan_id = PlanId::parse(&row.get::<_, String>(0)?)
-            .map_err(|_| ErrorCode::CorruptState)?;
+        let plan_id =
+            PlanId::parse(&row.get::<_, String>(0)?).map_err(|_| ErrorCode::CorruptState)?;
         let kind: String = row.get(1)?;
         let subject: String = row.get(2)?;
-        let actor = ActorId::new(&row.get::<_, String>(3)?)
-            .map_err(|_| ErrorCode::CorruptState)?;
+        let actor = ActorId::new(&row.get::<_, String>(3)?).map_err(|_| ErrorCode::CorruptState)?;
         let reason: String = row.get(4)?;
-        let revoked_at = time(u64::try_from(row.get::<_, i64>(5)?)
-            .map_err(|_| ErrorCode::CorruptState)?)?;
+        let revoked_at =
+            time(u64::try_from(row.get::<_, i64>(5)?).map_err(|_| ErrorCode::CorruptState)?)?;
         let revocation = match kind.as_str() {
             "approval" => InitialRevocation::Approval(ApprovalRevocation {
                 approval_id: ApprovalId::parse(&subject).map_err(|_| ErrorCode::CorruptState)?,
@@ -483,11 +501,22 @@ fn load_revocations(
             }),
             _ => return Err(ErrorCode::CorruptState.into()),
         };
-        let bundle = records.iter_mut().find(|bundle| bundle.plan.document().plan_id == plan_id)
+        let bundle = records
+            .iter_mut()
+            .find(|bundle| bundle.plan.document().plan_id == plan_id)
             .ok_or(ErrorCode::CorruptState)?;
-        bundle.validate_revocation(&revocation).map_err(|_| ErrorCode::CorruptState)?;
+        bundle
+            .validate_revocation(&revocation)
+            .map_err(|_| ErrorCode::CorruptState)?;
         let (subject, actor, reason, revoked_at) = revocation.fields();
-        manifest.push(json!([plan_id, kind, subject, actor.as_str(), reason, revoked_at]));
+        manifest.push(json!([
+            plan_id,
+            kind,
+            subject,
+            actor.as_str(),
+            reason,
+            revoked_at
+        ]));
         let state = bundle.revocations.as_mut().ok_or(ErrorCode::CorruptState)?;
         let replaced = match revocation {
             InitialRevocation::Approval(record) => state.approval.replace(record).is_some(),
@@ -501,7 +530,9 @@ fn load_revocations(
     let mut digest = Sha256::new();
     digest.update(b"GPGsignSystem\0initial-revocation-staging-checkpoint\0v1\0");
     digest.update(canonical);
-    Ok(InitialRevocationCheckpoint(ContentDigest::from_sha256(digest.finalize().into())))
+    Ok(InitialRevocationCheckpoint(ContentDigest::from_sha256(
+        digest.finalize().into(),
+    )))
 }
 
 pub(crate) fn insert_revocation(
@@ -512,7 +543,10 @@ pub(crate) fn insert_revocation(
     let staged = staging::load(connection)?;
     let mapped = mapping::load(connection, &staged)?;
     let catalog = load(connection, &staged, &mapped, true)?;
-    let bundle = catalog.records.iter().find(|bundle| &bundle.plan.document().plan_id == plan_id)
+    let bundle = catalog
+        .records
+        .iter()
+        .find(|bundle| &bundle.plan.document().plan_id == plan_id)
         .ok_or(ErrorCode::NotFound)?;
     bundle.validate_revocation(revocation)?;
     let state = bundle.revocations.as_ref().ok_or(ErrorCode::CorruptState)?;
@@ -521,12 +555,23 @@ pub(crate) fn insert_revocation(
         InitialRevocation::Plan(_) => state.plan.clone().map(InitialRevocation::Plan),
     };
     if let Some(prior) = prior {
-        return if &prior == revocation { Ok(false) } else { Err(ErrorCode::IdempotencyConflict.into()) };
+        return if &prior == revocation {
+            Ok(false)
+        } else {
+            Err(ErrorCode::IdempotencyConflict.into())
+        };
     }
     let (subject, actor, reason, revoked_at) = revocation.fields();
     connection.execute(
         "INSERT INTO staged_initial_revocation VALUES (?1,?2,?3,?4,?5,?6)",
-        params![plan_id.as_str(), revocation.kind(), subject, actor.as_str(), reason, revoked_at.as_u64() as i64],
+        params![
+            plan_id.as_str(),
+            revocation.kind(),
+            subject,
+            actor.as_str(),
+            reason,
+            revoked_at.as_u64() as i64
+        ],
     )?;
     Ok(true)
 }

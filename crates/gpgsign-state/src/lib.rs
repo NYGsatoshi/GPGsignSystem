@@ -31,7 +31,10 @@ pub use error::{ErrorCode, Result, StateError};
 pub use evidence_staging::{
     EvidenceCatalogCheckpoint, StagedVerificationBatch, StagedVerifiedMapping,
 };
-pub use intent_staging::{InitialIntentCheckpoint, InitialRevocationCheckpoint, InitialRevocation, StagedInitialIntent, StagedInitialRevocations};
+pub use intent_staging::{
+    InitialIntentCheckpoint, InitialRevocation, InitialRevocationCheckpoint, StagedInitialIntent,
+    StagedInitialRevocations,
+};
 pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingReplayHistory};
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
@@ -520,7 +523,8 @@ impl StateStore {
             (None, None)
         };
         let (intents, revocations) = if profile.has_intents() {
-            let catalog = intent_staging::load(connection, &staged, &mapped, profile.has_revocations())?;
+            let catalog =
+                intent_staging::load(connection, &staged, &mapped, profile.has_revocations())?;
             (Some(catalog.checkpoint), catalog.revocation_checkpoint)
         } else {
             (None, None)
@@ -547,7 +551,12 @@ impl StateStore {
             evidence_staging::load(&self.connection, &mapped, &pins)?;
         }
         if self.profile.has_intents() {
-            intent_staging::load(&self.connection, &staged, &mapped, self.profile.has_revocations())?;
+            intent_staging::load(
+                &self.connection,
+                &staged,
+                &mapped,
+                self.profile.has_revocations(),
+            )?;
         }
         Ok(pins.records)
     }
@@ -567,7 +576,12 @@ impl StateStore {
         let pins = pin_staging::load(&transaction, &mapped)?;
         let catalog = evidence_staging::load(&transaction, &mapped, &pins)?;
         if self.profile.has_intents() {
-            intent_staging::load(&transaction, &staged, &mapped, self.profile.has_revocations())?;
+            intent_staging::load(
+                &transaction,
+                &staged,
+                &mapped,
+                self.profile.has_revocations(),
+            )?;
         }
         transaction.rollback()?;
         Ok(catalog.records)
@@ -586,7 +600,12 @@ impl StateStore {
         let mapped = mapping::load(&transaction, &staged)?;
         let pins = pin_staging::load(&transaction, &mapped)?;
         evidence_staging::load(&transaction, &mapped, &pins)?;
-        let catalog = intent_staging::load(&transaction, &staged, &mapped, self.profile.has_revocations())?;
+        let catalog = intent_staging::load(
+            &transaction,
+            &staged,
+            &mapped,
+            self.profile.has_revocations(),
+        )?;
         transaction.rollback()?;
         Ok(catalog.records)
     }
@@ -612,7 +631,12 @@ impl StateStore {
             }
         }
         if self.profile.has_intents() {
-            intent_staging::load(&self.connection, &staged, &mapped, self.profile.has_revocations())?;
+            intent_staging::load(
+                &self.connection,
+                &staged,
+                &mapped,
+                self.profile.has_revocations(),
+            )?;
         }
         Ok(mapped)
     }
@@ -634,7 +658,12 @@ impl StateStore {
         if self.profile.has_mapping() {
             let mapped = mapping::load(&self.connection, &staged)?;
             if self.profile.has_intents() {
-                intent_staging::load(&self.connection, &staged, &mapped, self.profile.has_revocations())?;
+                intent_staging::load(
+                    &self.connection,
+                    &staged,
+                    &mapped,
+                    self.profile.has_revocations(),
+                )?;
             }
             if self.profile.has_pins() {
                 let pins = pin_staging::load(&self.connection, &mapped)?;

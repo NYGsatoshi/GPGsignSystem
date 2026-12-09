@@ -17,10 +17,11 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, ApprovalRecord, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint,
-    InitialIntentCheckpoint, InitialRevocation, InitialRevocationCheckpoint, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
-    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint, RecoveryPinClaim,
-    Result, StateStore, database, database::StorageProfile, evidence_staging, filesystem,
-    intent_staging, mapping, pin_staging, staging,
+    InitialIntentCheckpoint, InitialRevocation, InitialRevocationCheckpoint, LOCK_FILE_NAME,
+    MappingCandidate, MappingCheckpoint, MappingStateCheckpoint, MutationReceipt, PauseRequest,
+    RecoveryPinCheckpoint, RecoveryPinClaim, Result, StateStore, database,
+    database::StorageProfile, evidence_staging, filesystem, intent_staging, mapping, pin_staging,
+    staging,
 };
 
 use super::{
@@ -212,7 +213,10 @@ impl TransactionCheckpoint {
             None
         };
         let revocations = if has_revocations {
-            Some(InitialRevocationCheckpoint::parse(field()?).map_err(|_| ErrorCode::CorruptState)?)
+            Some(
+                InitialRevocationCheckpoint::parse(field()?)
+                    .map_err(|_| ErrorCode::CorruptState)?,
+            )
         } else {
             None
         };
@@ -590,7 +594,6 @@ impl PreparedMappingStore {
         )
     }
 
-
     pub fn create_revocation_staging(
         state_root: impl AsRef<Path>,
         journal_root: impl AsRef<Path>,
@@ -686,7 +689,6 @@ impl PreparedMappingStore {
             StorageProfile::IntentStagingV6,
         )
     }
-
 
     pub fn open_revocation_staging(
         state_root: impl AsRef<Path>,
@@ -799,7 +801,6 @@ impl PreparedMappingStore {
             StorageProfile::IntentStagingV6,
         )
     }
-
 
     pub fn recover_revocation_staging(
         state_root: impl AsRef<Path>,
