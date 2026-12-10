@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, ApprovalActorKind, ApprovalDecision, ApprovalGate, ApprovalProjection, ApprovalRecord,
-    ApprovalRecordContext, ErrorCode, IntentTarget, Result, RevocationSnapshot, mapping, staging,
+    ApprovalRecordContext, ApprovalRevocation, ErrorCode, IntentTarget, PlanRevocation, Result,
+    RevocationSnapshot, mapping, staging,
 };
 
 const MAX_RECORDS: usize = 128;
@@ -40,6 +41,80 @@ impl InitialIntentCheckpoint {
     }
 }
 
+/// Independently anchored diagnostic revocation catalog digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitialRevocationCheckpoint(ContentDigest);
+
+impl InitialRevocationCheckpoint {
+    pub fn parse(value: &str) -> Result<Self> {
+        ContentDigest::parse(value)
+            .map(Self)
+            .map_err(|_| ErrorCode::InvalidInput.into())
+    }
+
+    pub fn digest(&self) -> &ContentDigest {
+        &self.0
+    }
+}
+
+/// Immutable typed revocation claim. Construction does not authenticate its actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InitialRevocation {
+    Approval(ApprovalRevocation),
+    Plan(PlanRevocation),
+}
+
+impl InitialRevocation {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Approval(_) => "approval",
+            Self::Plan(_) => "plan",
+        }
+    }
+
+    fn fields(&self) -> (&str, &ActorId, &str, UtcSeconds) {
+        match self {
+            Self::Approval(record) => (
+                record.approval_id.as_str(),
+                &record.actor_id,
+                &record.reason_code,
+                record.revoked_at,
+            ),
+            Self::Plan(record) => (
+                record.signing_plan_id.as_str(),
+                &record.actor_id,
+                &record.reason_code,
+                record.revoked_at,
+            ),
+        }
+    }
+}
+
+/// Snapshot of checked revocation claims at catalog read time.
+/// Neither this historical snapshot nor an empty set is dispatch authority.
+#[derive(Debug, Default)]
+pub struct StagedInitialRevocations {
+    approval: Option<ApprovalRevocation>,
+    plan: Option<PlanRevocation>,
+}
+
+impl StagedInitialRevocations {
+    pub fn approval(&self) -> Option<&ApprovalRevocation> {
+        self.approval.as_ref()
+    }
+
+    pub fn plan(&self) -> Option<&PlanRevocation> {
+        self.plan.as_ref()
+    }
+
+    fn snapshot(&self) -> RevocationSnapshot<'_> {
+        RevocationSnapshot {
+            approval: self.approval(),
+            plan: self.plan(),
+        }
+    }
+}
+
 /// Historical checked data. No current authorization or retained Git object
 /// is implied, even when the independent checkpoint matches.
 pub struct StagedInitialIntent {
@@ -47,6 +122,7 @@ pub struct StagedInitialIntent {
     approval: ApprovalRecord,
     intent: ValidatedOperationIntent,
     staged_at: UtcSeconds,
+    revocations: Option<StagedInitialRevocations>,
 }
 
 impl fmt::Debug for StagedInitialIntent {
@@ -70,6 +146,49 @@ impl StagedInitialIntent {
 
     pub fn staged_at(&self) -> UtcSeconds {
         self.staged_at
+    }
+
+    /// None means the v6 profile has no revocation catalog.
+    pub fn revocations(&self) -> Option<&StagedInitialRevocations> {
+        self.revocations.as_ref()
+    }
+
+    /// Diagnostic check of this retained snapshot at a supplied time.
+    /// Read again from the anchored store for updated facts. No live approval,
+    /// current policy or dispatch capability can be derived from this result.
+    pub fn check_snapshot_at(&self, now: UtcSeconds) -> Result<()> {
+        let revocations = self
+            .revocations
+            .as_ref()
+            .ok_or(ErrorCode::UnsupportedSchema)?;
+        if now < self.staged_at {
+            return Err(ErrorCode::ApprovalInactive.into());
+        }
+        self.approval.check_intent_at(
+            &self.intent,
+            &self.plan,
+            IntentTarget::Sign(&self.plan.document().destination_anchor_oid),
+            revocations.snapshot(),
+            now,
+        )
+    }
+
+    fn validate_revocation(&self, revocation: &InitialRevocation) -> Result<()> {
+        let (_, _, _, revoked_at) = revocation.fields();
+        if revoked_at < self.staged_at {
+            return Err(ErrorCode::RevocationMismatch.into());
+        }
+        let snapshot = match revocation {
+            InitialRevocation::Approval(record) => RevocationSnapshot {
+                approval: Some(record),
+                plan: None,
+            },
+            InitialRevocation::Plan(record) => RevocationSnapshot {
+                approval: None,
+                plan: Some(record),
+            },
+        };
+        self.approval.check_revocations(&self.plan, snapshot)
     }
 }
 
@@ -188,18 +307,21 @@ fn build(
         approval,
         intent: intent.clone(),
         staged_at,
+        revocations: None,
     })
 }
 
 pub(crate) struct Catalog {
     pub(crate) records: Vec<StagedInitialIntent>,
     pub(crate) checkpoint: InitialIntentCheckpoint,
+    pub(crate) revocation_checkpoint: Option<InitialRevocationCheckpoint>,
 }
 
 pub(crate) fn load(
     connection: &Connection,
     staged: &staging::Catalog,
     mapped: &mapping::Catalog,
+    include_revocations: bool,
 ) -> Result<Catalog> {
     let mut statement = connection.prepare(
         "SELECT plan_id,policy_id,binding_id,approval_id,job_id,intent_id,plan_digest,request_digest,plan_bytes,approval_bytes,request_bytes,staged_at FROM staged_initial_intent ORDER BY plan_id",
@@ -259,9 +381,15 @@ pub(crate) fn load(
     let mut digest = Sha256::new();
     digest.update(b"GPGsignSystem\0initial-intent-staging-checkpoint\0v1\0");
     digest.update(canonical);
+    let revocation_checkpoint = if include_revocations {
+        Some(load_revocations(connection, &mut records)?)
+    } else {
+        None
+    };
     Ok(Catalog {
         records,
         checkpoint: InitialIntentCheckpoint(ContentDigest::from_sha256(digest.finalize().into())),
+        revocation_checkpoint,
     })
 }
 
@@ -274,7 +402,9 @@ pub(crate) fn insert(
 ) -> Result<bool> {
     let staged = staging::load(connection)?;
     let mapped = mapping::load(connection, &staged)?;
-    let catalog = load(connection, &staged, &mapped)?;
+    // The surrounding prepared mutation checks the full profile, including
+    // any revocations, before and after this diagnostic replay or insert.
+    let catalog = load(connection, &staged, &mapped, false)?;
     let data = plan.document();
     let request = intent.document();
     let projection = approval.projection();
@@ -327,6 +457,120 @@ pub(crate) fn insert(
             approval.evidence_bytes(),
             intent.canonical_bytes(),
             now.as_u64() as i64,
+        ],
+    )?;
+    Ok(true)
+}
+
+fn load_revocations(
+    connection: &Connection,
+    records: &mut [StagedInitialIntent],
+) -> Result<InitialRevocationCheckpoint> {
+    for bundle in records.iter_mut() {
+        bundle.revocations = Some(StagedInitialRevocations::default());
+    }
+    let mut statement = connection.prepare(
+        "SELECT plan_id,kind,subject_id,actor_id,reason_code,revoked_at FROM staged_initial_revocation ORDER BY plan_id,kind",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut manifest = Vec::new();
+    while let Some(row) = rows.next()? {
+        if manifest.len() >= 2 * MAX_RECORDS {
+            return Err(ErrorCode::BudgetExceeded.into());
+        }
+        let plan_id =
+            PlanId::parse(&row.get::<_, String>(0)?).map_err(|_| ErrorCode::CorruptState)?;
+        let kind: String = row.get(1)?;
+        let subject: String = row.get(2)?;
+        let actor = ActorId::new(&row.get::<_, String>(3)?).map_err(|_| ErrorCode::CorruptState)?;
+        let reason: String = row.get(4)?;
+        let revoked_at =
+            time(u64::try_from(row.get::<_, i64>(5)?).map_err(|_| ErrorCode::CorruptState)?)?;
+        let revocation = match kind.as_str() {
+            "approval" => InitialRevocation::Approval(ApprovalRevocation {
+                approval_id: ApprovalId::parse(&subject).map_err(|_| ErrorCode::CorruptState)?,
+                actor_id: actor,
+                reason_code: reason,
+                revoked_at,
+            }),
+            "plan" => InitialRevocation::Plan(PlanRevocation {
+                signing_plan_id: PlanId::parse(&subject).map_err(|_| ErrorCode::CorruptState)?,
+                actor_id: actor,
+                reason_code: reason,
+                revoked_at,
+            }),
+            _ => return Err(ErrorCode::CorruptState.into()),
+        };
+        let bundle = records
+            .iter_mut()
+            .find(|bundle| bundle.plan.document().plan_id == plan_id)
+            .ok_or(ErrorCode::CorruptState)?;
+        bundle
+            .validate_revocation(&revocation)
+            .map_err(|_| ErrorCode::CorruptState)?;
+        let (subject, actor, reason, revoked_at) = revocation.fields();
+        manifest.push(json!([
+            plan_id,
+            kind,
+            subject,
+            actor.as_str(),
+            reason,
+            revoked_at
+        ]));
+        let state = bundle.revocations.as_mut().ok_or(ErrorCode::CorruptState)?;
+        let replaced = match revocation {
+            InitialRevocation::Approval(record) => state.approval.replace(record).is_some(),
+            InitialRevocation::Plan(record) => state.plan.replace(record).is_some(),
+        };
+        if replaced {
+            return Err(ErrorCode::CorruptState.into());
+        }
+    }
+    let canonical = canonicalize(&json!({"contract_version": 1, "revocations": manifest}))?;
+    let mut digest = Sha256::new();
+    digest.update(b"GPGsignSystem\0initial-revocation-staging-checkpoint\0v1\0");
+    digest.update(canonical);
+    Ok(InitialRevocationCheckpoint(ContentDigest::from_sha256(
+        digest.finalize().into(),
+    )))
+}
+
+pub(crate) fn insert_revocation(
+    connection: &Connection,
+    plan_id: &PlanId,
+    revocation: &InitialRevocation,
+) -> Result<bool> {
+    let staged = staging::load(connection)?;
+    let mapped = mapping::load(connection, &staged)?;
+    let catalog = load(connection, &staged, &mapped, true)?;
+    let bundle = catalog
+        .records
+        .iter()
+        .find(|bundle| &bundle.plan.document().plan_id == plan_id)
+        .ok_or(ErrorCode::NotFound)?;
+    bundle.validate_revocation(revocation)?;
+    let state = bundle.revocations.as_ref().ok_or(ErrorCode::CorruptState)?;
+    let prior = match revocation {
+        InitialRevocation::Approval(_) => state.approval.clone().map(InitialRevocation::Approval),
+        InitialRevocation::Plan(_) => state.plan.clone().map(InitialRevocation::Plan),
+    };
+    if let Some(prior) = prior {
+        return if &prior == revocation {
+            Ok(false)
+        } else {
+            Err(ErrorCode::IdempotencyConflict.into())
+        };
+    }
+    let (subject, actor, reason, revoked_at) = revocation.fields();
+    connection.execute(
+        "INSERT INTO staged_initial_revocation VALUES (?1,?2,?3,?4,?5,?6)",
+        params![
+            plan_id.as_str(),
+            revocation.kind(),
+            subject,
+            actor.as_str(),
+            reason,
+            revoked_at.as_u64() as i64
         ],
     )?;
     Ok(true)

@@ -1041,3 +1041,273 @@ fn v6_initial_intent_is_atomic_replayable_and_externally_anchored() {
         ErrorCode::CheckpointMismatch
     );
 }
+
+#[test]
+fn v7_revocation_retains_history_and_blocks_the_checked_snapshot() {
+    use gpgsign_domain::{ApprovalId, PlanId};
+    use gpgsign_state::{ApprovalRevocation, InitialRevocation, PlanRevocation};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let anchor = dir.path().join("journal");
+    let id = journal_id();
+    let (config, context, data) = fixture();
+    let plan = plan(data);
+    let (approval, intent) = initial_intent(&plan, &context, &config);
+    let now = plan.document().authorization.created_at;
+    let later = time(now.as_u64() + 1);
+    let plan_id = &plan.document().plan_id;
+    let fact = ApprovalRevocation {
+        approval_id: approval.projection().id.clone(),
+        actor_id: ActorId::new("synthetic-revoker").unwrap(),
+        reason_code: "USER_REVOKED".to_owned(),
+        revoked_at: later,
+    };
+    let revoke = InitialRevocation::Approval(fact.clone());
+    let mut store = PreparedMappingStore::create_revocation_staging(&root, &anchor, &id).unwrap();
+    assert_eq!(store.state().unwrap().runtime().storage_version(), 7);
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .runtime()
+            .revocation_migration_digest()
+            .is_some()
+    );
+    let genesis = store.head().unwrap().clone();
+    assert!(genesis.state().revocations().is_some());
+    assert!(
+        store
+            .stage_initial_revocation(genesis.digest(), plan_id, &revoke)
+            .is_err()
+    );
+    assert_eq!(store.head().unwrap(), &genesis);
+    store.stage_configuration(&config, time(1)).unwrap();
+    store.stage_resolution(&context, time(2)).unwrap();
+    let head = store.head().unwrap().digest().clone();
+    store
+        .stage_initial_intent(&head, &plan, &approval, &intent, now)
+        .unwrap();
+    let before = store.head().unwrap().clone();
+    assert_eq!(before.state().revocations(), genesis.state().revocations());
+    let records = store.state().unwrap().staged_initial_intents().unwrap();
+    records[0].check_snapshot_at(now).unwrap();
+    let wrong_plan = PlanId::parse("00000000-0000-4000-8000-000000000999").unwrap();
+    assert_eq!(
+        store
+            .stage_initial_revocation(before.digest(), &wrong_plan, &revoke)
+            .unwrap_err()
+            .code(),
+        ErrorCode::NotFound
+    );
+    let mut bad = fact.clone();
+    bad.approval_id = ApprovalId::parse("00000000-0000-4000-8000-000000000999").unwrap();
+    assert_eq!(
+        store
+            .stage_initial_revocation(before.digest(), plan_id, &InitialRevocation::Approval(bad))
+            .unwrap_err()
+            .code(),
+        ErrorCode::RevocationMismatch
+    );
+    let mut bad = fact.clone();
+    bad.revoked_at = time(now.as_u64() - 1);
+    assert!(
+        store
+            .stage_initial_revocation(before.digest(), plan_id, &InitialRevocation::Approval(bad))
+            .is_err()
+    );
+    let mut bad = fact.clone();
+    bad.reason_code = "invalid reason".to_owned();
+    assert!(
+        store
+            .stage_initial_revocation(before.digest(), plan_id, &InitialRevocation::Approval(bad))
+            .is_err()
+    );
+    assert_eq!(store.head().unwrap(), &before);
+    assert!(
+        store
+            .stage_initial_revocation(before.digest(), plan_id, &revoke)
+            .unwrap()
+    );
+    let revoked = store.head().unwrap().clone();
+    assert_ne!(revoked.state().revocations(), before.state().revocations());
+    assert_eq!(revoked.state().intents(), before.state().intents());
+    assert_eq!(revoked.state().mapping(), before.state().mapping());
+    assert_eq!(revoked.state().audit(), before.state().audit());
+    assert_eq!(
+        store
+            .stage_initial_revocation(before.digest(), plan_id, &revoke)
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+    assert!(
+        !store
+            .stage_initial_revocation(revoked.digest(), plan_id, &revoke)
+            .unwrap()
+    );
+    let mut changed = fact.clone();
+    changed.reason_code = "POLICY_CHANGED".to_owned();
+    assert_eq!(
+        store
+            .stage_initial_revocation(
+                revoked.digest(),
+                plan_id,
+                &InitialRevocation::Approval(changed)
+            )
+            .unwrap_err()
+            .code(),
+        ErrorCode::IdempotencyConflict
+    );
+    assert!(
+        !store
+            .stage_initial_intent(revoked.digest(), &plan, &approval, &intent, later)
+            .unwrap()
+    );
+    let records = store.state().unwrap().staged_initial_intents().unwrap();
+    assert_eq!(records[0].revocations().unwrap().approval(), Some(&fact));
+    // A clock regression cannot make a retained revocation disappear.
+    assert_eq!(
+        records[0].check_snapshot_at(now).unwrap_err().code(),
+        ErrorCode::ApprovalInactive
+    );
+    assert_eq!(
+        records[0].check_snapshot_at(later).unwrap_err().code(),
+        ErrorCode::ApprovalInactive
+    );
+    let plan_fact = PlanRevocation {
+        signing_plan_id: plan_id.clone(),
+        actor_id: fact.actor_id.clone(),
+        reason_code: "POLICY_CHANGED".to_owned(),
+        revoked_at: later,
+    };
+    assert!(
+        store
+            .stage_initial_revocation(
+                revoked.digest(),
+                plan_id,
+                &InitialRevocation::Plan(plan_fact.clone())
+            )
+            .unwrap()
+    );
+    let after = store.head().unwrap().clone();
+    drop(store);
+    assert_eq!(
+        PreparedMappingStore::open_intent_staging(&root, &anchor, &id, after.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::UnsupportedSchema
+    );
+    let (store, phase) =
+        PreparedMappingStore::recover_revocation_staging(&root, &anchor, &id, revoked.digest())
+            .unwrap();
+    assert_eq!(phase, CheckpointPhase::Committed);
+    assert_eq!(store.head().unwrap(), &after);
+    drop(store);
+    let store =
+        PreparedMappingStore::open_revocation_staging(&root, &anchor, &id, after.digest()).unwrap();
+    let records = store.state().unwrap().staged_initial_intents().unwrap();
+    assert_eq!(records[0].revocations().unwrap().approval(), Some(&fact));
+    assert_eq!(records[0].revocations().unwrap().plan(), Some(&plan_fact));
+    assert_eq!(
+        records[0].check_snapshot_at(now).unwrap_err().code(),
+        ErrorCode::ApprovalInactive
+    );
+    assert_eq!(
+        records[0].approval().evidence_bytes(),
+        approval.evidence_bytes()
+    );
+    assert_eq!(
+        records[0].intent().canonical_bytes(),
+        intent.canonical_bytes()
+    );
+    assert!(store.state().unwrap().control().unwrap().paused());
+    drop(store);
+    let db = Connection::open(root.join(DATABASE_FILE_NAME)).unwrap();
+    for table in [
+        "approval_record",
+        "approval_revocation",
+        "plan_revocation",
+        "operation_intent",
+        "audit_event",
+    ] {
+        let count: i64 = db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    assert!(
+        db.execute("DELETE FROM staged_initial_revocation", [])
+            .is_err()
+    );
+    assert!(
+        db.execute(
+            "UPDATE staged_initial_revocation SET reason_code='REPLACED'",
+            []
+        )
+        .is_err()
+    );
+    let original: String = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='staged_initial_revocation_delete'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    db.execute_batch(&format!("DROP TRIGGER staged_initial_revocation_delete; DELETE FROM staged_initial_revocation WHERE kind='approval'; {original};")).unwrap();
+    drop(db);
+    assert_eq!(
+        PreparedMappingStore::open_revocation_staging(&root, &anchor, &id, after.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::CheckpointMismatch
+    );
+}
+
+#[test]
+fn v6_cannot_report_a_checked_revocation_snapshot() {
+    use gpgsign_state::{InitialRevocation, PlanRevocation};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let anchor = dir.path().join("journal");
+    let id = journal_id();
+    let (config, context, data) = fixture();
+    let plan = plan(data);
+    let (approval, intent) = initial_intent(&plan, &context, &config);
+    let now = plan.document().authorization.created_at;
+    let mut store = PreparedMappingStore::create_intent_staging(&root, &anchor, &id).unwrap();
+    store.stage_configuration(&config, time(1)).unwrap();
+    store.stage_resolution(&context, time(2)).unwrap();
+    let head = store.head().unwrap().digest().clone();
+    store
+        .stage_initial_intent(&head, &plan, &approval, &intent, now)
+        .unwrap();
+    let before = store.head().unwrap().clone();
+    let records = store.state().unwrap().staged_initial_intents().unwrap();
+    assert!(records[0].revocations().is_none());
+    assert_eq!(
+        records[0].check_snapshot_at(now).unwrap_err().code(),
+        ErrorCode::UnsupportedSchema
+    );
+    let fact = InitialRevocation::Plan(PlanRevocation {
+        signing_plan_id: plan.document().plan_id.clone(),
+        actor_id: ActorId::new("synthetic-revoker").unwrap(),
+        reason_code: "USER_REVOKED".to_owned(),
+        revoked_at: now,
+    });
+    assert_eq!(
+        store
+            .stage_initial_revocation(before.digest(), &plan.document().plan_id, &fact)
+            .unwrap_err()
+            .code(),
+        ErrorCode::UnsupportedSchema
+    );
+    drop(store);
+    assert_eq!(
+        PreparedMappingStore::open_revocation_staging(&root, &anchor, &id, before.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::UnsupportedSchema
+    );
+}

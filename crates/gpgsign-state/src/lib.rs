@@ -31,7 +31,10 @@ pub use error::{ErrorCode, Result, StateError};
 pub use evidence_staging::{
     EvidenceCatalogCheckpoint, StagedVerificationBatch, StagedVerifiedMapping,
 };
-pub use intent_staging::{InitialIntentCheckpoint, StagedInitialIntent};
+pub use intent_staging::{
+    InitialIntentCheckpoint, InitialRevocation, InitialRevocationCheckpoint, StagedInitialIntent,
+    StagedInitialRevocations,
+};
 pub use mapping::{MappingCandidate, MappingCheckpoint, MappingRecipe, MappingReplayHistory};
 pub use model::{
     ActorId, AuditCheckpoint, ControlSnapshot, MutationReceipt, PauseRequest, RuntimeReport,
@@ -112,6 +115,9 @@ impl StateStore {
         }
         if profile.has_intents() {
             database::initialize_intents(&connection)?;
+        }
+        if profile.has_revocations() {
+            database::initialize_revocations(&connection)?;
         }
         let runtime = database::validate_database(&connection, profile)?;
         Self::check_catalogs(&connection, profile, None, None)?;
@@ -231,7 +237,7 @@ impl StateStore {
                     return Err(ErrorCode::CheckpointMismatch.into());
                 }
                 if profile.has_intents() {
-                    intent_staging::load(connection, &catalog, &mapped)?;
+                    intent_staging::load(connection, &catalog, &mapped, profile.has_revocations())?;
                 }
                 if profile.has_pins() {
                     let pins = pin_staging::load(connection, &mapped)?;
@@ -516,15 +522,18 @@ impl StateStore {
         } else {
             (None, None)
         };
-        let intents = if profile.has_intents() {
-            Some(intent_staging::load(connection, &staged, &mapped)?.checkpoint)
+        let (intents, revocations) = if profile.has_intents() {
+            let catalog =
+                intent_staging::load(connection, &staged, &mapped, profile.has_revocations())?;
+            (Some(catalog.checkpoint), catalog.revocation_checkpoint)
         } else {
-            None
+            (None, None)
         };
         Ok(MappingStateCheckpoint::new(audit, mapped.checkpoint)
             .with_pins(pins)
             .with_evidence(evidence)
-            .with_intents(intents))
+            .with_intents(intents)
+            .with_revocations(revocations))
     }
 
     /// All persisted non-authorizing pin claims in one checked v4 catalog.
@@ -542,7 +551,12 @@ impl StateStore {
             evidence_staging::load(&self.connection, &mapped, &pins)?;
         }
         if self.profile.has_intents() {
-            intent_staging::load(&self.connection, &staged, &mapped)?;
+            intent_staging::load(
+                &self.connection,
+                &staged,
+                &mapped,
+                self.profile.has_revocations(),
+            )?;
         }
         Ok(pins.records)
     }
@@ -562,7 +576,12 @@ impl StateStore {
         let pins = pin_staging::load(&transaction, &mapped)?;
         let catalog = evidence_staging::load(&transaction, &mapped, &pins)?;
         if self.profile.has_intents() {
-            intent_staging::load(&transaction, &staged, &mapped)?;
+            intent_staging::load(
+                &transaction,
+                &staged,
+                &mapped,
+                self.profile.has_revocations(),
+            )?;
         }
         transaction.rollback()?;
         Ok(catalog.records)
@@ -581,7 +600,12 @@ impl StateStore {
         let mapped = mapping::load(&transaction, &staged)?;
         let pins = pin_staging::load(&transaction, &mapped)?;
         evidence_staging::load(&transaction, &mapped, &pins)?;
-        let catalog = intent_staging::load(&transaction, &staged, &mapped)?;
+        let catalog = intent_staging::load(
+            &transaction,
+            &staged,
+            &mapped,
+            self.profile.has_revocations(),
+        )?;
         transaction.rollback()?;
         Ok(catalog.records)
     }
@@ -607,7 +631,12 @@ impl StateStore {
             }
         }
         if self.profile.has_intents() {
-            intent_staging::load(&self.connection, &staged, &mapped)?;
+            intent_staging::load(
+                &self.connection,
+                &staged,
+                &mapped,
+                self.profile.has_revocations(),
+            )?;
         }
         Ok(mapped)
     }
@@ -629,7 +658,12 @@ impl StateStore {
         if self.profile.has_mapping() {
             let mapped = mapping::load(&self.connection, &staged)?;
             if self.profile.has_intents() {
-                intent_staging::load(&self.connection, &staged, &mapped)?;
+                intent_staging::load(
+                    &self.connection,
+                    &staged,
+                    &mapped,
+                    self.profile.has_revocations(),
+                )?;
             }
             if self.profile.has_pins() {
                 let pins = pin_staging::load(&self.connection, &mapped)?;

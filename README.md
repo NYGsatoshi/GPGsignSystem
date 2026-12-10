@@ -62,6 +62,10 @@ The [initial signing-intent staging increment](specs/implementation/initial-inte
 retains the first diagnostic approval/intent bundle in a fresh paused SQLite
 profile with independent prepared checkpoints. It does not authorize dispatch.
 
+The [initial-intent revocation increment](specs/implementation/initial-revocation-staging.md)
+adds immutable diagnostic approval/plan revocations and independently anchored
+historical denial checks without enabling live authority.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

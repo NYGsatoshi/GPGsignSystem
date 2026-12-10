@@ -11,16 +11,17 @@ use std::{
 
 use gpgsign_config::{ValidatedConfiguration, ValidatedResolutionContext};
 use gpgsign_contracts::{ValidatedOperationIntent, ValidatedSigningPlan};
-use gpgsign_domain::{AuditDigest, BindingId, ContentDigest, UtcSeconds, UuidId};
+use gpgsign_domain::{AuditDigest, BindingId, ContentDigest, PlanId, UtcSeconds, UuidId};
 use rusqlite::{Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::{
     ActorId, ApprovalRecord, AuditCheckpoint, ErrorCode, EvidenceCatalogCheckpoint,
-    InitialIntentCheckpoint, LOCK_FILE_NAME, MappingCandidate, MappingCheckpoint,
-    MappingStateCheckpoint, MutationReceipt, PauseRequest, RecoveryPinCheckpoint, RecoveryPinClaim,
-    Result, StateStore, database, database::StorageProfile, evidence_staging, filesystem,
-    intent_staging, mapping, pin_staging, staging,
+    InitialIntentCheckpoint, InitialRevocation, InitialRevocationCheckpoint, LOCK_FILE_NAME,
+    MappingCandidate, MappingCheckpoint, MappingStateCheckpoint, MutationReceipt, PauseRequest,
+    RecoveryPinCheckpoint, RecoveryPinClaim, Result, StateStore, database,
+    database::StorageProfile, evidence_staging, filesystem, intent_staging, mapping, pin_staging,
+    staging,
 };
 
 use super::{
@@ -34,6 +35,7 @@ const MARKER: &str = "GPGsignSystem prepared checkpoint journal v1";
 const PIN_MARKER: &str = "GPGsignSystem prepared checkpoint journal v2";
 const EVIDENCE_MARKER: &str = "GPGsignSystem prepared checkpoint journal v3";
 const INTENT_MARKER: &str = "GPGsignSystem prepared checkpoint journal v4";
+const REVOCATION_MARKER: &str = "GPGsignSystem prepared checkpoint journal v5";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckpointPhase {
@@ -113,7 +115,9 @@ impl TransactionCheckpoint {
             digest: zero(),
         };
         let mut hash = Sha256::new();
-        if record.state.intents().is_some() {
+        if record.state.revocations().is_some() {
+            hash.update(b"GPGsignSystem\0prepared-checkpoint\0v5\0");
+        } else if record.state.intents().is_some() {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v4\0");
         } else if record.state.evidence().is_some() {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v3\0");
@@ -128,7 +132,9 @@ impl TransactionCheckpoint {
     }
 
     fn payload(&self) -> String {
-        let marker = if self.state.intents().is_some() {
+        let marker = if self.state.revocations().is_some() {
+            REVOCATION_MARKER
+        } else if self.state.intents().is_some() {
             INTENT_MARKER
         } else if self.state.evidence().is_some() {
             EVIDENCE_MARKER
@@ -159,6 +165,10 @@ impl TransactionCheckpoint {
             payload.push_str(intents.digest().as_str());
             payload.push('\n');
         }
+        if let Some(revocations) = self.state.revocations() {
+            payload.push_str(revocations.digest().as_str());
+            payload.push('\n');
+        }
         payload
     }
 
@@ -170,11 +180,12 @@ impl TransactionCheckpoint {
         let text = std::str::from_utf8(bytes).map_err(|_| ErrorCode::CorruptState)?;
         let mut fields = text.split_terminator('\n');
         let mut field = || fields.next().ok_or(ErrorCode::CorruptState);
-        let (has_pins, has_evidence, has_intents) = match field()? {
-            MARKER => (false, false, false),
-            PIN_MARKER => (true, false, false),
-            EVIDENCE_MARKER => (true, true, false),
-            INTENT_MARKER => (true, true, true),
+        let (has_pins, has_evidence, has_intents, has_revocations) = match field()? {
+            MARKER => (false, false, false, false),
+            PIN_MARKER => (true, false, false, false),
+            EVIDENCE_MARKER => (true, true, false, false),
+            INTENT_MARKER => (true, true, true, false),
+            REVOCATION_MARKER => (true, true, true, true),
             _ => return Err(ErrorCode::CorruptState.into()),
         };
         let id = UuidId::parse(field()?).map_err(|_| ErrorCode::CorruptState)?;
@@ -201,6 +212,14 @@ impl TransactionCheckpoint {
         } else {
             None
         };
+        let revocations = if has_revocations {
+            Some(
+                InitialRevocationCheckpoint::parse(field()?)
+                    .map_err(|_| ErrorCode::CorruptState)?,
+            )
+        } else {
+            None
+        };
         let record = Self::new(
             &id,
             sequence,
@@ -209,7 +228,8 @@ impl TransactionCheckpoint {
             MappingStateCheckpoint::new(audit, mapping)
                 .with_pins(pins)
                 .with_evidence(evidence)
-                .with_intents(intents),
+                .with_intents(intents)
+                .with_revocations(revocations),
         );
         // Re-encode the complete payload AND checksum; no trailing or
         // alternate representations can be admitted.
@@ -574,6 +594,19 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn create_revocation_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+    ) -> Result<Self> {
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::RevocationStagingV7,
+        )
+    }
+
     fn create_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -657,6 +690,21 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn open_revocation_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected: &ContentDigest,
+    ) -> Result<Self> {
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            Some(expected),
+            StorageProfile::RevocationStagingV7,
+        )
+    }
+
     fn open_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -669,6 +717,7 @@ impl PreparedMappingStore {
         if journal.last().state().pins().is_some() != profile.has_pins()
             || journal.last().state().evidence().is_some() != profile.has_evidence()
             || journal.last().state().intents().is_some() != profile.has_intents()
+            || journal.last().state().revocations().is_some() != profile.has_revocations()
         {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
@@ -753,6 +802,21 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn recover_revocation_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected_before: &ContentDigest,
+    ) -> Result<(Self, CheckpointPhase)> {
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::RevocationStagingV7,
+        )
+    }
+
     fn recover_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -765,6 +829,7 @@ impl PreparedMappingStore {
         if journal.last().state().pins().is_some() != profile.has_pins()
             || journal.last().state().evidence().is_some() != profile.has_evidence()
             || journal.last().state().intents().is_some() != profile.has_intents()
+            || journal.last().state().revocations().is_some() != profile.has_revocations()
         {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
@@ -1002,6 +1067,25 @@ impl PreparedMappingStore {
         }
         self.apply(|connection| {
             let changed = intent_staging::insert(connection, plan, approval, intent, now)?;
+            Ok((changed, changed))
+        })
+    }
+
+    /// Append a diagnostic revocation; no authenticated actor is established.
+    pub fn stage_initial_revocation(
+        &mut self,
+        expected_head: &ContentDigest,
+        plan_id: &PlanId,
+        revocation: &InitialRevocation,
+    ) -> Result<bool> {
+        if !self.state.profile.has_revocations() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        if self.head()?.digest() != expected_head {
+            return Err(ErrorCode::CheckpointMismatch.into());
+        }
+        self.apply(|connection| {
+            let changed = intent_staging::insert_revocation(connection, plan_id, revocation)?;
             Ok((changed, changed))
         })
     }
