@@ -3,14 +3,20 @@
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::{fs::{DirBuilderExt, PermissionsExt, symlink}, net::UnixStream},
+    os::unix::{
+        fs::{DirBuilderExt, PermissionsExt, symlink},
+        net::UnixStream,
+    },
     path::Path,
     thread,
     time::Duration,
 };
 
 use gpgsign_domain::OperationId;
-use gpgsign_state::{ActorId, ErrorCode, StateStore, owner_control::{MAX_FRAME_BYTES, OwnerControlServer, SOCKET_NAME}};
+use gpgsign_state::{
+    ActorId, ErrorCode, StateStore,
+    owner_control::{MAX_FRAME_BYTES, OwnerControlServer, SOCKET_NAME},
+};
 use serde_json::{Value, json};
 
 fn private_dir(path: &Path) {
@@ -23,14 +29,20 @@ fn id(n: u32) -> String {
 
 fn connect(root: &Path) -> UnixStream {
     let stream = UnixStream::connect(root.join(SOCKET_NAME)).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
-    stream.set_write_timeout(Some(Duration::from_secs(15))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
     stream
 }
 
 fn send(stream: &mut UnixStream, value: &Value) {
     let bytes = serde_json::to_vec(value).unwrap();
-    stream.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();
+    stream
+        .write_all(&(bytes.len() as u32).to_be_bytes())
+        .unwrap();
     stream.write_all(&bytes).unwrap();
 }
 
@@ -58,7 +70,10 @@ fn hello(stream: &mut UnixStream, number: u32) -> String {
     assert_eq!(response["type"], "success");
     assert_eq!(response["request_id"], id(number));
     assert_eq!(response["result"]["kind"], "hello");
-    assert_eq!(response["result"]["manual_authorization_boundary"], "trusted_user_session");
+    assert_eq!(
+        response["result"]["manual_authorization_boundary"],
+        "trusted_user_session"
+    );
     assert_eq!(response["result"]["session_id"], response["session_id"]);
     response["session_id"].as_str().unwrap().to_owned()
 }
@@ -103,7 +118,10 @@ fn linux_owner_control_persists_os_actor_pause_and_replay() {
     let response = receive(&mut first);
     assert_eq!(response["result"]["worker_state"], "paused");
     assert_eq!(response["result"]["state_revision"], 0);
-    send(&mut first, &pause(&session, 3, 500, 0, "synthetic maintenance"));
+    send(
+        &mut first,
+        &pause(&session, 3, 500, 0, "synthetic maintenance"),
+    );
     let original = receive(&mut first);
     assert_eq!(original["result"]["state_revision"], 1);
     send(&mut first, &pause(&session, 4, 501, 0, "stale"));
@@ -116,12 +134,18 @@ fn linux_owner_control_persists_os_actor_pause_and_replay() {
     let new_session = hello(&mut second, 1);
     assert_ne!(new_session, session);
     assert_ne!(new_session, instance.as_str());
-    send(&mut second, &pause(&new_session, 2, 500, 0, "synthetic maintenance"));
+    send(
+        &mut second,
+        &pause(&new_session, 2, 500, 0, "synthetic maintenance"),
+    );
     let replay = receive(&mut second);
     assert_eq!(replay["result"], original["result"]);
     assert_eq!(replay["session_id"], new_session);
     send(&mut second, &pause(&new_session, 3, 500, 0, "different"));
-    assert_eq!(receive(&mut second)["error"]["code"], "IDEMPOTENCY_CONFLICT");
+    assert_eq!(
+        receive(&mut second)["error"]["code"],
+        "IDEMPOTENCY_CONFLICT"
+    );
     send(&mut second, &receipt(&new_session, 4, 500));
     assert_eq!(receive(&mut second)["result"], original["result"]);
     send(&mut second, &receipt(&new_session, 5, 999));
@@ -135,8 +159,21 @@ fn linux_owner_control_persists_os_actor_pause_and_replay() {
     let reopened = StateStore::open(&state_path, Some(&anchor)).unwrap();
     let actor = ActorId::new(&format!("unix-uid:{}", rustix::process::geteuid().as_raw())).unwrap();
     let operation = OperationId::parse(&id(500)).unwrap();
-    assert_eq!(reopened.receipt(&actor, &operation).unwrap().unwrap().state_revision().as_u64(), 1);
-    assert!(reopened.receipt(&ActorId::new("not-an-actor").unwrap(), &operation).unwrap().is_none());
+    assert_eq!(
+        reopened
+            .receipt(&actor, &operation)
+            .unwrap()
+            .unwrap()
+            .state_revision()
+            .as_u64(),
+        1
+    );
+    assert!(
+        reopened
+            .receipt(&ActorId::new("not-an-actor").unwrap(), &operation)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -159,7 +196,9 @@ fn linux_owner_control_rejects_forged_and_unavailable_requests_without_mutation(
             send(&mut stream, &status(&id(99), 1));
         } else if scenario == 1 {
             let body = br#"{"version":1,"version":1,"type":"request"}"#;
-            stream.write_all(&(body.len() as u32).to_be_bytes()).unwrap();
+            stream
+                .write_all(&(body.len() as u32).to_be_bytes())
+                .unwrap();
             stream.write_all(body).unwrap();
         } else {
             let session = hello(&mut stream, 1);
@@ -187,13 +226,19 @@ fn linux_owner_control_rejects_insecure_and_existing_endpoints() {
     private_dir(&root);
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     let state = StateStore::create(dir.path().join("state")).unwrap();
-    assert_eq!(OwnerControlServer::bind(&root, state).err().unwrap().code(), ErrorCode::UnsafePath);
+    assert_eq!(
+        OwnerControlServer::bind(&root, state).err().unwrap().code(),
+        ErrorCode::UnsafePath
+    );
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     let target = dir.path().join("unrelated");
     fs::write(&target, b"unchanged").unwrap();
     symlink(&target, root.join(SOCKET_NAME)).unwrap();
     let state = StateStore::open(dir.path().join("state"), None).unwrap();
-    assert_eq!(OwnerControlServer::bind(&root, state).err().unwrap().code(), ErrorCode::AlreadyExists);
+    assert_eq!(
+        OwnerControlServer::bind(&root, state).err().unwrap().code(),
+        ErrorCode::AlreadyExists
+    );
     assert_eq!(fs::read(&target).unwrap(), b"unchanged");
     fs::remove_file(root.join(SOCKET_NAME)).unwrap();
     let state = StateStore::open(dir.path().join("state"), None).unwrap();

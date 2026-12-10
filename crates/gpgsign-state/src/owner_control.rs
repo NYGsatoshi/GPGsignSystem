@@ -37,7 +37,10 @@ struct FileIdentity {
 
 impl FileIdentity {
     fn of(metadata: &fs::Metadata) -> Self {
-        Self { device: metadata.dev(), inode: metadata.ino() }
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
     }
 }
 
@@ -57,9 +60,7 @@ fn runtime_identity(root: &Path, owner: u32) -> Result<FileIdentity> {
     // itself must be exact 0700 and must not be a symlink.
     for ancestor in root.ancestors() {
         let metadata = fs::symlink_metadata(ancestor)?;
-        if metadata.mode() & 0o022 != 0
-            && !(metadata.uid() == 0 && metadata.mode() & 0o1000 != 0)
-        {
+        if metadata.mode() & 0o022 != 0 && !(metadata.uid() == 0 && metadata.mode() & 0o1000 != 0) {
             return Err(ErrorCode::PermissionDenied.into());
         }
     }
@@ -83,8 +84,8 @@ fn socket_identity(path: &Path, owner: u32) -> Result<FileIdentity> {
 }
 
 fn peer_actor(stream: &UnixStream, owner: u32) -> Result<ActorId> {
-    let credentials = rustix::net::sockopt::socket_peercred(stream)
-        .map_err(|_| ErrorCode::PermissionDenied)?;
+    let credentials =
+        rustix::net::sockopt::socket_peercred(stream).map_err(|_| ErrorCode::PermissionDenied)?;
     if credentials.uid.as_raw() != owner {
         return Err(ErrorCode::PermissionDenied.into());
     }
@@ -109,8 +110,10 @@ fn random_id() -> Result<UuidId> {
 }
 
 fn clock() -> Result<UtcSeconds> {
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map_err(|_| ErrorCode::UnsupportedState)?.as_secs();
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| ErrorCode::UnsupportedState)?
+        .as_secs();
     UtcSeconds::new(seconds).map_err(|_| ErrorCode::UnsupportedState.into())
 }
 
@@ -136,7 +139,11 @@ fn read_some(stream: &mut UnixStream, bytes: &mut [u8], deadline: Instant) -> Re
     }
 }
 
-fn read_exact_until(stream: &mut UnixStream, mut bytes: &mut [u8], deadline: Instant) -> Result<()> {
+fn read_exact_until(
+    stream: &mut UnixStream,
+    mut bytes: &mut [u8],
+    deadline: Instant,
+) -> Result<()> {
     while !bytes.is_empty() {
         let count = read_some(stream, bytes, deadline)?;
         if count == 0 {
@@ -255,7 +262,14 @@ enum Request {
 }
 
 fn parse_control(value: &Value) -> Result<Request> {
-    let fields = ["version", "type", "request_id", "method", "params", "session_id"];
+    let fields = [
+        "version",
+        "type",
+        "request_id",
+        "method",
+        "params",
+        "session_id",
+    ];
     let params = &value["params"];
     match text(value, "method")? {
         "status.get" => {
@@ -266,23 +280,42 @@ fn parse_control(value: &Value) -> Result<Request> {
         "operation.get" => {
             exact_fields(value, &fields)?;
             exact_fields(params, &["operation_id"])?;
-            Ok(Request::Receipt(OperationId::parse(text(params, "operation_id")?)
-                .map_err(|_| ErrorCode::InvalidInput)?))
+            Ok(Request::Receipt(
+                OperationId::parse(text(params, "operation_id")?)
+                    .map_err(|_| ErrorCode::InvalidInput)?,
+            ))
         }
         "service.pause" => {
-            exact_fields(value, &[
-                "version", "type", "request_id", "method", "params", "session_id",
-                "operation_id", "expected_state_revision",
-            ])?;
+            exact_fields(
+                value,
+                &[
+                    "version",
+                    "type",
+                    "request_id",
+                    "method",
+                    "params",
+                    "session_id",
+                    "operation_id",
+                    "expected_state_revision",
+                ],
+            )?;
             exact_fields(params, &["scope", "reason"])?;
             if params["scope"].as_str() != Some("all") {
                 return Err(ErrorCode::InvalidInput.into());
             }
             let operation = OperationId::parse(text(value, "operation_id")?)
                 .map_err(|_| ErrorCode::InvalidInput)?;
-            let revision = RowVersion::new(value["expected_state_revision"].as_u64()
-                .ok_or(ErrorCode::InvalidInput)?).map_err(|_| ErrorCode::InvalidInput)?;
-            Ok(Request::Pause(PauseRequest::new(operation, revision, text(params, "reason")?)?))
+            let revision = RowVersion::new(
+                value["expected_state_revision"]
+                    .as_u64()
+                    .ok_or(ErrorCode::InvalidInput)?,
+            )
+            .map_err(|_| ErrorCode::InvalidInput)?;
+            Ok(Request::Pause(PauseRequest::new(
+                operation,
+                revision,
+                text(params, "reason")?,
+            )?))
         }
         // The remaining v1 methods, including resume and approval, are
         // intentionally unavailable in this implementation. Fail closed.
@@ -335,7 +368,14 @@ impl OwnerControlServer {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         let socket_identity = socket_identity(&path, owner)?;
         Ok(Self {
-            state, listener, root, path, owner, root_identity, socket_identity, instance,
+            state,
+            listener,
+            root,
+            path,
+            owner,
+            root_identity,
+            socket_identity,
+            instance,
             sessions: BTreeSet::new(),
         })
     }
@@ -384,10 +424,16 @@ impl OwnerControlServer {
             .ok_or(ErrorCode::InvalidInput)?;
         let request = request_id(&hello)?;
         if hello["version"].as_u64() != Some(1) {
-            write_frame(&mut stream, &failure(&request, None, "UNSUPPORTED_VERSION", false))?;
+            write_frame(
+                &mut stream,
+                &failure(&request, None, "UNSUPPORTED_VERSION", false),
+            )?;
             return Err(ErrorCode::InvalidInput.into());
         }
-        exact_fields(&hello, &["version", "type", "request_id", "method", "params"])?;
+        exact_fields(
+            &hello,
+            &["version", "type", "request_id", "method", "params"],
+        )?;
         if hello["method"].as_str() != Some("hello") {
             return Err(ErrorCode::InvalidInput.into());
         }
@@ -398,11 +444,18 @@ impl OwnerControlServer {
         let session = self.new_session()?;
         let mut seen = BTreeSet::new();
         seen.insert(request.clone());
-        write_frame(&mut stream, &success(&request, &session, json!({
-            "kind":"hello","session_id":session,"instance_id":self.instance,
-            "protocol_version":1,"max_frame_bytes":MAX_FRAME_BYTES,
-            "manual_authorization_boundary":"trusted_user_session"
-        })))?;
+        write_frame(
+            &mut stream,
+            &success(
+                &request,
+                &session,
+                json!({
+                    "kind":"hello","session_id":session,"instance_id":self.instance,
+                    "protocol_version":1,"max_frame_bytes":MAX_FRAME_BYTES,
+                    "manual_authorization_boundary":"trusted_user_session"
+                }),
+            ),
+        )?;
 
         for _ in 0..MAX_REQUESTS {
             let Some(value) = read_frame(&mut stream, Instant::now() + IDLE_TIMEOUT)? else {
@@ -413,7 +466,10 @@ impl OwnerControlServer {
                 return Err(ErrorCode::InvalidInput.into());
             }
             if value["version"].as_u64() != Some(1) {
-                write_frame(&mut stream, &failure(&request, Some(&session), "UNSUPPORTED_VERSION", false))?;
+                write_frame(
+                    &mut stream,
+                    &failure(&request, Some(&session), "UNSUPPORTED_VERSION", false),
+                )?;
                 return Err(ErrorCode::InvalidInput.into());
             }
             let control = parse_control(&value)?;
@@ -449,7 +505,10 @@ impl OwnerControlServer {
                 }))
             }
             Request::Receipt(operation) => {
-                let receipt = self.state.receipt(actor, &operation)?.ok_or(ErrorCode::NotFound)?;
+                let receipt = self
+                    .state
+                    .receipt(actor, &operation)?
+                    .ok_or(ErrorCode::NotFound)?;
                 Ok(parse_strict(receipt.canonical_response())?)
             }
             Request::Pause(request) => {
@@ -478,7 +537,10 @@ mod tests {
         let owner = owner_uid().unwrap();
         let actor = peer_actor(&left, owner).unwrap();
         assert_eq!(actor.as_str(), format!("unix-uid:{owner}"));
-        assert_eq!(peer_actor(&right, owner ^ 1).unwrap_err().code(), ErrorCode::PermissionDenied);
+        assert_eq!(
+            peer_actor(&right, owner ^ 1).unwrap_err().code(),
+            ErrorCode::PermissionDenied
+        );
     }
 
     #[test]
@@ -488,8 +550,15 @@ mod tests {
         let result = read_frame(&mut left, Instant::now() + Duration::from_millis(80));
         assert!(result.is_err());
         let (mut left, mut right) = UnixStream::pair().unwrap();
-        right.write_all(&((MAX_FRAME_BYTES + 1) as u32).to_be_bytes()).unwrap();
-        assert_eq!(read_frame(&mut left, Instant::now() + HELLO_TIMEOUT).unwrap_err().code(), ErrorCode::BudgetExceeded);
+        right
+            .write_all(&((MAX_FRAME_BYTES + 1) as u32).to_be_bytes())
+            .unwrap();
+        assert_eq!(
+            read_frame(&mut left, Instant::now() + HELLO_TIMEOUT)
+                .unwrap_err()
+                .code(),
+            ErrorCode::BudgetExceeded
+        );
         let (mut left, mut right) = UnixStream::pair().unwrap();
         right.write_all(&2_u32.to_be_bytes()).unwrap();
         right.write_all(b"{").unwrap();
