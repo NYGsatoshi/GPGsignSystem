@@ -66,6 +66,10 @@ The [initial-intent revocation increment](specs/implementation/initial-revocatio
 adds immutable diagnostic approval/plan revocations and independently anchored
 historical denial checks without enabling live authority.
 
+The [initial-intent renewal increment](specs/implementation/initial-renewal-staging.md)
+preserves immutable manual reapproval lineage, with inherited plan revocation
+and independent checkpoint validation. It does not grant live authority.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

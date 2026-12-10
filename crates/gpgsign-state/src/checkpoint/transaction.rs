@@ -36,6 +36,7 @@ const PIN_MARKER: &str = "GPGsignSystem prepared checkpoint journal v2";
 const EVIDENCE_MARKER: &str = "GPGsignSystem prepared checkpoint journal v3";
 const INTENT_MARKER: &str = "GPGsignSystem prepared checkpoint journal v4";
 const REVOCATION_MARKER: &str = "GPGsignSystem prepared checkpoint journal v5";
+const RENEWAL_MARKER: &str = "GPGsignSystem prepared checkpoint journal v6";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckpointPhase {
@@ -115,7 +116,9 @@ impl TransactionCheckpoint {
             digest: zero(),
         };
         let mut hash = Sha256::new();
-        if record.state.revocations().is_some() {
+        if record.state.has_renewals() {
+            hash.update(b"GPGsignSystem\0prepared-checkpoint\0v6\0");
+        } else if record.state.revocations().is_some() {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v5\0");
         } else if record.state.intents().is_some() {
             hash.update(b"GPGsignSystem\0prepared-checkpoint\0v4\0");
@@ -132,7 +135,9 @@ impl TransactionCheckpoint {
     }
 
     fn payload(&self) -> String {
-        let marker = if self.state.revocations().is_some() {
+        let marker = if self.state.has_renewals() {
+            RENEWAL_MARKER
+        } else if self.state.revocations().is_some() {
             REVOCATION_MARKER
         } else if self.state.intents().is_some() {
             INTENT_MARKER
@@ -180,12 +185,13 @@ impl TransactionCheckpoint {
         let text = std::str::from_utf8(bytes).map_err(|_| ErrorCode::CorruptState)?;
         let mut fields = text.split_terminator('\n');
         let mut field = || fields.next().ok_or(ErrorCode::CorruptState);
-        let (has_pins, has_evidence, has_intents, has_revocations) = match field()? {
-            MARKER => (false, false, false, false),
-            PIN_MARKER => (true, false, false, false),
-            EVIDENCE_MARKER => (true, true, false, false),
-            INTENT_MARKER => (true, true, true, false),
-            REVOCATION_MARKER => (true, true, true, true),
+        let (has_pins, has_evidence, has_intents, has_revocations, has_renewals) = match field()? {
+            MARKER => (false, false, false, false, false),
+            PIN_MARKER => (true, false, false, false, false),
+            EVIDENCE_MARKER => (true, true, false, false, false),
+            INTENT_MARKER => (true, true, true, false, false),
+            REVOCATION_MARKER => (true, true, true, true, false),
+            RENEWAL_MARKER => (true, true, true, true, true),
             _ => return Err(ErrorCode::CorruptState.into()),
         };
         let id = UuidId::parse(field()?).map_err(|_| ErrorCode::CorruptState)?;
@@ -229,7 +235,8 @@ impl TransactionCheckpoint {
                 .with_pins(pins)
                 .with_evidence(evidence)
                 .with_intents(intents)
-                .with_revocations(revocations),
+                .with_revocations(revocations)
+                .with_renewals(has_renewals),
         );
         // Re-encode the complete payload AND checksum; no trailing or
         // alternate representations can be admitted.
@@ -607,6 +614,19 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn create_renewal_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+    ) -> Result<Self> {
+        Self::create_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            StorageProfile::RenewalStagingV8,
+        )
+    }
+
     fn create_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -705,6 +725,21 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn open_renewal_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected: &ContentDigest,
+    ) -> Result<Self> {
+        Self::open_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            Some(expected),
+            StorageProfile::RenewalStagingV8,
+        )
+    }
+
     fn open_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -718,6 +753,7 @@ impl PreparedMappingStore {
             || journal.last().state().evidence().is_some() != profile.has_evidence()
             || journal.last().state().intents().is_some() != profile.has_intents()
             || journal.last().state().revocations().is_some() != profile.has_revocations()
+            || journal.last().state().has_renewals() != profile.has_renewals()
         {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
@@ -817,6 +853,21 @@ impl PreparedMappingStore {
         )
     }
 
+    pub fn recover_renewal_staging(
+        state_root: impl AsRef<Path>,
+        journal_root: impl AsRef<Path>,
+        id: &UuidId,
+        expected_before: &ContentDigest,
+    ) -> Result<(Self, CheckpointPhase)> {
+        Self::recover_profile(
+            state_root.as_ref(),
+            journal_root.as_ref(),
+            id,
+            expected_before,
+            StorageProfile::RenewalStagingV8,
+        )
+    }
+
     fn recover_profile(
         state_root: &Path,
         journal_root: &Path,
@@ -830,6 +881,7 @@ impl PreparedMappingStore {
             || journal.last().state().evidence().is_some() != profile.has_evidence()
             || journal.last().state().intents().is_some() != profile.has_intents()
             || journal.last().state().revocations().is_some() != profile.has_revocations()
+            || journal.last().state().has_renewals() != profile.has_renewals()
         {
             return Err(ErrorCode::UnsupportedSchema.into());
         }
@@ -1065,8 +1117,42 @@ impl PreparedMappingStore {
         if self.head()?.digest() != expected_head {
             return Err(ErrorCode::CheckpointMismatch.into());
         }
+        let profile = self.state.profile;
         self.apply(|connection| {
-            let changed = intent_staging::insert(connection, plan, approval, intent, now)?;
+            let changed =
+                intent_staging::insert(connection, profile, None, plan, approval, intent, now)?;
+            Ok((changed, changed))
+        })
+    }
+
+    /// Append a fresh, separately reviewed diagnostic plan after expiry or
+    /// approval revocation. No caller-supplied approval establishes authority.
+    pub fn stage_renewal_intent(
+        &mut self,
+        expected_head: &ContentDigest,
+        predecessor: &PlanId,
+        plan: &ValidatedSigningPlan,
+        approval: &ApprovalRecord,
+        intent: &ValidatedOperationIntent,
+        now: UtcSeconds,
+    ) -> Result<bool> {
+        let profile = self.state.profile;
+        if !profile.has_renewals() {
+            return Err(ErrorCode::UnsupportedSchema.into());
+        }
+        if self.head()?.digest() != expected_head {
+            return Err(ErrorCode::CheckpointMismatch.into());
+        }
+        self.apply(|connection| {
+            let changed = intent_staging::insert(
+                connection,
+                profile,
+                Some(predecessor),
+                plan,
+                approval,
+                intent,
+                now,
+            )?;
             Ok((changed, changed))
         })
     }
@@ -1084,8 +1170,10 @@ impl PreparedMappingStore {
         if self.head()?.digest() != expected_head {
             return Err(ErrorCode::CheckpointMismatch.into());
         }
+        let profile = self.state.profile;
         self.apply(|connection| {
-            let changed = intent_staging::insert_revocation(connection, plan_id, revocation)?;
+            let changed =
+                intent_staging::insert_revocation(connection, profile, plan_id, revocation)?;
             Ok((changed, changed))
         })
     }

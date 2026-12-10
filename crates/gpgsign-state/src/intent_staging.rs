@@ -2,7 +2,7 @@
 //! The independently retained prepared checkpoint binds the complete catalog.
 //! No operational approval, job, revocation or intent table is admitted.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use gpgsign_contracts::{
     OperationIntentKind, SigningMode, ValidatedOperationIntent, ValidatedSigningPlan, canonicalize,
@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     ActorId, ApprovalActorKind, ApprovalDecision, ApprovalGate, ApprovalProjection, ApprovalRecord,
     ApprovalRecordContext, ApprovalRevocation, ErrorCode, IntentTarget, PlanRevocation, Result,
-    RevocationSnapshot, mapping, staging,
+    RevocationSnapshot, database::StorageProfile, mapping, staging,
 };
 
 const MAX_RECORDS: usize = 128;
@@ -123,6 +123,9 @@ pub struct StagedInitialIntent {
     intent: ValidatedOperationIntent,
     staged_at: UtcSeconds,
     revocations: Option<StagedInitialRevocations>,
+    predecessor: Option<PlanId>,
+    superseded: bool,
+    ancestor_plan_revoked: bool,
 }
 
 impl fmt::Debug for StagedInitialIntent {
@@ -148,6 +151,14 @@ impl StagedInitialIntent {
         self.staged_at
     }
 
+    pub fn predecessor(&self) -> Option<&PlanId> {
+        self.predecessor.as_ref()
+    }
+
+    pub fn superseded(&self) -> bool {
+        self.superseded
+    }
+
     /// None means the v6 profile has no revocation catalog.
     pub fn revocations(&self) -> Option<&StagedInitialRevocations> {
         self.revocations.as_ref()
@@ -161,7 +172,7 @@ impl StagedInitialIntent {
             .revocations
             .as_ref()
             .ok_or(ErrorCode::UnsupportedSchema)?;
-        if now < self.staged_at {
+        if now < self.staged_at || self.superseded || self.ancestor_plan_revoked {
             return Err(ErrorCode::ApprovalInactive.into());
         }
         self.approval.check_intent_at(
@@ -308,6 +319,9 @@ fn build(
         intent: intent.clone(),
         staged_at,
         revocations: None,
+        predecessor: None,
+        superseded: false,
+        ancestor_plan_revoked: false,
     })
 }
 
@@ -321,11 +335,16 @@ pub(crate) fn load(
     connection: &Connection,
     staged: &staging::Catalog,
     mapped: &mapping::Catalog,
-    include_revocations: bool,
+    profile: StorageProfile,
 ) -> Result<Catalog> {
-    let mut statement = connection.prepare(
-        "SELECT plan_id,policy_id,binding_id,approval_id,job_id,intent_id,plan_digest,request_digest,plan_bytes,approval_bytes,request_bytes,staged_at FROM staged_initial_intent ORDER BY plan_id",
-    )?;
+    let predecessor_column = if profile.has_renewals() {
+        "predecessor_plan_id"
+    } else {
+        "NULL"
+    };
+    let mut statement = connection.prepare(&format!(
+        "SELECT plan_id,policy_id,binding_id,approval_id,job_id,intent_id,plan_digest,request_digest,plan_bytes,approval_bytes,request_bytes,staged_at,{predecessor_column} FROM staged_initial_intent ORDER BY plan_id",
+    ))?;
     let mut rows = statement.query([])?;
     let mut records = Vec::new();
     let mut manifest = Vec::new();
@@ -347,7 +366,7 @@ pub(crate) fn load(
         let request_digest = OperationIntentDigest::parse(&row.get::<_, String>(7)?)
             .map_err(|_| ErrorCode::CorruptState)?;
         let intent = ValidatedOperationIntent::from_persisted(&request_bytes, &request_digest)?;
-        let bundle = build(&plan, &approval_bytes, &intent, staged_at, staged, mapped)
+        let mut bundle = build(&plan, &approval_bytes, &intent, staged_at, staged, mapped)
             .map_err(|_| ErrorCode::CorruptState)?;
         let data = plan.document();
         let request = intent.document();
@@ -369,23 +388,38 @@ pub(crate) fn load(
         }
         // Each independently checked projection is bound by the canonical
         // plan, approval evidence or intent digest. Include the original time.
-        manifest.push(json!([
-            plan.digest(),
-            hash(&approval_bytes),
-            intent.digest(),
-            staged_at,
-        ]));
+        bundle.predecessor = row
+            .get::<_, Option<String>>(12)?
+            .map(|value| PlanId::parse(&value).map_err(|_| ErrorCode::CorruptState))
+            .transpose()?;
+        let mut entry = vec![
+            json!(plan.digest()),
+            json!(hash(&approval_bytes)),
+            json!(intent.digest()),
+            json!(staged_at),
+        ];
+        if profile.has_renewals() {
+            entry.push(json!(bundle.predecessor));
+        }
+        manifest.push(Value::Array(entry));
         records.push(bundle);
     }
     let canonical = canonicalize(&json!({"contract_version": 1, "bundles": manifest}))?;
     let mut digest = Sha256::new();
-    digest.update(b"GPGsignSystem\0initial-intent-staging-checkpoint\0v1\0");
+    if profile.has_renewals() {
+        digest.update(b"GPGsignSystem\0initial-intent-staging-checkpoint\0v2\0");
+    } else {
+        digest.update(b"GPGsignSystem\0initial-intent-staging-checkpoint\0v1\0");
+    }
     digest.update(canonical);
-    let revocation_checkpoint = if include_revocations {
+    let revocation_checkpoint = if profile.has_revocations() {
         Some(load_revocations(connection, &mut records)?)
     } else {
         None
     };
+    if profile.has_renewals() {
+        validate_lineage(&mut records)?;
+    }
     Ok(Catalog {
         records,
         checkpoint: InitialIntentCheckpoint(ContentDigest::from_sha256(digest.finalize().into())),
@@ -393,38 +427,131 @@ pub(crate) fn load(
     })
 }
 
+// All fields except the plan identity and authorization timestamps must
+// remain exact. A changed source range, policy, signer, message, route or
+// committer time requires a different (not renewal) workflow.
+fn validate_renewal(prior: &StagedInitialIntent, next: &StagedInitialIntent) -> Result<()> {
+    let before = prior.plan.document();
+    let after = next.plan.document();
+    let created = after.authorization.created_at;
+    let revocations = prior.revocations.as_ref().ok_or(ErrorCode::CorruptState)?;
+    if before.plan_id == after.plan_id
+        || created <= before.authorization.created_at
+        || created < prior.staged_at
+        || (created < prior.approval.projection().expires_at
+            && !revocations
+                .approval()
+                .is_some_and(|fact| fact.revoked_at <= created))
+    {
+        return Err(ErrorCode::ApprovalMismatch.into());
+    }
+    let mut expected = parse_strict(prior.plan.canonical_bytes())?;
+    expected["plan_id"] = json!(after.plan_id);
+    expected["authorization"]["created_at"] = json!(created);
+    expected["authorization"]["expires_at"] = json!(after.authorization.expires_at);
+    if canonicalize(&expected)? != next.plan.canonical_bytes() {
+        return Err(ErrorCode::ApprovalMismatch.into());
+    }
+    Ok(())
+}
+
+// Validate every link after loading both immutable catalogs. Strictly
+// increasing plan creation times prove acyclicity; a bounded traversal
+// derives ancestor plan revocation even if it was recorded after renewal.
+fn validate_lineage(records: &mut [StagedInitialIntent]) -> Result<()> {
+    let mut roots = BTreeSet::new();
+    let mut predecessors = BTreeSet::new();
+    for bundle in records.iter() {
+        if let Some(id) = bundle.predecessor() {
+            if !predecessors.insert(id.clone()) {
+                return Err(ErrorCode::CorruptState.into());
+            }
+            let prior = records
+                .iter()
+                .find(|record| &record.plan.document().plan_id == id)
+                .ok_or(ErrorCode::CorruptState)?;
+            validate_renewal(prior, bundle).map_err(|_| ErrorCode::CorruptState)?;
+        } else if !roots.insert(bundle.plan.document().binding_id.clone()) {
+            return Err(ErrorCode::CorruptState.into());
+        }
+    }
+    let flags: Vec<_> = records
+        .iter()
+        .map(|bundle| {
+            let mut parent = bundle.predecessor();
+            let mut revoked = false;
+            for _ in 0..records.len() {
+                let Some(id) = parent else {
+                    return Ok(revoked);
+                };
+                let prior = records
+                    .iter()
+                    .find(|record| &record.plan.document().plan_id == id)
+                    .ok_or(ErrorCode::CorruptState)?;
+                revoked |= prior
+                    .revocations()
+                    .ok_or(ErrorCode::CorruptState)?
+                    .plan()
+                    .is_some();
+                parent = prior.predecessor();
+            }
+            if parent.is_some() {
+                Err(ErrorCode::CorruptState.into())
+            } else {
+                Ok(revoked)
+            }
+        })
+        .collect::<Result<_>>()?;
+    for (bundle, ancestor_revoked) in records.iter_mut().zip(flags) {
+        bundle.superseded = predecessors.contains(&bundle.plan.document().plan_id);
+        bundle.ancestor_plan_revoked = ancestor_revoked;
+    }
+    Ok(())
+}
+
 pub(crate) fn insert(
     connection: &Connection,
+    profile: StorageProfile,
+    predecessor: Option<&PlanId>,
     plan: &ValidatedSigningPlan,
     approval: &ApprovalRecord,
     intent: &ValidatedOperationIntent,
     now: UtcSeconds,
 ) -> Result<bool> {
+    if predecessor.is_some() && !profile.has_renewals() {
+        return Err(ErrorCode::UnsupportedSchema.into());
+    }
     let staged = staging::load(connection)?;
     let mapped = mapping::load(connection, &staged)?;
-    // The surrounding prepared mutation checks the full profile, including
-    // any revocations, before and after this diagnostic replay or insert.
-    let catalog = load(connection, &staged, &mapped, false)?;
+    let catalog = load(connection, &staged, &mapped, profile)?;
     let data = plan.document();
     let request = intent.document();
     let projection = approval.projection();
+    // Find exact identity before testing binding conflicts. A root may have
+    // successors whose UUIDs sort earlier than its own.
+    if let Some(existing) = catalog
+        .records
+        .iter()
+        .find(|record| record.plan.document().plan_id == data.plan_id)
+    {
+        return if existing.predecessor() == predecessor
+            && existing.plan.canonical_bytes() == plan.canonical_bytes()
+            && existing.approval.evidence_bytes() == approval.evidence_bytes()
+            && existing.approval.projection() == projection
+            && existing.intent.canonical_bytes() == intent.canonical_bytes()
+        {
+            Ok(false)
+        } else {
+            Err(ErrorCode::IdempotencyConflict.into())
+        };
+    }
     for existing in &catalog.records {
-        let previous = existing.plan.document();
         let prior = existing.intent.document();
-        if previous.plan_id == data.plan_id
-            || previous.binding_id == data.binding_id
+        if (predecessor.is_none() && existing.plan.document().binding_id == data.binding_id)
             || existing.approval.projection().id == projection.id
             || prior.job_id == request.job_id
             || prior.intent_id == request.intent_id
         {
-            if existing.plan.canonical_bytes() == plan.canonical_bytes()
-                && existing.approval.evidence_bytes() == approval.evidence_bytes()
-                && existing.approval.projection() == projection
-                && existing.intent.canonical_bytes() == intent.canonical_bytes()
-            {
-                // Exact replay never changes the original historical time.
-                return Ok(false);
-            }
             return Err(ErrorCode::IdempotencyConflict.into());
         }
     }
@@ -442,23 +569,70 @@ pub(crate) fn insert(
     if bundle.approval.projection() != projection {
         return Err(ErrorCode::ApprovalMismatch.into());
     }
-    connection.execute(
-        "INSERT INTO staged_initial_intent VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-        params![
-            data.plan_id.as_str(),
-            data.policy.revision_id.as_str(),
-            data.binding_id.as_str(),
-            projection.id.as_str(),
-            request.job_id.as_str(),
-            request.intent_id.as_str(),
-            plan.digest().as_str(),
-            intent.digest().as_str(),
-            plan.canonical_bytes(),
-            approval.evidence_bytes(),
-            intent.canonical_bytes(),
-            now.as_u64() as i64,
-        ],
-    )?;
+    if let Some(id) = predecessor {
+        let prior = catalog
+            .records
+            .iter()
+            .find(|record| &record.plan.document().plan_id == id)
+            .ok_or(ErrorCode::NotFound)?;
+        if prior.superseded {
+            return Err(ErrorCode::IdempotencyConflict.into());
+        }
+        if prior.ancestor_plan_revoked
+            || prior
+                .revocations()
+                .ok_or(ErrorCode::CorruptState)?
+                .plan()
+                .is_some()
+            || mapped
+                .records
+                .iter()
+                .any(|recipe| recipe.plan().document().binding_id == data.binding_id)
+        {
+            return Err(ErrorCode::ApprovalInactive.into());
+        }
+        validate_renewal(prior, &bundle)?;
+    }
+    // The previous migration's column order is preserved. V8 adds exactly
+    // one field; bind the optional predecessor explicitly, never mutate a row.
+    if profile.has_renewals() {
+        connection.execute(
+            "INSERT INTO staged_initial_intent VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            params![
+                data.plan_id.as_str(),
+                data.policy.revision_id.as_str(),
+                data.binding_id.as_str(),
+                projection.id.as_str(),
+                request.job_id.as_str(),
+                request.intent_id.as_str(),
+                plan.digest().as_str(),
+                intent.digest().as_str(),
+                plan.canonical_bytes(),
+                approval.evidence_bytes(),
+                intent.canonical_bytes(),
+                now.as_u64() as i64,
+                predecessor.map(PlanId::as_str),
+            ],
+        )?;
+    } else {
+        connection.execute(
+            "INSERT INTO staged_initial_intent VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                data.plan_id.as_str(),
+                data.policy.revision_id.as_str(),
+                data.binding_id.as_str(),
+                projection.id.as_str(),
+                request.job_id.as_str(),
+                request.intent_id.as_str(),
+                plan.digest().as_str(),
+                intent.digest().as_str(),
+                plan.canonical_bytes(),
+                approval.evidence_bytes(),
+                intent.canonical_bytes(),
+                now.as_u64() as i64,
+            ],
+        )?;
+    }
     Ok(true)
 }
 
@@ -537,12 +711,13 @@ fn load_revocations(
 
 pub(crate) fn insert_revocation(
     connection: &Connection,
+    profile: StorageProfile,
     plan_id: &PlanId,
     revocation: &InitialRevocation,
 ) -> Result<bool> {
     let staged = staging::load(connection)?;
     let mapped = mapping::load(connection, &staged)?;
-    let catalog = load(connection, &staged, &mapped, true)?;
+    let catalog = load(connection, &staged, &mapped, profile)?;
     let bundle = catalog
         .records
         .iter()

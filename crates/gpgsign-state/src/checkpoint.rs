@@ -37,6 +37,7 @@ pub struct MappingStateCheckpoint {
     evidence: Option<EvidenceCatalogCheckpoint>,
     intents: Option<InitialIntentCheckpoint>,
     revocations: Option<InitialRevocationCheckpoint>,
+    renewals: bool,
 }
 
 impl MappingStateCheckpoint {
@@ -48,6 +49,7 @@ impl MappingStateCheckpoint {
             evidence: None,
             intents: None,
             revocations: None,
+            renewals: false,
         }
     }
 
@@ -72,6 +74,15 @@ impl MappingStateCheckpoint {
     ) -> Self {
         self.revocations = revocations;
         self
+    }
+
+    pub(crate) fn with_renewals(mut self, renewals: bool) -> Self {
+        self.renewals = renewals;
+        self
+    }
+
+    pub fn has_renewals(&self) -> bool {
+        self.renewals
     }
 
     pub fn revocations(&self) -> Option<&InitialRevocationCheckpoint> {
@@ -216,6 +227,7 @@ fn check_state_transition(
         || next.evidence().is_some() != prior.evidence().is_some()
         || next.intents().is_some() != prior.intents().is_some()
         || next.revocations().is_some() != prior.revocations().is_some()
+        || next.has_renewals() != prior.has_renewals()
     {
         return Err(ErrorCode::CorruptState.into());
     }
