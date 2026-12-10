@@ -2,7 +2,9 @@
 //! receipt lookup are admitted. No activation, resume, approval or signing.
 
 mod client;
-pub use client::{ControlClientError, ControlReceipt, ControlRemoteError, ControlStatus, OwnerControlClient};
+pub use client::{
+    ControlClientError, ControlReceipt, ControlRemoteError, ControlStatus, OwnerControlClient,
+};
 
 use std::{
     collections::BTreeSet,

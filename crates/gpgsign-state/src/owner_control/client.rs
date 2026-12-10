@@ -56,7 +56,10 @@ impl ControlRemoteError {
     }
 
     fn closes_session(self) -> bool {
-        matches!(self, Self::RecoveryRequired | Self::InternalError | Self::UnsupportedVersion)
+        matches!(
+            self,
+            Self::RecoveryRequired | Self::InternalError | Self::UnsupportedVersion
+        )
     }
 }
 
@@ -138,7 +141,11 @@ impl Endpoint {
         let owner = owner_uid()?;
         let root_identity = runtime_identity(root, owner)?;
         let socket_identity = socket_identity(&root.join(SOCKET_NAME), owner)?;
-        Ok(Self { owner, root_identity, socket_identity })
+        Ok(Self {
+            owner,
+            root_identity,
+            socket_identity,
+        })
     }
 
     fn verify(self, root: &Path, stream: &UnixStream) -> ClientResult<()> {
@@ -157,13 +164,15 @@ impl Endpoint {
 // Linux's nonblocking UNIX connect either establishes the connection now
 // or returns an error; this client deliberately does not wait/retry.
 fn connect_now(path: &Path) -> ClientResult<UnixStream> {
-    let address = SocketAddrUnix::new(path).map_err(|_| ControlClientError::Local(ErrorCode::UnsafePath))?;
+    let address =
+        SocketAddrUnix::new(path).map_err(|_| ControlClientError::Local(ErrorCode::UnsafePath))?;
     let socket = rustix::net::socket_with(
         AddressFamily::UNIX,
         SocketType::STREAM,
         SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
         None,
-    ).map_err(|_| ControlClientError::Local(ErrorCode::Io))?;
+    )
+    .map_err(|_| ControlClientError::Local(ErrorCode::Io))?;
     rustix::net::connect(&socket, &address).map_err(|error| {
         ControlClientError::Local(if error == rustix::io::Errno::AGAIN {
             ErrorCode::Busy
@@ -185,18 +194,32 @@ fn checked_uuid(value: &Value, field: &str) -> ClientResult<UuidId> {
 }
 
 fn revision(value: &Value) -> ClientResult<RowVersion> {
-    RowVersion::new(value["state_revision"].as_u64().ok_or(ControlClientError::InvalidResponse)?)
-        .map_err(|_| ControlClientError::InvalidResponse)
+    RowVersion::new(
+        value["state_revision"]
+            .as_u64()
+            .ok_or(ControlClientError::InvalidResponse)?,
+    )
+    .map_err(|_| ControlClientError::InvalidResponse)
 }
 
-fn response_kind<'a>(value: &'a Value, request: &UuidId, session: Option<&UuidId>) -> ClientResult<&'a str> {
+fn response_kind<'a>(
+    value: &'a Value,
+    request: &UuidId,
+    session: Option<&UuidId>,
+) -> ClientResult<&'a str> {
     if value["version"].as_u64() != Some(1) || checked_uuid(value, "request_id")? != *request {
         return Err(ControlClientError::InvalidResponse);
     }
     let kind = text(value, "type").map_err(|_| ControlClientError::InvalidResponse)?;
     match kind {
-        "success" => fields(value, &["version", "type", "request_id", "session_id", "result"])?,
-        "error" => fields(value, &["version", "type", "request_id", "session_id", "error"])?,
+        "success" => fields(
+            value,
+            &["version", "type", "request_id", "session_id", "result"],
+        )?,
+        "error" => fields(
+            value,
+            &["version", "type", "request_id", "session_id", "error"],
+        )?,
         _ => return Err(ControlClientError::InvalidResponse),
     }
     if let Some(expected) = session {
@@ -211,12 +234,25 @@ fn response_kind<'a>(value: &'a Value, request: &UuidId, session: Option<&UuidId
 
 fn remote_error(value: &Value) -> ClientResult<ControlRemoteError> {
     let error = &value["error"];
-    fields(error, &["code", "message", "retryable", "resource_id", "state_revision"])?;
-    let code = ControlRemoteError::parse(text(error, "code").map_err(|_| ControlClientError::InvalidResponse)?)
-        .ok_or(ControlClientError::InvalidResponse)?;
+    fields(
+        error,
+        &[
+            "code",
+            "message",
+            "retryable",
+            "resource_id",
+            "state_revision",
+        ],
+    )?;
+    let code = ControlRemoteError::parse(
+        text(error, "code").map_err(|_| ControlClientError::InvalidResponse)?,
+    )
+    .ok_or(ControlClientError::InvalidResponse)?;
     // The pause-only server always returns null resources and no free-form
     // diagnostics. Do not interpret a conflicting error as a known rejection.
-    if error["message"].as_str().is_none_or(|message| message.chars().count() > 512)
+    if error["message"]
+        .as_str()
+        .is_none_or(|message| message.chars().count() > 512)
         || error["retryable"].as_bool() != Some(code == ControlRemoteError::Busy)
         || !error["resource_id"].is_null()
         || !error["state_revision"].is_null()
@@ -226,13 +262,27 @@ fn remote_error(value: &Value) -> ClientResult<ControlRemoteError> {
     Ok(code)
 }
 
-fn hello_response(value: &Value, request: &UuidId, expected_instance: &UuidId) -> ClientResult<UuidId> {
+fn hello_response(
+    value: &Value,
+    request: &UuidId,
+    expected_instance: &UuidId,
+) -> ClientResult<UuidId> {
     if response_kind(value, request, None)? != "success" {
         return Err(ControlClientError::Remote(remote_error(value)?));
     }
     let session = checked_uuid(value, "session_id")?;
     let result = &value["result"];
-    fields(result, &["kind", "session_id", "instance_id", "protocol_version", "max_frame_bytes", "manual_authorization_boundary"])?;
+    fields(
+        result,
+        &[
+            "kind",
+            "session_id",
+            "instance_id",
+            "protocol_version",
+            "max_frame_bytes",
+            "manual_authorization_boundary",
+        ],
+    )?;
     if result["kind"].as_str() != Some("hello")
         || checked_uuid(result, "session_id")? != session
         || checked_uuid(result, "instance_id")? != *expected_instance
@@ -248,7 +298,10 @@ fn hello_response(value: &Value, request: &UuidId, expected_instance: &UuidId) -
 
 enum Reply {
     Status,
-    Operation { id: OperationId, expected: Option<RowVersion> },
+    Operation {
+        id: OperationId,
+        expected: Option<RowVersion>,
+    },
 }
 
 enum Checked {
@@ -258,13 +311,28 @@ enum Checked {
 
 impl Reply {
     fn mutating(&self) -> bool {
-        matches!(self, Self::Operation { expected: Some(_), .. })
+        matches!(
+            self,
+            Self::Operation {
+                expected: Some(_),
+                ..
+            }
+        )
     }
 
     fn check(&self, result: &Value) -> ClientResult<Checked> {
         match self {
             Self::Status => {
-                fields(result, &["kind", "worker_state", "state_revision", "pending_jobs", "signed_commits"])?;
+                fields(
+                    result,
+                    &[
+                        "kind",
+                        "worker_state",
+                        "state_revision",
+                        "pending_jobs",
+                        "signed_commits",
+                    ],
+                )?;
                 if result["kind"].as_str() != Some("status")
                     || result["worker_state"].as_str() != Some("paused")
                     || result["pending_jobs"].as_u64() != Some(0)
@@ -272,10 +340,22 @@ impl Reply {
                 {
                     return Err(ControlClientError::InvalidResponse);
                 }
-                Ok(Checked::Status(ControlStatus { state_revision: revision(result)? }))
+                Ok(Checked::Status(ControlStatus {
+                    state_revision: revision(result)?,
+                }))
             }
             Self::Operation { id, expected } => {
-                fields(result, &["kind", "operation_id", "status", "resource_id", "job_id", "state_revision"])?;
+                fields(
+                    result,
+                    &[
+                        "kind",
+                        "operation_id",
+                        "status",
+                        "resource_id",
+                        "job_id",
+                        "state_revision",
+                    ],
+                )?;
                 let actual = revision(result)?;
                 if result["kind"].as_str() != Some("operation")
                     || result["operation_id"].as_str() != Some(id.as_str())
@@ -287,7 +367,10 @@ impl Reply {
                 {
                     return Err(ControlClientError::InvalidResponse);
                 }
-                Ok(Checked::Operation(ControlReceipt { operation_id: id.clone(), state_revision: actual }))
+                Ok(Checked::Operation(ControlReceipt {
+                    operation_id: id.clone(),
+                    state_revision: actual,
+                }))
             }
         }
     }
@@ -313,10 +396,13 @@ impl OwnerControlClient {
         let mut stream = connect_now(&root.join(SOCKET_NAME))?;
         endpoint.verify(root, &stream)?;
         let request = random_id()?;
-        write_frame(&mut stream, &json!({
-            "version":1,"type":"request","request_id":request,"method":"hello",
-            "params":{"client_name":"gpgsign-owner-control","client_version":env!("CARGO_PKG_VERSION")}
-        }))?;
+        write_frame(
+            &mut stream,
+            &json!({
+                "version":1,"type":"request","request_id":request,"method":"hello",
+                "params":{"client_name":"gpgsign-owner-control","client_version":env!("CARGO_PKG_VERSION")}
+            }),
+        )?;
         let reply = read_frame(&mut stream, Instant::now() + HELLO_TIMEOUT)?
             .ok_or(ControlClientError::InvalidResponse)?;
         endpoint.verify(root, &stream)?;
@@ -324,8 +410,13 @@ impl OwnerControlClient {
         let mut seen = BTreeSet::new();
         seen.insert(request);
         Ok(Self {
-            stream: Some(stream), root: root.to_path_buf(), endpoint, instance: expected_instance.clone(),
-            session, seen, requests: 0,
+            stream: Some(stream),
+            root: root.to_path_buf(),
+            endpoint,
+            instance: expected_instance.clone(),
+            session,
+            seen,
+            requests: 0,
         })
     }
 
@@ -344,7 +435,8 @@ impl OwnerControlClient {
     /// Obtain a new operation identity from the OS RNG. A caller must retain
     /// it and the exact request before sending; no automatic replay occurs.
     pub fn new_operation_id() -> ClientResult<OperationId> {
-        OperationId::parse(random_id()?.as_str()).map_err(|_| ControlClientError::Local(ErrorCode::Io))
+        OperationId::parse(random_id()?.as_str())
+            .map_err(|_| ControlClientError::Local(ErrorCode::Io))
     }
 
     pub fn status(&mut self) -> ClientResult<ControlStatus> {
@@ -355,27 +447,46 @@ impl OwnerControlClient {
     }
 
     pub fn operation(&mut self, id: &OperationId) -> ClientResult<ControlReceipt> {
-        match self.exchange("operation.get", json!({"operation_id":id}), None,
-            Reply::Operation { id: id.clone(), expected: None })? {
+        match self.exchange(
+            "operation.get",
+            json!({"operation_id":id}),
+            None,
+            Reply::Operation {
+                id: id.clone(),
+                expected: None,
+            },
+        )? {
             Checked::Operation(receipt) => Ok(receipt),
             Checked::Status(_) => Err(ControlClientError::InvalidResponse),
         }
     }
 
     pub fn pause(&mut self, pause: &PauseRequest) -> ClientResult<ControlReceipt> {
-        let expected = pause.expected_revision().next().map_err(|_| ControlClientError::Local(ErrorCode::RevisionExhausted))?;
+        let expected = pause
+            .expected_revision()
+            .next()
+            .map_err(|_| ControlClientError::Local(ErrorCode::RevisionExhausted))?;
         match self.exchange(
             "service.pause",
             json!({"scope":"all","reason":pause.reason()}),
             Some(pause),
-            Reply::Operation { id: pause.operation_id().clone(), expected: Some(expected) },
+            Reply::Operation {
+                id: pause.operation_id().clone(),
+                expected: Some(expected),
+            },
         )? {
             Checked::Operation(receipt) => Ok(receipt),
             Checked::Status(_) => Err(ControlClientError::OutcomeUnknown),
         }
     }
 
-    fn exchange(&mut self, method: &str, params: Value, pause: Option<&PauseRequest>, expected: Reply) -> ClientResult<Checked> {
+    fn exchange(
+        &mut self,
+        method: &str,
+        params: Value,
+        pause: Option<&PauseRequest>,
+        expected: Reply,
+    ) -> ClientResult<Checked> {
         if self.requests >= MAX_REQUESTS {
             self.stream = None;
             return Err(ControlClientError::Local(ErrorCode::BudgetExceeded));
@@ -393,18 +504,26 @@ impl OwnerControlClient {
             body["operation_id"] = json!(pause.operation_id());
             body["expected_state_revision"] = json!(pause.expected_revision());
         }
-        if canonicalize(&body).map_err(|_| ControlClientError::Local(ErrorCode::InvalidInput))?.len() > MAX_FRAME_BYTES {
+        if canonicalize(&body)
+            .map_err(|_| ControlClientError::Local(ErrorCode::InvalidInput))?
+            .len()
+            > MAX_FRAME_BYTES
+        {
             // Reject before taking the connection or writing a single byte.
             self.seen.remove(&request);
             return Err(ControlClientError::Local(ErrorCode::BudgetExceeded));
         }
-        let mut stream = self.stream.take().ok_or(ControlClientError::Local(ErrorCode::UnsupportedState))?;
+        let mut stream = self
+            .stream
+            .take()
+            .ok_or(ControlClientError::Local(ErrorCode::UnsupportedState))?;
         self.endpoint.verify(&self.root, &stream)?;
         self.requests += 1;
         let deadline = Instant::now() + CONTROL_TIMEOUT;
         let result = (|| {
             write_frame(&mut stream, &body)?;
-            let response = read_frame(&mut stream, deadline)?.ok_or(ControlClientError::InvalidResponse)?;
+            let response =
+                read_frame(&mut stream, deadline)?.ok_or(ControlClientError::InvalidResponse)?;
             self.endpoint.verify(&self.root, &stream)?;
             if response_kind(&response, &request, Some(&self.session))? == "error" {
                 return Err(ControlClientError::Remote(remote_error(&response)?));

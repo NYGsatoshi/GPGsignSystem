@@ -15,7 +15,10 @@ use std::{
 use gpgsign_domain::{OperationId, RowVersion, UuidId};
 use gpgsign_state::{
     ErrorCode, PauseRequest, StateStore,
-    owner_control::{ControlClientError, ControlRemoteError, MAX_FRAME_BYTES, OwnerControlClient, OwnerControlServer, SOCKET_NAME},
+    owner_control::{
+        ControlClientError, ControlRemoteError, MAX_FRAME_BYTES, OwnerControlClient,
+        OwnerControlServer, SOCKET_NAME,
+    },
 };
 use serde_json::{Value, json};
 
@@ -30,7 +33,9 @@ fn id(n: u32) -> UuidId {
 }
 
 fn read(stream: &mut UnixStream) -> Value {
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let mut header = [0; 4];
     stream.read_exact(&mut header).unwrap();
     let size = u32::from_be_bytes(header) as usize;
@@ -42,7 +47,9 @@ fn read(stream: &mut UnixStream) -> Value {
 
 fn write(stream: &mut UnixStream, value: &Value) {
     let bytes = serde_json::to_vec(value).unwrap();
-    stream.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();
+    stream
+        .write_all(&(bytes.len() as u32).to_be_bytes())
+        .unwrap();
     stream.write_all(&bytes).unwrap();
 }
 
@@ -66,7 +73,8 @@ fn linux_client_roundtrip_and_durable_receipt_after_reconnect() {
     let dir = tempfile::tempdir().unwrap();
     let root = root(&dir);
     let state_path = dir.path().join("state");
-    let mut server = OwnerControlServer::bind(&root, StateStore::create(&state_path).unwrap()).unwrap();
+    let mut server =
+        OwnerControlServer::bind(&root, StateStore::create(&state_path).unwrap()).unwrap();
     let instance = server.instance_id().clone();
     let worker = thread::spawn(move || {
         for _ in 0..2 {
@@ -84,8 +92,16 @@ fn linux_client_roundtrip_and_durable_receipt_after_reconnect() {
     let receipt = client.pause(&request).unwrap();
     assert_eq!(receipt.operation_id(), &operation);
     assert_eq!(receipt.state_revision().as_u64(), 1);
-    let stale = PauseRequest::new(OwnerControlClient::new_operation_id().unwrap(), initial, "stale").unwrap();
-    assert_eq!(client.pause(&stale).unwrap_err(), ControlClientError::Remote(ControlRemoteError::StaleRevision));
+    let stale = PauseRequest::new(
+        OwnerControlClient::new_operation_id().unwrap(),
+        initial,
+        "stale",
+    )
+    .unwrap();
+    assert_eq!(
+        client.pause(&stale).unwrap_err(),
+        ControlClientError::Remote(ControlRemoteError::StaleRevision)
+    );
     assert!(client.is_connected());
     drop(client);
     let mut client = OwnerControlClient::connect(&root, &instance).unwrap();
@@ -93,14 +109,28 @@ fn linux_client_roundtrip_and_durable_receipt_after_reconnect() {
     assert_eq!(client.operation(&operation).unwrap(), receipt);
     assert_eq!(client.pause(&request).unwrap(), receipt);
     let conflict = PauseRequest::new(operation.clone(), initial, "different").unwrap();
-    assert_eq!(client.pause(&conflict).unwrap_err(), ControlClientError::Remote(ControlRemoteError::IdempotencyConflict));
+    assert_eq!(
+        client.pause(&conflict).unwrap_err(),
+        ControlClientError::Remote(ControlRemoteError::IdempotencyConflict)
+    );
     let missing = OperationId::parse(id(999).as_str()).unwrap();
-    assert_eq!(client.operation(&missing).unwrap_err(), ControlClientError::Remote(ControlRemoteError::NotFound));
+    assert_eq!(
+        client.operation(&missing).unwrap_err(),
+        ControlClientError::Remote(ControlRemoteError::NotFound)
+    );
     assert_eq!(client.status().unwrap().state_revision().as_u64(), 1);
     drop(client);
     let anchor = worker.join().unwrap();
     assert_eq!(anchor.sequence(), 1);
-    assert_eq!(StateStore::open(&state_path, Some(&anchor)).unwrap().control().unwrap().state_revision().as_u64(), 1);
+    assert_eq!(
+        StateStore::open(&state_path, Some(&anchor))
+            .unwrap()
+            .control()
+            .unwrap()
+            .state_revision()
+            .as_u64(),
+        1
+    );
 }
 
 #[test]
@@ -112,16 +142,28 @@ fn linux_client_rejects_unadmitted_endpoints_before_hello() {
     let target = dir.path().join("unrelated");
     fs::write(&target, b"untouched").unwrap();
     symlink(&target, root.join(SOCKET_NAME)).unwrap();
-    assert_eq!(OwnerControlClient::connect(&root, &instance).err().unwrap(), ControlClientError::Local(ErrorCode::UnsafePath));
+    assert_eq!(
+        OwnerControlClient::connect(&root, &instance).err().unwrap(),
+        ControlClientError::Local(ErrorCode::UnsafePath)
+    );
     fs::remove_file(root.join(SOCKET_NAME)).unwrap();
     let listener = listener(&root);
     listener.set_nonblocking(true).unwrap();
     fs::set_permissions(root.join(SOCKET_NAME), fs::Permissions::from_mode(0o666)).unwrap();
-    assert_eq!(OwnerControlClient::connect(&root, &instance).err().unwrap(), ControlClientError::Local(ErrorCode::UnsafePath));
+    assert_eq!(
+        OwnerControlClient::connect(&root, &instance).err().unwrap(),
+        ControlClientError::Local(ErrorCode::UnsafePath)
+    );
     fs::set_permissions(root.join(SOCKET_NAME), fs::Permissions::from_mode(0o600)).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(OwnerControlClient::connect(&root, &instance).err().unwrap(), ControlClientError::Local(ErrorCode::UnsafePath));
-    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(
+        OwnerControlClient::connect(&root, &instance).err().unwrap(),
+        ControlClientError::Local(ErrorCode::UnsafePath)
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     assert_eq!(fs::read(target).unwrap(), b"untouched");
 }
 
@@ -149,7 +191,10 @@ fn linux_client_rejects_wrong_hello_instance_and_correlation() {
             let mut byte = [0; 1];
             assert_eq!(stream.read(&mut byte).unwrap(), 0);
         });
-        assert_eq!(OwnerControlClient::connect(&root, &instance).err().unwrap(), ControlClientError::InvalidResponse);
+        assert_eq!(
+            OwnerControlClient::connect(&root, &instance).err().unwrap(),
+            ControlClientError::InvalidResponse
+        );
         worker.join().unwrap();
     }
 }
@@ -184,8 +229,10 @@ fn linux_client_never_retries_an_uncertain_pause_or_accepts_a_false_receipt() {
                 3 => reply["session_id"] = json!(id(9)),
                 4 => reply["result"]["kind"] = json!("status"),
                 5 => reply["result"]["extra"] = json!(true),
-                6 => reply = json!({"version":1,"type":"error","request_id":request["request_id"],"session_id":session,
-                    "error":{"code":"RECOVERY_REQUIRED","message":"bounded","retryable":false,"resource_id":null,"state_revision":null}}),
+                6 => {
+                    reply = json!({"version":1,"type":"error","request_id":request["request_id"],"session_id":session,
+                    "error":{"code":"RECOVERY_REQUIRED","message":"bounded","retryable":false,"resource_id":null,"state_revision":null}})
+                }
                 _ => unreachable!(),
             }
             write(&mut stream, &reply);
@@ -193,8 +240,16 @@ fn linux_client_never_retries_an_uncertain_pause_or_accepts_a_false_receipt() {
             assert_eq!(stream.read(&mut byte).unwrap(), 0);
         });
         let mut client = OwnerControlClient::connect(&root, &instance).unwrap();
-        let request = PauseRequest::new(OwnerControlClient::new_operation_id().unwrap(), RowVersion::new(0).unwrap(), "maintenance").unwrap();
-        assert_eq!(client.pause(&request).unwrap_err(), ControlClientError::OutcomeUnknown);
+        let request = PauseRequest::new(
+            OwnerControlClient::new_operation_id().unwrap(),
+            RowVersion::new(0).unwrap(),
+            "maintenance",
+        )
+        .unwrap();
+        assert_eq!(
+            client.pause(&request).unwrap_err(),
+            ControlClientError::OutcomeUnknown
+        );
         assert!(!client.is_connected());
         assert!(client.pause(&request).is_err());
         worker.join().unwrap();
