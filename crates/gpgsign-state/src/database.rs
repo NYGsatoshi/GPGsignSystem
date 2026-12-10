@@ -77,7 +77,8 @@ impl StorageProfile {
                 | Self::PinStagingV4
                 | Self::EvidenceStagingV5
                 | Self::IntentStagingV6
-                | Self::RevocationStagingV7 | Self::RenewalStagingV8
+                | Self::RevocationStagingV7
+                | Self::RenewalStagingV8
         )
     }
 
@@ -87,19 +88,26 @@ impl StorageProfile {
             Self::PinStagingV4
                 | Self::EvidenceStagingV5
                 | Self::IntentStagingV6
-                | Self::RevocationStagingV7 | Self::RenewalStagingV8
+                | Self::RevocationStagingV7
+                | Self::RenewalStagingV8
         )
     }
 
     pub(crate) fn has_evidence(self) -> bool {
         matches!(
             self,
-            Self::EvidenceStagingV5 | Self::IntentStagingV6 | Self::RevocationStagingV7 | Self::RenewalStagingV8
+            Self::EvidenceStagingV5
+                | Self::IntentStagingV6
+                | Self::RevocationStagingV7
+                | Self::RenewalStagingV8
         )
     }
 
     pub(crate) fn has_intents(self) -> bool {
-        matches!(self, Self::IntentStagingV6 | Self::RevocationStagingV7 | Self::RenewalStagingV8)
+        matches!(
+            self,
+            Self::IntentStagingV6 | Self::RevocationStagingV7 | Self::RenewalStagingV8
+        )
     }
 
     pub(crate) fn has_revocations(self) -> bool {
@@ -544,7 +552,9 @@ pub(crate) fn validate_database(
         revocation_migration_digest: profile
             .has_revocations()
             .then(|| hash(MIGRATION_V7.as_bytes())),
-        renewal_migration_digest: profile.has_renewals().then(|| hash(MIGRATION_V8.as_bytes())),
+        renewal_migration_digest: profile
+            .has_renewals()
+            .then(|| hash(MIGRATION_V8.as_bytes())),
         sqlite_version: rusqlite::version().to_owned(),
         sqlite_source_id,
         migration_digest: hash(MIGRATION.as_bytes()),

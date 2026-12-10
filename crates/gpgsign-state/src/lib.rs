@@ -526,8 +526,7 @@ impl StateStore {
             (None, None)
         };
         let (intents, revocations) = if profile.has_intents() {
-            let catalog =
-                intent_staging::load(connection, &staged, &mapped, profile)?;
+            let catalog = intent_staging::load(connection, &staged, &mapped, profile)?;
             (Some(catalog.checkpoint), catalog.revocation_checkpoint)
         } else {
             (None, None)
@@ -555,12 +554,7 @@ impl StateStore {
             evidence_staging::load(&self.connection, &mapped, &pins)?;
         }
         if self.profile.has_intents() {
-            intent_staging::load(
-                &self.connection,
-                &staged,
-                &mapped,
-                self.profile,
-            )?;
+            intent_staging::load(&self.connection, &staged, &mapped, self.profile)?;
         }
         Ok(pins.records)
     }
@@ -580,12 +574,7 @@ impl StateStore {
         let pins = pin_staging::load(&transaction, &mapped)?;
         let catalog = evidence_staging::load(&transaction, &mapped, &pins)?;
         if self.profile.has_intents() {
-            intent_staging::load(
-                &transaction,
-                &staged,
-                &mapped,
-                self.profile,
-            )?;
+            intent_staging::load(&transaction, &staged, &mapped, self.profile)?;
         }
         transaction.rollback()?;
         Ok(catalog.records)
@@ -604,12 +593,7 @@ impl StateStore {
         let mapped = mapping::load(&transaction, &staged)?;
         let pins = pin_staging::load(&transaction, &mapped)?;
         evidence_staging::load(&transaction, &mapped, &pins)?;
-        let catalog = intent_staging::load(
-            &transaction,
-            &staged,
-            &mapped,
-            self.profile,
-        )?;
+        let catalog = intent_staging::load(&transaction, &staged, &mapped, self.profile)?;
         transaction.rollback()?;
         Ok(catalog.records)
     }
@@ -635,12 +619,7 @@ impl StateStore {
             }
         }
         if self.profile.has_intents() {
-            intent_staging::load(
-                &self.connection,
-                &staged,
-                &mapped,
-                self.profile,
-            )?;
+            intent_staging::load(&self.connection, &staged, &mapped, self.profile)?;
         }
         Ok(mapped)
     }
@@ -662,12 +641,7 @@ impl StateStore {
         if self.profile.has_mapping() {
             let mapped = mapping::load(&self.connection, &staged)?;
             if self.profile.has_intents() {
-                intent_staging::load(
-                    &self.connection,
-                    &staged,
-                    &mapped,
-                    self.profile,
-                )?;
+                intent_staging::load(&self.connection, &staged, &mapped, self.profile)?;
             }
             if self.profile.has_pins() {
                 let pins = pin_staging::load(&self.connection, &mapped)?;

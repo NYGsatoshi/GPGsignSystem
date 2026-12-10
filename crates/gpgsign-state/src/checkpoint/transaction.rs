@@ -614,7 +614,6 @@ impl PreparedMappingStore {
         )
     }
 
-
     pub fn create_renewal_staging(
         state_root: impl AsRef<Path>,
         journal_root: impl AsRef<Path>,
@@ -725,7 +724,6 @@ impl PreparedMappingStore {
             StorageProfile::RevocationStagingV7,
         )
     }
-
 
     pub fn open_renewal_staging(
         state_root: impl AsRef<Path>,
@@ -854,7 +852,6 @@ impl PreparedMappingStore {
             StorageProfile::RevocationStagingV7,
         )
     }
-
 
     pub fn recover_renewal_staging(
         state_root: impl AsRef<Path>,
@@ -1122,7 +1119,8 @@ impl PreparedMappingStore {
         }
         let profile = self.state.profile;
         self.apply(|connection| {
-            let changed = intent_staging::insert(connection, profile, None, plan, approval, intent, now)?;
+            let changed =
+                intent_staging::insert(connection, profile, None, plan, approval, intent, now)?;
             Ok((changed, changed))
         })
     }
@@ -1146,7 +1144,15 @@ impl PreparedMappingStore {
             return Err(ErrorCode::CheckpointMismatch.into());
         }
         self.apply(|connection| {
-            let changed = intent_staging::insert(connection, profile, Some(predecessor), plan, approval, intent, now)?;
+            let changed = intent_staging::insert(
+                connection,
+                profile,
+                Some(predecessor),
+                plan,
+                approval,
+                intent,
+                now,
+            )?;
             Ok((changed, changed))
         })
     }
@@ -1166,7 +1172,8 @@ impl PreparedMappingStore {
         }
         let profile = self.state.profile;
         self.apply(|connection| {
-            let changed = intent_staging::insert_revocation(connection, profile, plan_id, revocation)?;
+            let changed =
+                intent_staging::insert_revocation(connection, profile, plan_id, revocation)?;
             Ok((changed, changed))
         })
     }

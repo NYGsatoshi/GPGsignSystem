@@ -1324,7 +1324,11 @@ fn v6_cannot_report_a_checked_revocation_snapshot() {
     );
 }
 
-fn renewed_plan(prior: &ValidatedSigningPlan, number: u32, created: UtcSeconds) -> ValidatedSigningPlan {
+fn renewed_plan(
+    prior: &ValidatedSigningPlan,
+    number: u32,
+    created: UtcSeconds,
+) -> ValidatedSigningPlan {
     let mut value = gpgsign_contracts::parse_strict(prior.canonical_bytes()).unwrap();
     value["plan_id"] = json!(format!("00000000-0000-4000-8000-{number:012}"));
     value["authorization"]["created_at"] = json!(created);
@@ -1350,15 +1354,39 @@ fn v8_renewal_preserves_lineage_and_inherits_plan_revocation() {
     let mut store = PreparedMappingStore::create_renewal_staging(&root, &anchor, &id).unwrap();
     assert_eq!(store.state().unwrap().runtime().storage_version(), 8);
     assert!(store.head().unwrap().state().has_renewals());
-    assert!(store.state().unwrap().runtime().renewal_migration_digest().is_some());
+    assert!(
+        store
+            .state()
+            .unwrap()
+            .runtime()
+            .renewal_migration_digest()
+            .is_some()
+    );
     store.stage_configuration(&config, time(1)).unwrap();
     store.stage_resolution(&context, time(2)).unwrap();
     let head = store.head().unwrap().digest().clone();
-    store.stage_initial_intent(&head, &original, &approval, &intent, now).unwrap();
+    store
+        .stage_initial_intent(&head, &original, &approval, &intent, now)
+        .unwrap();
     let before = store.head().unwrap().clone();
     // No early renewal and no alternate root for the same binding.
-    assert!(store.stage_renewal_intent(before.digest(), original_id, &next, &next_approval, &next_intent, later).is_err());
-    assert!(store.stage_initial_intent(before.digest(), &next, &next_approval, &next_intent, later).is_err());
+    assert!(
+        store
+            .stage_renewal_intent(
+                before.digest(),
+                original_id,
+                &next,
+                &next_approval,
+                &next_intent,
+                later
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .stage_initial_intent(before.digest(), &next, &next_approval, &next_intent, later)
+            .is_err()
+    );
     assert_eq!(store.head().unwrap(), &before);
     let revoke = InitialRevocation::Approval(ApprovalRevocation {
         approval_id: approval.projection().id.clone(),
@@ -1366,32 +1394,104 @@ fn v8_renewal_preserves_lineage_and_inherits_plan_revocation() {
         reason_code: "USER_REVOKED".to_owned(),
         revoked_at: later,
     });
-    store.stage_initial_revocation(before.digest(), original_id, &revoke).unwrap();
+    store
+        .stage_initial_revocation(before.digest(), original_id, &revoke)
+        .unwrap();
     let revoked = store.head().unwrap().clone();
     // Fresh UUIDs are necessary, and a changed transform is not a renewal.
     let (reused, reused_intent) = initial_intent(&next, &context, &config);
-    assert!(store.stage_renewal_intent(revoked.digest(), original_id, &next, &reused, &reused_intent, later).is_err());
+    assert!(
+        store
+            .stage_renewal_intent(
+                revoked.digest(),
+                original_id,
+                &next,
+                &reused,
+                &reused_intent,
+                later
+            )
+            .is_err()
+    );
     let mut changed = gpgsign_contracts::parse_strict(next.canonical_bytes()).unwrap();
     changed["commits"][0]["committer_time"] = json!(later);
     let changed = plan(changed);
     let (changed_approval, changed_intent) = intent_with_ids(&changed, &context, &config, 921);
-    assert!(store.stage_renewal_intent(revoked.digest(), original_id, &changed, &changed_approval, &changed_intent, later).is_err());
+    assert!(
+        store
+            .stage_renewal_intent(
+                revoked.digest(),
+                original_id,
+                &changed,
+                &changed_approval,
+                &changed_intent,
+                later
+            )
+            .is_err()
+    );
     assert_eq!(store.head().unwrap(), &revoked);
-    assert!(store.stage_renewal_intent(revoked.digest(), original_id, &next, &next_approval, &next_intent, later).unwrap());
+    assert!(
+        store
+            .stage_renewal_intent(
+                revoked.digest(),
+                original_id,
+                &next,
+                &next_approval,
+                &next_intent,
+                later
+            )
+            .unwrap()
+    );
     let renewed = store.head().unwrap().clone();
     assert_ne!(renewed.state().intents(), revoked.state().intents());
     assert_eq!(renewed.state().revocations(), revoked.state().revocations());
     assert_ne!(next.digest(), original.digest());
-    assert_eq!(next_intent.document().transform_digest, intent.document().transform_digest);
+    assert_eq!(
+        next_intent.document().transform_digest,
+        intent.document().transform_digest
+    );
     // Historical replay, even after a successor sorts before its root, is a no-op.
-    assert!(!store.stage_initial_intent(renewed.digest(), &original, &approval, &intent, later).unwrap());
-    assert!(!store.stage_renewal_intent(renewed.digest(), original_id, &next, &next_approval, &next_intent, later).unwrap());
+    assert!(
+        !store
+            .stage_initial_intent(renewed.digest(), &original, &approval, &intent, later)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .stage_renewal_intent(
+                renewed.digest(),
+                original_id,
+                &next,
+                &next_approval,
+                &next_intent,
+                later
+            )
+            .unwrap()
+    );
     let fork = renewed_plan(&original, 2, later);
     let (fork_approval, fork_intent) = intent_with_ids(&fork, &context, &config, 931);
-    assert_eq!(store.stage_renewal_intent(renewed.digest(), original_id, &fork, &fork_approval, &fork_intent, later).unwrap_err().code(), ErrorCode::IdempotencyConflict);
+    assert_eq!(
+        store
+            .stage_renewal_intent(
+                renewed.digest(),
+                original_id,
+                &fork,
+                &fork_approval,
+                &fork_intent,
+                later
+            )
+            .unwrap_err()
+            .code(),
+        ErrorCode::IdempotencyConflict
+    );
     let records = store.state().unwrap().staged_initial_intents().unwrap();
-    let old = records.iter().find(|r| r.plan().document().plan_id == *original_id).unwrap();
-    let active = records.iter().find(|r| r.plan().document().plan_id == next.document().plan_id).unwrap();
+    let old = records
+        .iter()
+        .find(|r| r.plan().document().plan_id == *original_id)
+        .unwrap();
+    let active = records
+        .iter()
+        .find(|r| r.plan().document().plan_id == next.document().plan_id)
+        .unwrap();
     assert!(old.superseded());
     assert!(old.check_snapshot_at(now).is_err());
     assert_eq!(active.predecessor(), Some(original_id));
@@ -1403,34 +1503,87 @@ fn v8_renewal_preserves_lineage_and_inherits_plan_revocation() {
         reason_code: "POLICY_CHANGED".to_owned(),
         revoked_at: time(later.as_u64() + 1),
     });
-    assert!(store.stage_initial_revocation(renewed.digest(), original_id, &plan_revoked).unwrap());
+    assert!(
+        store
+            .stage_initial_revocation(renewed.digest(), original_id, &plan_revoked)
+            .unwrap()
+    );
     let after = store.head().unwrap().clone();
     let records = store.state().unwrap().staged_initial_intents().unwrap();
-    assert!(records.iter().all(|record| record.check_snapshot_at(later).is_err()));
+    assert!(
+        records
+            .iter()
+            .all(|record| record.check_snapshot_at(later).is_err())
+    );
     let successor = renewed_plan(&next, 3, next_approval.projection().expires_at);
-    let (successor_approval, successor_intent) = intent_with_ids(&successor, &context, &config, 941);
-    assert!(store.stage_renewal_intent(after.digest(), &next.document().plan_id, &successor, &successor_approval, &successor_intent, successor.document().authorization.created_at).is_err());
+    let (successor_approval, successor_intent) =
+        intent_with_ids(&successor, &context, &config, 941);
+    assert!(
+        store
+            .stage_renewal_intent(
+                after.digest(),
+                &next.document().plan_id,
+                &successor,
+                &successor_approval,
+                &successor_intent,
+                successor.document().authorization.created_at
+            )
+            .is_err()
+    );
     assert_eq!(store.head().unwrap(), &after);
     drop(store);
-    assert_eq!(PreparedMappingStore::open_revocation_staging(&root, &anchor, &id, after.digest()).unwrap_err().code(), ErrorCode::UnsupportedSchema);
-    let (store, phase) = PreparedMappingStore::recover_renewal_staging(&root, &anchor, &id, renewed.digest()).unwrap();
+    assert_eq!(
+        PreparedMappingStore::open_revocation_staging(&root, &anchor, &id, after.digest())
+            .unwrap_err()
+            .code(),
+        ErrorCode::UnsupportedSchema
+    );
+    let (store, phase) =
+        PreparedMappingStore::recover_renewal_staging(&root, &anchor, &id, renewed.digest())
+            .unwrap();
     assert_eq!(phase, CheckpointPhase::Committed);
     assert_eq!(store.head().unwrap(), &after);
-    assert_eq!(store.state().unwrap().staged_initial_intents().unwrap().len(), 2);
+    assert_eq!(
+        store
+            .state()
+            .unwrap()
+            .staged_initial_intents()
+            .unwrap()
+            .len(),
+        2
+    );
     assert!(store.state().unwrap().control().unwrap().paused());
     drop(store);
     let db = Connection::open(root.join(DATABASE_FILE_NAME)).unwrap();
-    for table in ["approval_record", "operation_intent", "signing_job", "approval_revocation", "plan_revocation"] {
-        let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap();
+    for table in [
+        "approval_record",
+        "operation_intent",
+        "signing_job",
+        "approval_revocation",
+        "plan_revocation",
+    ] {
+        let count: i64 = db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(count, 0);
     }
     assert!(db.execute("UPDATE staged_initial_intent SET predecessor_plan_id=NULL WHERE predecessor_plan_id IS NOT NULL", []).is_err());
-    let trigger: String = db.query_row("SELECT sql FROM sqlite_schema WHERE name='staged_initial_intent_update'", [], |row| row.get(0)).unwrap();
+    let trigger: String = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='staged_initial_intent_update'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     // Create a cycle by altering the root to point to its child. Restoring
     // the original trigger does not make the inconsistent catalog admissible.
     db.execute_batch(&format!("DROP TRIGGER staged_initial_intent_update; UPDATE staged_initial_intent SET predecessor_plan_id='{}' WHERE plan_id='{}'; {trigger};", next.document().plan_id, original_id)).unwrap();
     drop(db);
-    assert!(PreparedMappingStore::open_renewal_staging(&root, &anchor, &id, after.digest()).is_err());
+    assert!(
+        PreparedMappingStore::open_renewal_staging(&root, &anchor, &id, after.digest()).is_err()
+    );
 }
 
 #[test]
@@ -1449,15 +1602,36 @@ fn v8_expired_approval_can_be_renewed_without_reactivating_old_plan() {
     store.stage_configuration(&config, time(1)).unwrap();
     store.stage_resolution(&context, time(2)).unwrap();
     let head = store.head().unwrap().digest().clone();
-    store.stage_initial_intent(&head, &original, &approval, &intent, original.document().authorization.created_at).unwrap();
+    store
+        .stage_initial_intent(
+            &head,
+            &original,
+            &approval,
+            &intent,
+            original.document().authorization.created_at,
+        )
+        .unwrap();
     let head = store.head().unwrap().digest().clone();
-    store.stage_renewal_intent(&head, &original.document().plan_id, &next, &new_approval, &new_intent, expires).unwrap();
+    store
+        .stage_renewal_intent(
+            &head,
+            &original.document().plan_id,
+            &next,
+            &new_approval,
+            &new_intent,
+            expires,
+        )
+        .unwrap();
     let after = store.head().unwrap().clone();
     drop(store);
-    let store = PreparedMappingStore::open_renewal_staging(&root, &anchor, &id, after.digest()).unwrap();
+    let store =
+        PreparedMappingStore::open_renewal_staging(&root, &anchor, &id, after.digest()).unwrap();
     let records = store.state().unwrap().staged_initial_intents().unwrap();
     let old = records.iter().find(|r| r.superseded()).unwrap();
-    assert!(old.check_snapshot_at(original.document().authorization.created_at).is_err());
+    assert!(
+        old.check_snapshot_at(original.document().authorization.created_at)
+            .is_err()
+    );
     let active = records.iter().find(|r| !r.superseded()).unwrap();
     active.check_snapshot_at(expires).unwrap();
 }

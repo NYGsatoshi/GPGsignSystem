@@ -337,7 +337,11 @@ pub(crate) fn load(
     mapped: &mapping::Catalog,
     profile: StorageProfile,
 ) -> Result<Catalog> {
-    let predecessor_column = if profile.has_renewals() { "predecessor_plan_id" } else { "NULL" };
+    let predecessor_column = if profile.has_renewals() {
+        "predecessor_plan_id"
+    } else {
+        "NULL"
+    };
     let mut statement = connection.prepare(&format!(
         "SELECT plan_id,policy_id,binding_id,approval_id,job_id,intent_id,plan_digest,request_digest,plan_bytes,approval_bytes,request_bytes,staged_at,{predecessor_column} FROM staged_initial_intent ORDER BY plan_id",
     ))?;
@@ -384,10 +388,16 @@ pub(crate) fn load(
         }
         // Each independently checked projection is bound by the canonical
         // plan, approval evidence or intent digest. Include the original time.
-        bundle.predecessor = row.get::<_, Option<String>>(12)?
+        bundle.predecessor = row
+            .get::<_, Option<String>>(12)?
             .map(|value| PlanId::parse(&value).map_err(|_| ErrorCode::CorruptState))
             .transpose()?;
-        let mut entry = vec![json!(plan.digest()), json!(hash(&approval_bytes)), json!(intent.digest()), json!(staged_at)];
+        let mut entry = vec![
+            json!(plan.digest()),
+            json!(hash(&approval_bytes)),
+            json!(intent.digest()),
+            json!(staged_at),
+        ];
         if profile.has_renewals() {
             entry.push(json!(bundle.predecessor));
         }
@@ -429,7 +439,9 @@ fn validate_renewal(prior: &StagedInitialIntent, next: &StagedInitialIntent) -> 
         || created <= before.authorization.created_at
         || created < prior.staged_at
         || (created < prior.approval.projection().expires_at
-            && !revocations.approval().is_some_and(|fact| fact.revoked_at <= created))
+            && !revocations
+                .approval()
+                .is_some_and(|fact| fact.revoked_at <= created))
     {
         return Err(ErrorCode::ApprovalMismatch.into());
     }
@@ -454,25 +466,42 @@ fn validate_lineage(records: &mut [StagedInitialIntent]) -> Result<()> {
             if !predecessors.insert(id.clone()) {
                 return Err(ErrorCode::CorruptState.into());
             }
-            let prior = records.iter().find(|record| &record.plan.document().plan_id == id)
+            let prior = records
+                .iter()
+                .find(|record| &record.plan.document().plan_id == id)
                 .ok_or(ErrorCode::CorruptState)?;
             validate_renewal(prior, bundle).map_err(|_| ErrorCode::CorruptState)?;
         } else if !roots.insert(bundle.plan.document().binding_id.clone()) {
             return Err(ErrorCode::CorruptState.into());
         }
     }
-    let flags: Vec<_> = records.iter().map(|bundle| {
-        let mut parent = bundle.predecessor();
-        let mut revoked = false;
-        for _ in 0..records.len() {
-            let Some(id) = parent else { return Ok(revoked); };
-            let prior = records.iter().find(|record| &record.plan.document().plan_id == id)
-                .ok_or(ErrorCode::CorruptState)?;
-            revoked |= prior.revocations().ok_or(ErrorCode::CorruptState)?.plan().is_some();
-            parent = prior.predecessor();
-        }
-        if parent.is_some() { Err(ErrorCode::CorruptState.into()) } else { Ok(revoked) }
-    }).collect::<Result<_>>()?;
+    let flags: Vec<_> = records
+        .iter()
+        .map(|bundle| {
+            let mut parent = bundle.predecessor();
+            let mut revoked = false;
+            for _ in 0..records.len() {
+                let Some(id) = parent else {
+                    return Ok(revoked);
+                };
+                let prior = records
+                    .iter()
+                    .find(|record| &record.plan.document().plan_id == id)
+                    .ok_or(ErrorCode::CorruptState)?;
+                revoked |= prior
+                    .revocations()
+                    .ok_or(ErrorCode::CorruptState)?
+                    .plan()
+                    .is_some();
+                parent = prior.predecessor();
+            }
+            if parent.is_some() {
+                Err(ErrorCode::CorruptState.into())
+            } else {
+                Ok(revoked)
+            }
+        })
+        .collect::<Result<_>>()?;
     for (bundle, ancestor_revoked) in records.iter_mut().zip(flags) {
         bundle.superseded = predecessors.contains(&bundle.plan.document().plan_id);
         bundle.ancestor_plan_revoked = ancestor_revoked;
@@ -500,7 +529,11 @@ pub(crate) fn insert(
     let projection = approval.projection();
     // Find exact identity before testing binding conflicts. A root may have
     // successors whose UUIDs sort earlier than its own.
-    if let Some(existing) = catalog.records.iter().find(|record| record.plan.document().plan_id == data.plan_id) {
+    if let Some(existing) = catalog
+        .records
+        .iter()
+        .find(|record| record.plan.document().plan_id == data.plan_id)
+    {
         return if existing.predecessor() == predecessor
             && existing.plan.canonical_bytes() == plan.canonical_bytes()
             && existing.approval.evidence_bytes() == approval.evidence_bytes()
@@ -525,19 +558,36 @@ pub(crate) fn insert(
     if catalog.records.len() >= MAX_RECORDS {
         return Err(ErrorCode::BudgetExceeded.into());
     }
-    let bundle = build(plan, approval.evidence_bytes(), intent, now, &staged, &mapped)?;
+    let bundle = build(
+        plan,
+        approval.evidence_bytes(),
+        intent,
+        now,
+        &staged,
+        &mapped,
+    )?;
     if bundle.approval.projection() != projection {
         return Err(ErrorCode::ApprovalMismatch.into());
     }
     if let Some(id) = predecessor {
-        let prior = catalog.records.iter().find(|record| &record.plan.document().plan_id == id)
+        let prior = catalog
+            .records
+            .iter()
+            .find(|record| &record.plan.document().plan_id == id)
             .ok_or(ErrorCode::NotFound)?;
         if prior.superseded {
             return Err(ErrorCode::IdempotencyConflict.into());
         }
         if prior.ancestor_plan_revoked
-            || prior.revocations().ok_or(ErrorCode::CorruptState)?.plan().is_some()
-            || mapped.records.iter().any(|recipe| recipe.plan().document().binding_id == data.binding_id)
+            || prior
+                .revocations()
+                .ok_or(ErrorCode::CorruptState)?
+                .plan()
+                .is_some()
+            || mapped
+                .records
+                .iter()
+                .any(|recipe| recipe.plan().document().binding_id == data.binding_id)
         {
             return Err(ErrorCode::ApprovalInactive.into());
         }
@@ -568,19 +618,19 @@ pub(crate) fn insert(
         connection.execute(
             "INSERT INTO staged_initial_intent VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![
-        data.plan_id.as_str(),
-        data.policy.revision_id.as_str(),
-        data.binding_id.as_str(),
-        projection.id.as_str(),
-        request.job_id.as_str(),
-        request.intent_id.as_str(),
-        plan.digest().as_str(),
-        intent.digest().as_str(),
-        plan.canonical_bytes(),
-        approval.evidence_bytes(),
-        intent.canonical_bytes(),
-        now.as_u64() as i64,
-    ],
+                data.plan_id.as_str(),
+                data.policy.revision_id.as_str(),
+                data.binding_id.as_str(),
+                projection.id.as_str(),
+                request.job_id.as_str(),
+                request.intent_id.as_str(),
+                plan.digest().as_str(),
+                intent.digest().as_str(),
+                plan.canonical_bytes(),
+                approval.evidence_bytes(),
+                intent.canonical_bytes(),
+                now.as_u64() as i64,
+            ],
         )?;
     }
     Ok(true)
