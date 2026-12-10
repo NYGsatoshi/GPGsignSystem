@@ -74,6 +74,10 @@ The [Linux owner-session control increment](specs/implementation/linux-owner-con
 connects actual Unix peer credentials and a bounded IPC session to durable
 pause and receipt handling. It remains a pause-only library, not a signing service.
 
+The [Linux owner-control client increment](specs/implementation/linux-owner-control-client.md)
+adds peer/endpoint and response verification, typed pause/status/receipt calls,
+and explicit uncertain-outcome handling without automatic retries.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

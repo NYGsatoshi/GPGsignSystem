@@ -1,6 +1,9 @@
 //! Linux-only owner-session control transport. Only hello, status, pause and
 //! receipt lookup are admitted. No activation, resume, approval or signing.
 
+mod client;
+pub use client::{ControlClientError, ControlReceipt, ControlRemoteError, ControlStatus, OwnerControlClient};
+
 use std::{
     collections::BTreeSet,
     fs,
