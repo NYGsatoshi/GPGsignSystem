@@ -70,6 +70,10 @@ The [initial-intent renewal increment](specs/implementation/initial-renewal-stag
 preserves immutable manual reapproval lineage, with inherited plan revocation
 and independent checkpoint validation. It does not grant live authority.
 
+The [Linux owner-session control increment](specs/implementation/linux-owner-control.md)
+connects actual Unix peer credentials and a bounded IPC session to durable
+pause and receipt handling. It remains a pause-only library, not a signing service.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

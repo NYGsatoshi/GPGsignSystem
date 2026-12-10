@@ -15,6 +15,8 @@ mod filesystem;
 mod intent_staging;
 mod mapping;
 mod model;
+#[cfg(target_os = "linux")]
+pub mod owner_control;
 mod pin_staging;
 mod staging;
 

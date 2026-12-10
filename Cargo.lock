@@ -301,6 +301,7 @@ name = "gpgsign-state"
 version = "0.3.0"
 dependencies = [
  "base64",
+ "getrandom",
  "gpgsign-config",
  "gpgsign-contracts",
  "gpgsign-domain",
