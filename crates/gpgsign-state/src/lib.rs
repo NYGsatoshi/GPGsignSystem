@@ -119,6 +119,9 @@ impl StateStore {
         if profile.has_revocations() {
             database::initialize_revocations(&connection)?;
         }
+        if profile.has_renewals() {
+            database::initialize_renewals(&connection)?;
+        }
         let runtime = database::validate_database(&connection, profile)?;
         Self::check_catalogs(&connection, profile, None, None)?;
         audit::verify(&connection, Some(&AuditCheckpoint::genesis()))?;
@@ -237,7 +240,7 @@ impl StateStore {
                     return Err(ErrorCode::CheckpointMismatch.into());
                 }
                 if profile.has_intents() {
-                    intent_staging::load(connection, &catalog, &mapped, profile.has_revocations())?;
+                    intent_staging::load(connection, &catalog, &mapped, profile)?;
                 }
                 if profile.has_pins() {
                     let pins = pin_staging::load(connection, &mapped)?;
@@ -524,7 +527,7 @@ impl StateStore {
         };
         let (intents, revocations) = if profile.has_intents() {
             let catalog =
-                intent_staging::load(connection, &staged, &mapped, profile.has_revocations())?;
+                intent_staging::load(connection, &staged, &mapped, profile)?;
             (Some(catalog.checkpoint), catalog.revocation_checkpoint)
         } else {
             (None, None)
@@ -533,7 +536,8 @@ impl StateStore {
             .with_pins(pins)
             .with_evidence(evidence)
             .with_intents(intents)
-            .with_revocations(revocations))
+            .with_revocations(revocations)
+            .with_renewals(profile.has_renewals()))
     }
 
     /// All persisted non-authorizing pin claims in one checked v4 catalog.
@@ -555,7 +559,7 @@ impl StateStore {
                 &self.connection,
                 &staged,
                 &mapped,
-                self.profile.has_revocations(),
+                self.profile,
             )?;
         }
         Ok(pins.records)
@@ -580,7 +584,7 @@ impl StateStore {
                 &transaction,
                 &staged,
                 &mapped,
-                self.profile.has_revocations(),
+                self.profile,
             )?;
         }
         transaction.rollback()?;
@@ -604,7 +608,7 @@ impl StateStore {
             &transaction,
             &staged,
             &mapped,
-            self.profile.has_revocations(),
+            self.profile,
         )?;
         transaction.rollback()?;
         Ok(catalog.records)
@@ -635,7 +639,7 @@ impl StateStore {
                 &self.connection,
                 &staged,
                 &mapped,
-                self.profile.has_revocations(),
+                self.profile,
             )?;
         }
         Ok(mapped)
@@ -662,7 +666,7 @@ impl StateStore {
                     &self.connection,
                     &staged,
                     &mapped,
-                    self.profile.has_revocations(),
+                    self.profile,
                 )?;
             }
             if self.profile.has_pins() {

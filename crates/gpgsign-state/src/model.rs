@@ -185,6 +185,7 @@ pub struct RuntimeReport {
     pub(crate) evidence_migration_digest: Option<ContentDigest>,
     pub(crate) intent_migration_digest: Option<ContentDigest>,
     pub(crate) revocation_migration_digest: Option<ContentDigest>,
+    pub(crate) renewal_migration_digest: Option<ContentDigest>,
     pub(crate) sqlite_version: String,
     pub(crate) sqlite_source_id: String,
     pub(crate) migration_digest: ContentDigest,
@@ -221,6 +222,9 @@ impl RuntimeReport {
     }
     pub fn revocation_migration_digest(&self) -> Option<&ContentDigest> {
         self.revocation_migration_digest.as_ref()
+    }
+    pub fn renewal_migration_digest(&self) -> Option<&ContentDigest> {
+        self.renewal_migration_digest.as_ref()
     }
     pub fn sqlite_version(&self) -> &str {
         &self.sqlite_version
