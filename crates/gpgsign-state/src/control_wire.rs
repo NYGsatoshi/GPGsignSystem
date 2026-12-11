@@ -77,7 +77,10 @@ pub(crate) fn request_id(value: &Value) -> Result<UuidId> {
 }
 
 pub(crate) fn validate_hello(value: &Value) -> Result<()> {
-    exact_fields(value, &["version", "type", "request_id", "method", "params"])?;
+    exact_fields(
+        value,
+        &["version", "type", "request_id", "method", "params"],
+    )?;
     request_id(value)?;
     if value["version"].as_u64() != Some(1) || value["method"].as_str() != Some("hello") {
         return Err(ErrorCode::InvalidInput.into());
@@ -98,7 +101,10 @@ pub(crate) struct SessionRequests {
 
 impl SessionRequests {
     pub(crate) fn new(session: UuidId, hello: UuidId) -> Self {
-        Self { session, seen: BTreeSet::from([hello]) }
+        Self {
+            session,
+            seen: BTreeSet::from([hello]),
+        }
     }
 
     // The caller handles the version error after safe correlation, and must
@@ -205,14 +211,25 @@ mod tests {
     #[test]
     fn portable_wire_rejects_bad_lengths_and_strict_json() {
         let frame = encode_frame(&hello()).unwrap();
-        let header: [u8;4] = frame[..4].try_into().unwrap();
-        assert_eq!(frame_length(header).unwrap(), frame.len()-4);
+        let header: [u8; 4] = frame[..4].try_into().unwrap();
+        assert_eq!(frame_length(header).unwrap(), frame.len() - 4);
         let decoded = decode_body(&frame[4..]).unwrap();
         validate_hello(&decoded).unwrap();
         for length in [0, MAX_FRAME_BYTES as u32 + 1, u32::MAX] {
-            assert_eq!(frame_length(length.to_be_bytes()).unwrap_err().code(), ErrorCode::BudgetExceeded);
+            assert_eq!(
+                frame_length(length.to_be_bytes()).unwrap_err().code(),
+                ErrorCode::BudgetExceeded
+            );
         }
-        for body in [b"[]".as_slice(), b"{}".as_slice(), br#"{"a":1,"a":2}"#.as_slice(), br#"{"a":{"b":0,"b":1}}"#.as_slice(), b"{\"a\":1e0}", b"{}{}", b"{\"a\":\"\xff\"}"] {
+        for body in [
+            b"[]".as_slice(),
+            b"{}".as_slice(),
+            br#"{"a":1,"a":2}"#.as_slice(),
+            br#"{"a":{"b":0,"b":1}}"#.as_slice(),
+            b"{\"a\":1e0}",
+            b"{}{}",
+            b"{\"a\":\"\xff\"}",
+        ] {
             if body == b"{}" {
                 assert!(validate_hello(&decode_body(body).unwrap()).is_err());
             } else {
@@ -220,7 +237,12 @@ mod tests {
             }
         }
         assert!(encode_frame(&json!([])).is_err());
-        assert_eq!(encode_frame(&json!({"value":"a".repeat(MAX_FRAME_BYTES)})).unwrap_err().code(), ErrorCode::BudgetExceeded);
+        assert_eq!(
+            encode_frame(&json!({"value":"a".repeat(MAX_FRAME_BYTES)}))
+                .unwrap_err()
+                .code(),
+            ErrorCode::BudgetExceeded
+        );
         let mut forged = hello();
         forged["params"]["actor_id"] = json!("synthetic");
         assert!(validate_hello(&forged).is_err());
@@ -230,34 +252,37 @@ mod tests {
     fn portable_wire_session_and_mutation_projection_are_bounded() {
         let session = id(80);
         let mut seen = SessionRequests::new(session.clone(), id(1));
-        assert!(seen.correlate(&status(1,&session)).is_err());
-        assert!(seen.correlate(&status(2,&id(81))).is_err());
+        assert!(seen.correlate(&status(1, &session)).is_err());
+        assert!(seen.correlate(&status(2, &id(81))).is_err());
         for n in 2..=65 {
             let request = status(n, &session);
             assert_eq!(seen.correlate(&request).unwrap(), id(n));
             assert!(matches!(parse_control(&request).unwrap(), Request::Status));
         }
-        assert_eq!(seen.correlate(&status(66,&session)).unwrap_err().code(), ErrorCode::BudgetExceeded);
+        assert_eq!(
+            seen.correlate(&status(66, &session)).unwrap_err().code(),
+            ErrorCode::BudgetExceeded
+        );
         let mut value = json!({"version":1,"type":"request","request_id":id(3),
             "session_id":session,"method":"service.pause","operation_id":id(4),
             "expected_state_revision":7,"params":{"scope":"all","reason":"fixture"}});
         match parse_control(&value).unwrap() {
             Request::Pause(pause) => {
                 assert_eq!(pause.operation_id().as_str(), id(4).as_str());
-                assert_eq!(pause.expected_revision().as_u64(),7);
-                assert_eq!(pause.reason(),"fixture");
+                assert_eq!(pause.expected_revision().as_u64(), 7);
+                assert_eq!(pause.reason(), "fixture");
             }
             _ => panic!("unexpected request"),
         }
-        value["params"]["actor_id"]=json!("forged");
+        value["params"]["actor_id"] = json!("forged");
         assert!(parse_control(&value).is_err());
         value = json!({"version":1,"type":"request","request_id":id(3),"session_id":session,
             "method":"operation.get","params":{"operation_id":id(4)}});
         match parse_control(&value).unwrap() {
-            Request::Receipt(operation) => assert_eq!(operation.as_str(),id(4).as_str()),
+            Request::Receipt(operation) => assert_eq!(operation.as_str(), id(4).as_str()),
             _ => panic!("unexpected request"),
         }
-        value["method"]=json!("approval.decide");
+        value["method"] = json!("approval.decide");
         assert!(parse_control(&value).is_err());
     }
 
@@ -278,33 +303,46 @@ mod tests {
             let mut bytes = [0_u8; 16];
             getrandom::fill(&mut bytes).unwrap();
             let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-            format!(r"\\.\pipe\gpgsign-wire-test-{}-{suffix}", std::process::id())
+            format!(
+                r"\\.\pipe\gpgsign-wire-test-{}-{suffix}",
+                std::process::id()
+            )
         }
 
         fn options() -> ServerOptions {
             let mut options = ServerOptions::new();
-            options.first_pipe_instance(true).reject_remote_clients(true)
-                .max_instances(1).pipe_mode(PipeMode::Byte)
-                .in_buffer_size(4096).out_buffer_size(4096);
+            options
+                .first_pipe_instance(true)
+                .reject_remote_clients(true)
+                .max_instances(1)
+                .pipe_mode(PipeMode::Byte)
+                .in_buffer_size(4096)
+                .out_buffer_size(4096);
             options
         }
 
         // This test adapter uses the same body/length codec as Linux, with a
         // single absolute deadline for header plus body. No canceled partial
         // frame can be reused: the caller drops the pipe on every failure.
-        async fn read_frame(stream: &mut (impl AsyncRead + Unpin), deadline: Instant) -> Result<Value> {
-            let mut header = [0;4];
-            timeout_at(deadline, stream.read_exact(&mut header)).await
+        async fn read_frame(
+            stream: &mut (impl AsyncRead + Unpin),
+            deadline: Instant,
+        ) -> Result<Value> {
+            let mut header = [0; 4];
+            timeout_at(deadline, stream.read_exact(&mut header))
+                .await
                 .map_err(|_| ErrorCode::Io)??;
-            let mut body = vec![0;frame_length(header)?];
-            timeout_at(deadline,stream.read_exact(&mut body)).await
+            let mut body = vec![0; frame_length(header)?];
+            timeout_at(deadline, stream.read_exact(&mut body))
+                .await
                 .map_err(|_| ErrorCode::Io)??;
             decode_body(&body)
         }
 
         async fn write_frame(stream: &mut (impl AsyncWrite + Unpin), value: &Value) -> Result<()> {
             let bytes = encode_frame(value)?;
-            timeout(Duration::from_secs(5),stream.write_all(&bytes)).await
+            timeout(Duration::from_secs(5), stream.write_all(&bytes))
+                .await
                 .map_err(|_| ErrorCode::Io)??;
             Ok(())
         }
@@ -315,56 +353,95 @@ mod tests {
             let mut server = options().create(&name).unwrap();
             assert!(options().create(&name).is_err());
             let mut client = ClientOptions::new().open(&name).unwrap();
-            timeout(Duration::from_secs(5),server.connect()).await.unwrap().unwrap();
+            timeout(Duration::from_secs(5), server.connect())
+                .await
+                .unwrap()
+                .unwrap();
             let frame = encode_frame(&hello()).unwrap();
             let session = id(80);
             let sender = async {
                 for part in frame.chunks(3) {
                     client.write_all(part).await.unwrap();
                 }
-                write_frame(&mut client,&status(2,&session)).await.unwrap();
-                write_frame(&mut client,&status(3,&session)).await.unwrap();
+                write_frame(&mut client, &status(2, &session))
+                    .await
+                    .unwrap();
+                write_frame(&mut client, &status(3, &session))
+                    .await
+                    .unwrap();
             };
             let receiver = async {
-                let deadline = Instant::now()+Duration::from_secs(5);
+                let deadline = Instant::now() + Duration::from_secs(5);
                 let received = read_frame(&mut server, deadline).await.unwrap();
                 validate_hello(&received).unwrap();
-                let mut requests = SessionRequests::new(session.clone(), request_id(&received).unwrap());
-                for number in [2,3] {
-                    let request = read_frame(&mut server,deadline).await.unwrap();
-                    assert_eq!(requests.correlate(&request).unwrap(),id(number));
-                    assert!(matches!(parse_control(&request).unwrap(),Request::Status));
+                let mut requests =
+                    SessionRequests::new(session.clone(), request_id(&received).unwrap());
+                for number in [2, 3] {
+                    let request = read_frame(&mut server, deadline).await.unwrap();
+                    assert_eq!(requests.correlate(&request).unwrap(), id(number));
+                    assert!(matches!(parse_control(&request).unwrap(), Request::Status));
                 }
             };
-            timeout(Duration::from_secs(10),async { tokio::join!(sender,receiver); }).await.unwrap();
+            timeout(Duration::from_secs(10), async {
+                tokio::join!(sender, receiver);
+            })
+            .await
+            .unwrap();
             // Synthetic echo, not an authenticated server response.
-            write_frame(&mut server,&json!({"fixture":"complete"})).await.unwrap();
-            assert_eq!(read_frame(&mut client,Instant::now()+Duration::from_secs(5)).await.unwrap(),json!({"fixture":"complete"}));
+            write_frame(&mut server, &json!({"fixture":"complete"}))
+                .await
+                .unwrap();
+            assert_eq!(
+                read_frame(&mut client, Instant::now() + Duration::from_secs(5))
+                    .await
+                    .unwrap(),
+                json!({"fixture":"complete"})
+            );
         }
 
         #[tokio::test]
         async fn windows_native_pipe_bad_length_truncation_and_deadline() {
             for scenario in 0..3 {
-                let name=pipe_name();
-                let mut server=options().create(&name).unwrap();
-                let mut client=ClientOptions::new().open(&name).unwrap();
-                timeout(Duration::from_secs(5),server.connect()).await.unwrap().unwrap();
+                let name = pipe_name();
+                let mut server = options().create(&name).unwrap();
+                let mut client = ClientOptions::new().open(&name).unwrap();
+                timeout(Duration::from_secs(5), server.connect())
+                    .await
+                    .unwrap()
+                    .unwrap();
                 match scenario {
                     0 => {
-                        client.write_all(&((MAX_FRAME_BYTES+1) as u32).to_be_bytes()).await.unwrap();
-                        assert_eq!(read_frame(&mut server,Instant::now()+Duration::from_secs(5)).await.unwrap_err().code(),ErrorCode::BudgetExceeded);
+                        client
+                            .write_all(&((MAX_FRAME_BYTES + 1) as u32).to_be_bytes())
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            read_frame(&mut server, Instant::now() + Duration::from_secs(5))
+                                .await
+                                .unwrap_err()
+                                .code(),
+                            ErrorCode::BudgetExceeded
+                        );
                     }
                     1 => {
                         client.write_all(&8_u32.to_be_bytes()).await.unwrap();
                         client.write_all(b"{").await.unwrap();
                         drop(client);
-                        assert!(read_frame(&mut server,Instant::now()+Duration::from_secs(5)).await.is_err());
+                        assert!(
+                            read_frame(&mut server, Instant::now() + Duration::from_secs(5))
+                                .await
+                                .is_err()
+                        );
                     }
                     2 => {
                         client.write_all(&[0]).await.unwrap();
-                        assert!(read_frame(&mut server,Instant::now()+Duration::from_millis(100)).await.is_err());
+                        assert!(
+                            read_frame(&mut server, Instant::now() + Duration::from_millis(100))
+                                .await
+                                .is_err()
+                        );
                     }
-                    _=>unreachable!(),
+                    _ => unreachable!(),
                 }
             }
         }
