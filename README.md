@@ -78,6 +78,10 @@ The [Linux owner-control client increment](specs/implementation/linux-owner-cont
 adds peer/endpoint and response verification, typed pause/status/receipt calls,
 and explicit uncertain-outcome handling without automatic retries.
 
+The [shared control-wire and Windows pipe qualification increment](specs/implementation/windows-pipe-wire.md)
+reuses the strict Linux wire validators in actual Windows test pipes. It does
+not enable a Windows service or grant approval authority.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:

@@ -281,7 +281,7 @@ fn sync_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn check_journal_lock(root: &Path, lock: &File) -> Result<()> {
+fn check_journal_lock(root: &Path, lock: &filesystem::InstanceLock) -> Result<()> {
     filesystem::check_ancestors(root)?;
     filesystem::check_private_dir(root)?;
     let held = lock.metadata()?;
@@ -300,7 +300,7 @@ fn check_journal_lock(root: &Path, lock: &File) -> Result<()> {
 
 struct Journal {
     root: PathBuf,
-    lock: File,
+    lock: filesystem::InstanceLock,
     head: CheckpointHead,
 }
 
@@ -346,7 +346,7 @@ impl Journal {
         Ok(Self { root, lock, head })
     }
 
-    fn read(root: &Path, lock: &File, id: &UuidId) -> Result<CheckpointHead> {
+    fn read(root: &Path, lock: &filesystem::InstanceLock, id: &UuidId) -> Result<CheckpointHead> {
         check_journal_lock(root, lock)?;
         let mut generations = BTreeSet::new();
         for entry in fs::read_dir(root)? {

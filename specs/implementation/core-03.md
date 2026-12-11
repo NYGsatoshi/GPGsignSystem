@@ -62,7 +62,15 @@ alone does not prove a volume is local.
 An instance retains an exclusive file lock for the writer lifetime. Lock
 contention has a distinct bounded error, and the held lock's metadata is
 validated without opening a second content-reading handle. SQLite closes before
-the instance lock is released. New initialization uses filesystem create-new
+the instance lock is released. The private lock guard explicitly unlocks on
+Linux when dropped by its acquiring process, so temporary duplicates of the
+file description cannot retain a dead writer's lock. Failed acquisition does
+not create a guard. Other platforms retain close-based release. A native
+regression retains a duplicate across writer destruction, checks immediate
+reopen and verifies that closing the duplicate does not unlock the replacement.
+This addresses a demonstrable lock-lifetime defect; it does not prove the
+source of every SQLite Busy error. See the [Rust File locking API](https://doc.rust-lang.org/std/fs/struct.File.html#method.unlock).
+New initialization uses filesystem create-new
 semantics rather than assuming SQLite's `OPEN_EXCLUSIVE` flag prevents overwrite.
 
 The accepted [migration](../../contracts/sqlite/0001_initial.sql) is embedded

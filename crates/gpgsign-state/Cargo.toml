@@ -28,5 +28,9 @@ getrandom = "=0.4.3"
 [dev-dependencies]
 tempfile.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+getrandom = "=0.4.3"
+tokio = { workspace = true, features = ["net"] }
+
 [lints]
 workspace = true

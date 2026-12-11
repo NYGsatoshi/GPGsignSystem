@@ -15,7 +15,7 @@ const JOURNAL: &str = "state.sqlite3-journal";
 /// this file through a second handle while its byte-range lock is held.
 pub(crate) struct Files {
     pub(crate) root: PathBuf,
-    _lock: File,
+    _lock: InstanceLock,
 }
 
 impl Files {
@@ -265,7 +265,40 @@ pub(crate) fn private_new_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-pub(crate) fn open_lock(root: &Path, allow_create: bool) -> Result<File> {
+/// Private exclusive-lock owner, never a clonable or externally mutable handle.
+/// Linux flock belongs to the open file description; a transient duplicate
+/// (including during another thread's fork/exec) can outlive a File close.
+/// Explicit release by the acquiring process avoids retaining that stale lock.
+/// Windows and other targets retain their existing close-based release.
+pub(crate) struct InstanceLock {
+    file: File,
+    #[cfg(target_os = "linux")]
+    owner_process: u32,
+}
+
+impl InstanceLock {
+    pub(crate) fn metadata(&self) -> std::io::Result<fs::Metadata> {
+        self.file.metadata()
+    }
+
+    pub(crate) fn sync_all(&self) -> std::io::Result<()> {
+        self.file.sync_all()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        if self.owner_process == std::process::id() {
+            // Only an acquired guard can reach this point. The StateStore
+            // drops SQLite first; journal mutations are complete before drop.
+            // If unlock fails, closing the file remains the fail-closed fallback.
+            let _ = self.file.unlock();
+        }
+    }
+}
+
+pub(crate) fn open_lock(root: &Path, allow_create: bool) -> Result<InstanceLock> {
     let path = root.join(LOCK_FILE_NAME);
     let lock = match fs::symlink_metadata(&path) {
         Ok(metadata) => {
@@ -281,6 +314,43 @@ pub(crate) fn open_lock(root: &Path, allow_create: bool) -> Result<File> {
         fs::TryLockError::WouldBlock => ErrorCode::Busy,
         fs::TryLockError::Error(_) => ErrorCode::Io,
     })?;
+    let lock = InstanceLock {
+        file: lock,
+        #[cfg(target_os = "linux")]
+        owner_process: std::process::id(),
+    };
     check_file_metadata(&lock.metadata()?, 0)?;
     Ok(lock)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod lock_tests {
+    use super::*;
+    use crate::StateStore;
+
+    #[test]
+    fn linux_store_releases_instance_lock_with_retained_descriptor() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("state");
+        let store = StateStore::create(&root).unwrap();
+        // Model a duplicate of the open file description that temporarily
+        // survives the owning writer (e.g. during concurrent fork/exec).
+        let retained = store.files._lock.file.try_clone().unwrap();
+        assert_eq!(
+            StateStore::open(&root, None).unwrap_err().code(),
+            ErrorCode::Busy
+        );
+        drop(store);
+
+        let replacement = StateStore::open(&root, None).unwrap();
+        assert!(replacement.control().unwrap().paused());
+        // Closing an old duplicate must not release the replacement's lock.
+        drop(retained);
+        assert_eq!(
+            StateStore::open(&root, None).unwrap_err().code(),
+            ErrorCode::Busy
+        );
+        drop(replacement);
+        StateStore::open(&root, None).unwrap();
+    }
 }
