@@ -121,6 +121,23 @@ jobs:
         run: cargo build --workspace --locked
       - name: Test runtime crates and CLI
         run: cargo test --workspace --all-targets --locked
+      - name: Require named native Windows pipe wire tests
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import subprocess
+          names = (
+              'control_wire::tests::windows_pipe::windows_native_pipe_fragmented_frames_and_first_instance',
+              'control_wire::tests::windows_pipe::windows_native_pipe_bad_length_truncation_and_deadline',
+          )
+          for name in names:
+              completed = subprocess.run([
+                  'cargo', 'test', '--locked', '-p', 'gpgsign-state', '--lib',
+                  name, '--', '--exact',
+              ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              print(completed.stdout, flush=True)
+              if completed.returncode or f'test {name} ... ok' not in completed.stdout or '1 passed; 0 failed; 0 ignored' not in completed.stdout:
+                  raise SystemExit('Required native Windows pipe wire test did not run successfully: ' + name)
       - name: Exercise native OpenPGP verification and disposable signing
         run: python tools/check_native_openpgp.py
       - name: Test documentation

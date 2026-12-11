@@ -18,15 +18,15 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use gpgsign_contracts::{canonicalize, parse_strict};
-use gpgsign_domain::{OperationId, RowVersion, UtcSeconds, UuidId};
+use gpgsign_contracts::parse_strict;
+use gpgsign_domain::{UtcSeconds, UuidId};
 use serde_json::{Value, json};
 
-use crate::{ActorId, ErrorCode, PauseRequest, Result, StateError, StateStore, filesystem};
+use crate::{ActorId, ErrorCode, Result, StateError, StateStore, filesystem};
+use crate::control_wire::{MAX_REQUESTS, Request, SessionRequests, decode_body, encode_frame, exact_fields, frame_length, parse_control, request_id, text, uuid, validate_hello};
+pub use crate::control_wire::MAX_FRAME_BYTES;
 
 pub const SOCKET_NAME: &str = "control.sock";
-pub const MAX_FRAME_BYTES: usize = 4096;
-const MAX_REQUESTS: usize = 64;
 const MAX_SESSIONS: usize = 4096;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -168,27 +168,13 @@ fn read_frame(stream: &mut UnixStream, start_deadline: Instant) -> Result<Option
     // keep resetting the deadline. The first frame also obeys hello's cap.
     let deadline = start_deadline.min(Instant::now() + FRAME_TIMEOUT);
     read_exact_until(stream, &mut header[1..], deadline)?;
-    let length = u32::from_be_bytes(header) as usize;
-    if !(1..=MAX_FRAME_BYTES).contains(&length) {
-        return Err(ErrorCode::BudgetExceeded.into());
-    }
-    let mut body = vec![0; length];
+    let mut body = vec![0; frame_length(header)?];
     read_exact_until(stream, &mut body, deadline)?;
-    let value = parse_strict(&body).map_err(|_| ErrorCode::InvalidInput)?;
-    if !value.is_object() {
-        return Err(ErrorCode::InvalidInput.into());
-    }
-    Ok(Some(value))
+    Ok(Some(decode_body(&body)?))
 }
 
 fn write_frame(stream: &mut UnixStream, value: &Value) -> Result<()> {
-    let body = canonicalize(value)?;
-    if !(1..=MAX_FRAME_BYTES).contains(&body.len()) {
-        return Err(ErrorCode::BudgetExceeded.into());
-    }
-    let mut frame = Vec::with_capacity(4 + body.len());
-    frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    frame.extend_from_slice(&body);
+    let frame = encode_frame(value)?;
     let deadline = Instant::now() + WRITE_TIMEOUT;
     let mut pending = frame.as_slice();
     while !pending.is_empty() {
@@ -202,36 +188,6 @@ fn write_frame(stream: &mut UnixStream, value: &Value) -> Result<()> {
     }
     remaining(deadline)?;
     Ok(())
-}
-
-fn exact_fields(value: &Value, fields: &[&str]) -> Result<()> {
-    let object = value.as_object().ok_or(ErrorCode::InvalidInput)?;
-    if object.len() != fields.len() || fields.iter().any(|name| !object.contains_key(*name)) {
-        return Err(ErrorCode::InvalidInput.into());
-    }
-    Ok(())
-}
-
-fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
-    value[name].as_str().ok_or(ErrorCode::InvalidInput.into())
-}
-
-fn uuid(value: &Value, name: &str) -> Result<UuidId> {
-    UuidId::parse(text(value, name)?).map_err(|_| ErrorCode::InvalidInput.into())
-}
-
-fn display_metadata(value: &Value, name: &str) -> Result<()> {
-    if !(1..=64).contains(&text(value, name)?.chars().count()) {
-        return Err(ErrorCode::InvalidInput.into());
-    }
-    Ok(())
-}
-
-fn request_id(value: &Value) -> Result<UuidId> {
-    if value["type"].as_str() != Some("request") {
-        return Err(ErrorCode::InvalidInput.into());
-    }
-    uuid(value, "request_id")
 }
 
 fn success(request: &UuidId, session: &UuidId, result: Value) -> Value {
@@ -257,74 +213,6 @@ fn state_error(error: StateError) -> (&'static str, bool) {
         ErrorCode::BudgetExceeded => ("BUDGET_EXCEEDED", false),
         ErrorCode::RecoveryRequired => ("RECOVERY_REQUIRED", false),
         _ => ("INTERNAL_ERROR", false),
-    }
-}
-
-enum Request {
-    Status,
-    Receipt(OperationId),
-    Pause(PauseRequest),
-}
-
-fn parse_control(value: &Value) -> Result<Request> {
-    let fields = [
-        "version",
-        "type",
-        "request_id",
-        "method",
-        "params",
-        "session_id",
-    ];
-    let params = &value["params"];
-    match text(value, "method")? {
-        "status.get" => {
-            exact_fields(value, &fields)?;
-            exact_fields(params, &[])?;
-            Ok(Request::Status)
-        }
-        "operation.get" => {
-            exact_fields(value, &fields)?;
-            exact_fields(params, &["operation_id"])?;
-            Ok(Request::Receipt(
-                OperationId::parse(text(params, "operation_id")?)
-                    .map_err(|_| ErrorCode::InvalidInput)?,
-            ))
-        }
-        "service.pause" => {
-            exact_fields(
-                value,
-                &[
-                    "version",
-                    "type",
-                    "request_id",
-                    "method",
-                    "params",
-                    "session_id",
-                    "operation_id",
-                    "expected_state_revision",
-                ],
-            )?;
-            exact_fields(params, &["scope", "reason"])?;
-            if params["scope"].as_str() != Some("all") {
-                return Err(ErrorCode::InvalidInput.into());
-            }
-            let operation = OperationId::parse(text(value, "operation_id")?)
-                .map_err(|_| ErrorCode::InvalidInput)?;
-            let revision = RowVersion::new(
-                value["expected_state_revision"]
-                    .as_u64()
-                    .ok_or(ErrorCode::InvalidInput)?,
-            )
-            .map_err(|_| ErrorCode::InvalidInput)?;
-            Ok(Request::Pause(PauseRequest::new(
-                operation,
-                revision,
-                text(params, "reason")?,
-            )?))
-        }
-        // The remaining v1 methods, including resume and approval, are
-        // intentionally unavailable in this implementation. Fail closed.
-        _ => Err(ErrorCode::InvalidInput.into()),
     }
 }
 
@@ -435,20 +323,9 @@ impl OwnerControlServer {
             )?;
             return Err(ErrorCode::InvalidInput.into());
         }
-        exact_fields(
-            &hello,
-            &["version", "type", "request_id", "method", "params"],
-        )?;
-        if hello["method"].as_str() != Some("hello") {
-            return Err(ErrorCode::InvalidInput.into());
-        }
-        let params = &hello["params"];
-        exact_fields(params, &["client_name", "client_version"])?;
-        display_metadata(params, "client_name")?;
-        display_metadata(params, "client_version")?;
+        validate_hello(&hello)?;
         let session = self.new_session()?;
-        let mut seen = BTreeSet::new();
-        seen.insert(request.clone());
+        let mut seen = SessionRequests::new(session.clone(), request.clone());
         write_frame(
             &mut stream,
             &success(
@@ -466,10 +343,7 @@ impl OwnerControlServer {
             let Some(value) = read_frame(&mut stream, Instant::now() + IDLE_TIMEOUT)? else {
                 return Ok(());
             };
-            let request = request_id(&value)?;
-            if uuid(&value, "session_id")? != session || !seen.insert(request.clone()) {
-                return Err(ErrorCode::InvalidInput.into());
-            }
+            let request = seen.correlate(&value)?;
             if value["version"].as_u64() != Some(1) {
                 write_frame(
                     &mut stream,
