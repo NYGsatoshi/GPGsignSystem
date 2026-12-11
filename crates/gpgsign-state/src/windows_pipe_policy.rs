@@ -78,8 +78,10 @@ impl Sid {
             authority = (authority << 8) | u64::from(*byte);
         }
         let parts = data
-            .chunks_exact(4)
-            .map(|part| u32::from_le_bytes([part[0], part[1], part[2], part[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|part| u32::from_le_bytes(*part))
             .collect();
         Ok((Self { authority, parts }, start..end))
     }
@@ -129,7 +131,7 @@ fn offset(bytes: &[u8], start: usize, required: bool) -> Result<Option<usize>> {
     if value == 0 && !required {
         return Ok(None);
     }
-    if value < 20 || value % 4 != 0 || value >= bytes.len() {
+    if value < 20 || !value.is_multiple_of(4) || value >= bytes.len() {
         return Err(ErrorCode::InvalidInput.into());
     }
     Ok(Some(value))
@@ -220,7 +222,7 @@ impl WindowsPipePolicy {
             || word(bytes, acl_at + 4)? != 1
             || word(bytes, acl_at + 6)? != 0
             || acl_size < 16
-            || acl_size % 4 != 0
+            || !acl_size.is_multiple_of(4)
         {
             return Err(ErrorCode::PermissionDenied.into());
         }
