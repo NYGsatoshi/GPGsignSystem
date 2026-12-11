@@ -344,7 +344,11 @@ impl TransactionJournal {
         })
     }
 
-    fn read(root: &Path, lock: &filesystem::InstanceLock, id: &UuidId) -> Result<Vec<TransactionCheckpoint>> {
+    fn read(
+        root: &Path,
+        lock: &filesystem::InstanceLock,
+        id: &UuidId,
+    ) -> Result<Vec<TransactionCheckpoint>> {
         check_journal_lock(root, lock)?;
         let mut sequences = BTreeSet::new();
         for entry in fs::read_dir(root)? {
