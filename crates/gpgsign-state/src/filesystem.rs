@@ -284,3 +284,35 @@ pub(crate) fn open_lock(root: &Path, allow_create: bool) -> Result<File> {
     check_file_metadata(&lock.metadata()?, 0)?;
     Ok(lock)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod lock_tests {
+    use super::*;
+    use crate::StateStore;
+
+    #[test]
+    fn linux_store_releases_instance_lock_with_retained_descriptor() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("state");
+        let store = StateStore::create(&root).unwrap();
+        // Model a duplicate of the open file description that temporarily
+        // survives the owning writer (e.g. during concurrent fork/exec).
+        let retained = store.files._lock.try_clone().unwrap();
+        assert_eq!(
+            StateStore::open(&root, None).unwrap_err().code(),
+            ErrorCode::Busy
+        );
+        drop(store);
+
+        let replacement = StateStore::open(&root, None).unwrap();
+        assert!(replacement.control().unwrap().paused());
+        // Closing an old duplicate must not release the replacement's lock.
+        drop(retained);
+        assert_eq!(
+            StateStore::open(&root, None).unwrap_err().code(),
+            ErrorCode::Busy
+        );
+        drop(replacement);
+        StateStore::open(&root, None).unwrap();
+    }
+}
