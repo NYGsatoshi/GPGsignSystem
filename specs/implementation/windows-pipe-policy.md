@@ -41,16 +41,20 @@ test-process token. WindowsIdentity.Groups omits logon IDs and cannot supply
 this projection. Native logon attributes are checked by the Rust policy.
 
 The same disposable native oracle additionally attempts real client opens
-against the read-back DACL, with identification-only security quality of
-service. The exact individual rights must connect, and requests including
-GENERIC_WRITE or FILE_CREATE_PIPE_INSTANCE must fail with ERROR_ACCESS_DENIED
-before that connection. Busy, missing-pipe or other errors do not count as
-denial evidence. The successful handle remains alive while the server
-completes connection, with a five-second cancellation deadline and the
-existing outer Rust probe timeout. Rust checks all three reported outcomes
-in the existing mandatory named native test. No application bytes, SQLite
-access, token impersonation or credential use occur; IDs are not logged.
-The managed P/Invoke remains confined to the disposable test oracle.
+with identification-only security quality of service. Each of the three
+attempts uses an independent fresh single-instance pipe created with the
+same explicit policy; Rust checks all three actual handle descriptors.
+The exact individual rights must connect, and requests including
+GENERIC_WRITE or FILE_CREATE_PIPE_INSTANCE must return ERROR_ACCESS_DENIED.
+A successful broader open is reported as zero and fails the Rust assertion.
+Busy, missing-pipe or other errors do not count as denial evidence. The
+successful exact handle remains alive while the server completes connection,
+with a five-second cancellation deadline and the existing outer Rust probe
+timeout. Rust checks all three reported outcomes in the existing mandatory
+named native test. Fixed stage names, exception type, HRESULT and native
+error code distinguish probe failures without logging identity data.
+No application bytes, SQLite access, token impersonation or credential use
+occur. The managed P/Invoke remains confined to the disposable test oracle.
 
 This is same-logon access-rights and owner/DACL qualification when the native
 test passes, not cross-account isolation, production endpoint admission or

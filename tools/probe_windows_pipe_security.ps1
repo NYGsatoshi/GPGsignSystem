@@ -1,6 +1,6 @@
-# Native test oracle only. Creates a disposable pipe and tests one same-logon
-# client connection. No payload, live state or signing access. No token SID is
-# printed to CI logs by the Rust caller. Not for production admission.
+# Native test oracle only. Uses independent disposable pipes for exact and
+# broader same-logon access requests. No payload, live state or signing access.
+# No token SID is logged by Rust. Not for production admission.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $stage = 'load-assemblies'
@@ -27,26 +27,57 @@ try {
     $security = [System.IO.Pipes.PipeSecurity]::new()
     $security.SetSecurityDescriptorSddlForm($sddl)
     $requested = $security.GetSecurityDescriptorBinaryForm()
+    # Each probe gets a fresh single-instance pipe. An unexpectedly successful
+    # negative open cannot leave the positive fixture busy or disconnected.
+    function New-DisposablePipe([string]$Name) {
+        [System.IO.Pipes.NamedPipeServerStreamAcl]::Create(
+            $Name,
+            [System.IO.Pipes.PipeDirection]::InOut,
+            1,
+            [System.IO.Pipes.PipeTransmissionMode]::Byte,
+            [System.IO.Pipes.PipeOptions]::Asynchronous,
+            4096, 4096,
+            $security,
+            [System.IO.HandleInheritability]::None,
+            [System.IO.Pipes.PipeAccessRights]0
+        )
+    }
+    function Get-ActualDescriptor($Pipe) {
+        [System.IO.Pipes.PipesAclExtensions]::GetAccessControl($Pipe).GetSecurityDescriptorBinaryForm()
+    }
+
+    $stage = 'generic-write-create'
     $name = 'gpgsign-policy-test-' + [Guid]::NewGuid().ToString('N')
-    $stage = 'create-pipe'
-    $pipe = [System.IO.Pipes.NamedPipeServerStreamAcl]::Create(
-        $name,
-        [System.IO.Pipes.PipeDirection]::InOut,
-        1,
-        [System.IO.Pipes.PipeTransmissionMode]::Byte,
-        [System.IO.Pipes.PipeOptions]::Asynchronous,
-        4096, 4096,
-        $security,
-        [System.IO.HandleInheritability]::None,
-        [System.IO.Pipes.PipeAccessRights]0
-    )
+    $pipe = New-DisposablePipe $name
     try {
-        # Actual kernel object, not merely the requested security descriptor.
-        $stage = 'readback'
-        $actualSecurity = [System.IO.Pipes.PipesAclExtensions]::GetAccessControl($pipe)
-        $actual = $actualSecurity.GetSecurityDescriptorBinaryForm()
-        $stage = 'client-access'
-        $access = [GpgsignPipeTokenProbe]::CheckClientAccess($pipe, $name, [uint32]$mask)
+        $stage = 'generic-write-readback'
+        $genericDescriptor = [byte[]](Get-ActualDescriptor $pipe)
+        $stage = 'generic-write-open'
+        $genericError = [GpgsignPipeTokenProbe]::ProbeBroaderOpen($pipe, $name, [uint32]$mask, $true)
+    } finally {
+        $pipe.Dispose()
+    }
+
+    $stage = 'create-instance-create'
+    $name = 'gpgsign-policy-test-' + [Guid]::NewGuid().ToString('N')
+    $pipe = New-DisposablePipe $name
+    try {
+        $stage = 'create-instance-readback'
+        $instanceDescriptor = [byte[]](Get-ActualDescriptor $pipe)
+        $stage = 'create-instance-open'
+        $instanceError = [GpgsignPipeTokenProbe]::ProbeBroaderOpen($pipe, $name, [uint32]$mask, $false)
+    } finally {
+        $pipe.Dispose()
+    }
+
+    $stage = 'exact-client-create'
+    $name = 'gpgsign-policy-test-' + [Guid]::NewGuid().ToString('N')
+    $pipe = New-DisposablePipe $name
+    try {
+        $stage = 'exact-client-readback'
+        $actual = [byte[]](Get-ActualDescriptor $pipe)
+        $stage = 'exact-client-connect'
+        $connected = [GpgsignPipeTokenProbe]::CheckExactConnection($pipe, $name, [uint32]$mask)
     } finally {
         $pipe.Dispose()
     }
@@ -65,11 +96,13 @@ try {
         sddl = $sddl
         requested = [Convert]::ToBase64String($requested)
         actual = [Convert]::ToBase64String($actual)
+        generic_descriptor = [Convert]::ToBase64String($genericDescriptor)
+        instance_descriptor = [Convert]::ToBase64String($instanceDescriptor)
         broad = [Convert]::ToBase64String($broadSecurity.GetSecurityDescriptorBinaryForm())
         client_access = @{
-            generic_write_error = $access.GenericWriteError
-            create_instance_error = $access.CreateInstanceError
-            connected = $access.Connected
+            generic_write_error = $genericError
+            create_instance_error = $instanceError
+            connected = $connected
         }
     } | ConvertTo-Json -Compress
 } catch {
@@ -78,7 +111,11 @@ try {
     while ($null -ne $exception.InnerException) {
         $exception = $exception.InnerException
     }
-    [Console]::Error.WriteLine(('PROBE_FAILURE:{0}:{1}:{2:x8}' -f $stage, $exception.GetType().FullName, $exception.HResult))
+    $nativeError = 0
+    if ($exception -is [System.ComponentModel.Win32Exception]) {
+        $nativeError = $exception.NativeErrorCode
+    }
+    [Console]::Error.WriteLine(('PROBE_FAILURE:{0}:{1}:{2:x8}:{3}' -f $stage, $exception.GetType().FullName, $exception.HResult, $nativeError))
     exit 1
 } finally {
     if ($null -ne $identity) { $identity.Dispose() }

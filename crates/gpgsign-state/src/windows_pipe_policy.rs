@@ -474,7 +474,7 @@ mod tests {
             policy.sddl() == value["sddl"].as_str().unwrap(),
             "independent SDDL mismatch"
         );
-        for field in ["requested", "actual"] {
+        for field in ["requested", "actual", "generic_descriptor", "instance_descriptor"] {
             let encoded = value[field].as_str().expect("descriptor encoding");
             let bytes = STANDARD.decode(encoded).expect("descriptor base64");
             assert!(
@@ -486,9 +486,21 @@ mod tests {
                 .expect("native owner/DACL mismatch");
         }
         let access = &value["client_access"];
-        assert_eq!(access["generic_write_error"].as_u64(), Some(5));
-        assert_eq!(access["create_instance_error"].as_u64(), Some(5));
-        assert_eq!(access["connected"].as_bool(), Some(true));
+        assert_eq!(
+            access["connected"].as_bool(),
+            Some(true),
+            "exact native client connection did not complete"
+        );
+        assert_eq!(
+            access["generic_write_error"].as_u64(),
+            Some(5),
+            "GENERIC_WRITE must return ERROR_ACCESS_DENIED (0 means granted)"
+        );
+        assert_eq!(
+            access["create_instance_error"].as_u64(),
+            Some(5),
+            "FILE_CREATE_PIPE_INSTANCE must return ERROR_ACCESS_DENIED (0 means granted)"
+        );
         let broad = STANDARD.decode(value["broad"].as_str().unwrap()).unwrap();
         assert!(
             policy.check_descriptor(&broad).is_err(),

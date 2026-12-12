@@ -15,7 +15,6 @@ public static class GpgsignPipeTokenProbe
     private const int TokenLogonSid = 28;
     private const int ErrorInsufficientBuffer = 122;
     private const int MaximumTokenBytes = 4096;
-    private const int ErrorAccessDenied = 5;
     private const uint OpenExisting = 3;
     private const uint GenericWrite = 0x40000000;
     private const uint CreatePipeInstance = 4;
@@ -33,48 +32,43 @@ public static class GpgsignPipeTokenProbe
             OpenExisting, IdentificationSqos, IntPtr.Zero);
     }
 
-    private static int RequireDenied(string path, uint desiredAccess)
-    {
-        using (SafeFileHandle handle = OpenClient(path, desiredAccess))
-        {
-            int error = Marshal.GetLastWin32Error();
-            if (!handle.IsInvalid)
-                throw new InvalidOperationException("Unexpected client access grant");
-            if (error != ErrorAccessDenied)
-                throw new Win32Exception(error);
-            return error;
-        }
-    }
+    private const uint ExactClientAccess = 0x0012019b;
 
-    public sealed class ClientAccessProjection
-    {
-        public int GenericWriteError { get; }
-        public int CreateInstanceError { get; }
-        public bool Connected { get; }
-
-        internal ClientAccessProjection(int genericWriteError, int createInstanceError,
-            bool connected)
-        {
-            GenericWriteError = genericWriteError;
-            CreateInstanceError = createInstanceError;
-            Connected = connected;
-        }
-    }
-
-    // The denied attempts must fail with ACCESS_DENIED, not merely PIPE_BUSY
-    // or FILE_NOT_FOUND. Run them before the one successful connection.
-    public static ClientAccessProjection CheckClientAccess(
-        NamedPipeServerStream server, string name, uint desiredAccess)
+    private static string DisposablePath(NamedPipeServerStream server, string name)
     {
         const string prefix = "gpgsign-policy-test-";
         if (!name.StartsWith(prefix, StringComparison.Ordinal)
             || !Guid.TryParseExact(name.Substring(prefix.Length), "N", out _)
-            || server.IsConnected || (desiredAccess & CreatePipeInstance) != 0)
+            || server.IsConnected)
             throw new InvalidOperationException("Invalid disposable pipe probe");
+        return @"\\.\pipe\" + name;
+    }
 
-        string path = @"\\.\pipe\" + name;
-        int generic = RequireDenied(path, desiredAccess | GenericWrite);
-        int instance = RequireDenied(path, desiredAccess | CreatePipeInstance);
+    // Each attempt has its own disposable server with the same policy.
+    // Report zero for an unexpected successful open; Rust must reject it.
+    // The immediate Win32 result is preserved, including unexpected errors.
+    public static int ProbeBroaderOpen(
+        NamedPipeServerStream server, string name, uint desiredAccess, bool genericWrite)
+    {
+        string path = DisposablePath(server, name);
+        if (desiredAccess != ExactClientAccess)
+            throw new InvalidOperationException("Unexpected test access profile");
+
+        using (SafeFileHandle handle = OpenClient(path,
+            desiredAccess | (genericWrite ? GenericWrite : CreatePipeInstance)))
+        {
+            int error = Marshal.GetLastWin32Error();
+            return handle.IsInvalid ? error : 0;
+        }
+    }
+
+    public static bool CheckExactConnection(
+        NamedPipeServerStream server, string name, uint desiredAccess)
+    {
+        string path = DisposablePath(server, name);
+        if (desiredAccess != ExactClientAccess)
+            throw new InvalidOperationException("Unexpected test access profile");
+
         using (SafeFileHandle client = OpenClient(path, desiredAccess))
         {
             int error = Marshal.GetLastWin32Error();
@@ -84,9 +78,7 @@ public static class GpgsignPipeTokenProbe
             // handle is alive. No application bytes or impersonation.
             using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                 server.WaitForConnectionAsync(deadline.Token).GetAwaiter().GetResult();
-            if (!server.IsConnected)
-                throw new InvalidOperationException("Expected actual test connection");
-            return new ClientAccessProjection(generic, instance, server.IsConnected);
+            return server.IsConnected;
         }
     }
 
