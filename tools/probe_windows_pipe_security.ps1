@@ -1,6 +1,6 @@
-# Native test oracle only. Creates a disposable pipe with no accepted client,
-# no payload, no live state and no signing access. No token SID is printed to CI
-# logs by the Rust caller. Do not use this script for production admission.
+# Native test oracle only. Creates a disposable pipe and tests one same-logon
+# client connection. No payload, live state or signing access. No token SID is
+# printed to CI logs by the Rust caller. Not for production admission.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $stage = 'load-assemblies'
@@ -45,6 +45,8 @@ try {
         $stage = 'readback'
         $actualSecurity = [System.IO.Pipes.PipesAclExtensions]::GetAccessControl($pipe)
         $actual = $actualSecurity.GetSecurityDescriptorBinaryForm()
+        $stage = 'client-access'
+        $access = [GpgsignPipeTokenProbe]::CheckClientAccess($pipe, $name, [uint32]$mask)
     } finally {
         $pipe.Dispose()
     }
@@ -64,6 +66,11 @@ try {
         requested = [Convert]::ToBase64String($requested)
         actual = [Convert]::ToBase64String($actual)
         broad = [Convert]::ToBase64String($broadSecurity.GetSecurityDescriptorBinaryForm())
+        client_access = @{
+            generic_write_error = $access.GenericWriteError
+            create_instance_error = $access.CreateInstanceError
+            connected = $access.Connected
+        }
     } | ConvertTo-Json -Compress
 } catch {
     # Never emit native exception messages, which can contain identities or paths.

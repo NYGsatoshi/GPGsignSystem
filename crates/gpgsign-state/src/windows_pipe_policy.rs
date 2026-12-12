@@ -485,6 +485,10 @@ mod tests {
                 .check_descriptor(&bytes)
                 .expect("native owner/DACL mismatch");
         }
+        let access = &value["client_access"];
+        assert_eq!(access["generic_write_error"].as_u64(), Some(5));
+        assert_eq!(access["create_instance_error"].as_u64(), Some(5));
+        assert_eq!(access["connected"].as_bool(), Some(true));
         let broad = STANDARD.decode(value["broad"].as_str().unwrap()).unwrap();
         assert!(
             policy.check_descriptor(&broad).is_err(),

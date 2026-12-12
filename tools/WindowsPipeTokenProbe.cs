@@ -1,9 +1,12 @@
-// Windows CI test oracle only. Read the real test process access token.
-// No credential acquisition, token duplication, privilege change or impersonation.
+// Windows CI test oracle only. Inspect the current test process token and
+// connect only to its disposable pipe. No token duplication, privilege change,
+// impersonation, live state or signing authority.
 using System;
 using System.ComponentModel;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 public static class GpgsignPipeTokenProbe
@@ -12,6 +15,80 @@ public static class GpgsignPipeTokenProbe
     private const int TokenLogonSid = 28;
     private const int ErrorInsufficientBuffer = 122;
     private const int MaximumTokenBytes = 4096;
+    private const int ErrorAccessDenied = 5;
+    private const uint OpenExisting = 3;
+    private const uint GenericWrite = 0x40000000;
+    private const uint CreatePipeInstance = 4;
+    private const uint IdentificationSqos = 0x00110000;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string name, uint desiredAccess, uint shareMode, IntPtr securityAttributes,
+        uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+    private static SafeFileHandle OpenClient(string path, uint desiredAccess)
+    {
+        return CreateFileW(path, desiredAccess, 0, IntPtr.Zero,
+            OpenExisting, IdentificationSqos, IntPtr.Zero);
+    }
+
+    private static int RequireDenied(string path, uint desiredAccess)
+    {
+        using (SafeFileHandle handle = OpenClient(path, desiredAccess))
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (!handle.IsInvalid)
+                throw new InvalidOperationException("Unexpected client access grant");
+            if (error != ErrorAccessDenied)
+                throw new Win32Exception(error);
+            return error;
+        }
+    }
+
+    public sealed class ClientAccessProjection
+    {
+        public int GenericWriteError { get; }
+        public int CreateInstanceError { get; }
+        public bool Connected { get; }
+
+        internal ClientAccessProjection(int genericWriteError, int createInstanceError,
+            bool connected)
+        {
+            GenericWriteError = genericWriteError;
+            CreateInstanceError = createInstanceError;
+            Connected = connected;
+        }
+    }
+
+    // The denied attempts must fail with ACCESS_DENIED, not merely PIPE_BUSY
+    // or FILE_NOT_FOUND. Run them before the one successful connection.
+    public static ClientAccessProjection CheckClientAccess(
+        NamedPipeServerStream server, string name, uint desiredAccess)
+    {
+        const string prefix = "gpgsign-policy-test-";
+        if (!name.StartsWith(prefix, StringComparison.Ordinal)
+            || !Guid.TryParseExact(name.Substring(prefix.Length), "N", out _)
+            || server.IsConnected || (desiredAccess & CreatePipeInstance) != 0)
+            throw new InvalidOperationException("Invalid disposable pipe probe");
+
+        string path = @"\\.\pipe\" + name;
+        int generic = RequireDenied(path, desiredAccess | GenericWrite);
+        int instance = RequireDenied(path, desiredAccess | CreatePipeInstance);
+        using (SafeFileHandle client = OpenClient(path, desiredAccess))
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (client.IsInvalid)
+                throw new Win32Exception(error);
+            // Complete the actual server-side connection while the client
+            // handle is alive. No application bytes or impersonation.
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                server.WaitForConnectionAsync(deadline.Token).GetAwaiter().GetResult();
+            if (!server.IsConnected)
+                throw new InvalidOperationException("Expected actual test connection");
+            return new ClientAccessProjection(generic, instance, server.IsConnected);
+        }
+    }
 
     [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

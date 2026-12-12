@@ -35,17 +35,27 @@ and cross-logon claims. Windows CI additionally uses a bounded test-only
 PowerShell/.NET oracle to create a disposable explicit-DACL pipe and read
 the descriptor from the actual object handle. The Rust checker compares
 both requested and actual descriptors and rejects an independently built
-overbroad descriptor. The test-only managed token probe queries TokenLogonSid and TokenSessionId
-with bounded GetTokenInformation calls on the current test-process token.
-WindowsIdentity.Groups omits logon IDs and cannot supply this projection.
-Native logon attributes are checked by the Rust policy. The oracle does not
-accept connections, carry live data, open SQLite or test token impersonation;
-its IDs are not logged. The small managed P/Invoke is confined to the
-disposable test oracle; no production native adapter or Rust unsafe code is
-introduced.
-This is native owner/DACL readback evidence, not full isolation or
-production service admission. No runtime dependency or storage migration
-is introduced.
+overbroad descriptor. The test-only managed token probe queries TokenLogonSid
+and TokenSessionId with bounded GetTokenInformation calls on the current
+test-process token. WindowsIdentity.Groups omits logon IDs and cannot supply
+this projection. Native logon attributes are checked by the Rust policy.
+
+The same disposable native oracle additionally attempts real client opens
+against the read-back DACL, with identification-only security quality of
+service. The exact individual rights must connect, and requests including
+GENERIC_WRITE or FILE_CREATE_PIPE_INSTANCE must fail with ERROR_ACCESS_DENIED
+before that connection. Busy, missing-pipe or other errors do not count as
+denial evidence. The successful handle remains alive while the server
+completes connection, with a five-second cancellation deadline and the
+existing outer Rust probe timeout. Rust checks all three reported outcomes
+in the existing mandatory named native test. No application bytes, SQLite
+access, token impersonation or credential use occur; IDs are not logged.
+The managed P/Invoke remains confined to the disposable test oracle.
+
+This is same-logon access-rights and owner/DACL qualification when the native
+test passes, not cross-account isolation, production endpoint admission or
+peer-token authentication. No runtime dependency, storage migration or
+first-party Rust unsafe code is introduced.
 
 The [wire-only increment](windows-pipe-wire.md) remains test-only on
 Windows. A safe audited OS adapter is still required for actual token
