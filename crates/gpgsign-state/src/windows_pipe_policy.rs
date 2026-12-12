@@ -474,7 +474,12 @@ mod tests {
             policy.sddl() == value["sddl"].as_str().unwrap(),
             "independent SDDL mismatch"
         );
-        for field in ["requested", "actual", "generic_descriptor", "instance_descriptor"] {
+        for field in [
+            "requested",
+            "actual",
+            "generic_descriptor",
+            "instance_descriptor",
+        ] {
             let encoded = value[field].as_str().expect("descriptor encoding");
             let bytes = STANDARD.decode(encoded).expect("descriptor base64");
             assert!(
