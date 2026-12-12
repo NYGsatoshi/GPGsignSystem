@@ -10,13 +10,15 @@ try {
     Add-Type -AssemblyName System.Security.Principal.Windows
     $stage = 'current-identity'
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-    $stage = 'logon-sid'
     $owner = $identity.User.Value
-    $logons = @($identity.Groups | Where-Object { $_.Value -match '^S-1-5-5-[0-9]+-[0-9]+$' })
-    if ($logons.Count -ne 1) { throw 'Expected one native logon SID' }
-    $logon = $logons[0].Value
-    $stage = 'session'
-    $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    # WindowsIdentity.Groups intentionally filters out logon-ID groups.
+    # Query TokenLogonSid and TokenSessionId from the actual token instead.
+    $stage = 'compile-token-probe'
+    Add-Type -Path (Join-Path $PSScriptRoot 'WindowsPipeTokenProbe.cs')
+    $stage = 'token-projection'
+    $projection = [GpgsignPipeTokenProbe]::ReadCurrent()
+    $logon = $projection.Logon
+    $session = $projection.Session
     # Independent mask computation: read/write data + EA + attributes,
     # READ_CONTROL + SYNCHRONIZE. No FILE_CREATE_PIPE_INSTANCE grant.
     $mask = 1 -bor 2 -bor 8 -bor 16 -bor 128 -bor 256 -bor 0x20000 -bor 0x100000
@@ -57,6 +59,7 @@ try {
         owner = $owner
         logon = $logon
         session = $session
+        logon_attributes = $projection.Attributes
         sddl = $sddl
         requested = [Convert]::ToBase64String($requested)
         actual = [Convert]::ToBase64String($actual)

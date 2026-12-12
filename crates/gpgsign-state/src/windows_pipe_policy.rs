@@ -441,9 +441,9 @@ mod tests {
                 .find(|line| {
                     line.starts_with("PROBE_FAILURE:")
                         && line.len() <= 160
-                        && line.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || b":.-_".contains(&byte)
-                        })
+                        && line
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b":.-_".contains(&byte))
                 })
                 .unwrap_or("PROBE_FAILURE:unknown");
             panic!(
@@ -462,6 +462,14 @@ mod tests {
             u32::try_from(value["session"].as_u64().expect("session projection")).unwrap(),
         )
         .expect("supported native policy");
+        policy
+            .check_peer_projection(
+                value["owner"].as_str().unwrap(),
+                value["logon"].as_str().unwrap(),
+                u32::try_from(value["logon_attributes"].as_u64().unwrap()).unwrap(),
+                u32::try_from(value["session"].as_u64().unwrap()).unwrap(),
+            )
+            .expect("actual current-token projection");
         assert!(
             policy.sddl() == value["sddl"].as_str().unwrap(),
             "independent SDDL mismatch"

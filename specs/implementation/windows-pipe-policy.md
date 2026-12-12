@@ -35,8 +35,14 @@ and cross-logon claims. Windows CI additionally uses a bounded test-only
 PowerShell/.NET oracle to create a disposable explicit-DACL pipe and read
 the descriptor from the actual object handle. The Rust checker compares
 both requested and actual descriptors and rejects an independently built
-overbroad descriptor. The oracle does not accept connections, carry live
-data, open SQLite or test token impersonation; its IDs are not logged.
+overbroad descriptor. The test-only managed token probe queries TokenLogonSid and TokenSessionId
+with bounded GetTokenInformation calls on the current test-process token.
+WindowsIdentity.Groups omits logon IDs and cannot supply this projection.
+Native logon attributes are checked by the Rust policy. The oracle does not
+accept connections, carry live data, open SQLite or test token impersonation;
+its IDs are not logged. The small managed P/Invoke is confined to the
+disposable test oracle; no production native adapter or Rust unsafe code is
+introduced.
 This is native owner/DACL readback evidence, not full isolation or
 production service admission. No runtime dependency or storage migration
 is introduced.
