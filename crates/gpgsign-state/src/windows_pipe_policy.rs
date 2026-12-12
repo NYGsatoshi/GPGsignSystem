@@ -497,6 +497,34 @@ mod tests {
             "overbroad native descriptor accepted"
         );
 
+        let restricted_server = &value["restricted_server"];
+        let positive_server = &value["positive_server"];
+        let restricted_descriptor = STANDARD
+            .decode(restricted_server["descriptor"].as_str().unwrap())
+            .expect("restricted server descriptor encoding");
+        policy
+            .check_descriptor(&restricted_descriptor)
+            .expect("restricted server owner/DACL mismatch");
+        let positive_descriptor = STANDARD
+            .decode(positive_server["descriptor"].as_str().unwrap())
+            .expect("positive server descriptor encoding");
+        assert!(
+            policy.check_descriptor(&positive_descriptor).is_err(),
+            "positive-control descriptor must not pass the restricted policy"
+        );
+        // Only fixed expected outcomes may appear in the test log.
+        let server_result = |observation: &serde_json::Value| {
+            match observation["result"].as_str() {
+                Some("created") => "created",
+                Some("hresult-80070005") => "access_denied",
+                _ => "unexpected_or_missing_result",
+            }
+        };
+        let restricted_result = server_result(restricted_server);
+        let positive_result = server_result(positive_server);
+        let restricted_matches = restricted_server["policy_matches"].as_bool();
+        let positive_matches = positive_server["policy_matches"].as_bool();
+
         // Numeric observations only: never include the identity, token,
         // endpoint name, descriptor bytes or entire probe response in logs.
         // Check both broader requests together so the first failure cannot
@@ -513,11 +541,17 @@ mod tests {
                 && generic_error == Some(5)
                 && generic_granted.is_none()
                 && instance_error == Some(5)
-                && instance_granted.is_none(),
+                && instance_granted.is_none()
+                && restricted_matches == Some(true)
+                && positive_matches == Some(true)
+                && restricted_result == "access_denied"
+                && positive_result == "created",
             "native access qualification failed: connected={connected:?}, \
              exact_granted={exact_granted:x?}, generic_error={generic_error:?}, \
              generic_granted={generic_granted:x?}, instance_error={instance_error:?}, \
-             instance_granted={instance_granted:x?}"
+             instance_granted={instance_granted:x?}, restricted_server={restricted_result}, \
+             positive_server={positive_result}, restricted_matches={restricted_matches:?}, \
+             positive_matches={positive_matches:?}"
         );
     }
 }

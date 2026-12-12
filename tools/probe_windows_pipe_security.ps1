@@ -29,15 +29,23 @@ try {
     $requested = $security.GetSecurityDescriptorBinaryForm()
     # Each probe gets a fresh single-instance pipe. An unexpectedly successful
     # negative open cannot leave the positive fixture busy or disconnected.
-    function New-DisposablePipe([string]$Name) {
+    function New-DisposablePipe(
+        [string]$Name,
+        [System.IO.Pipes.PipeSecurity]$Policy = $security,
+        [int]$MaxInstances = 1
+    ) {
+        if ($Name -cnotmatch '^gpgsign-policy-test-[0-9a-f]{32}$' -or
+            $MaxInstances -notin @(1, 2)) {
+            throw [System.InvalidOperationException]::new('Invalid disposable server fixture')
+        }
         [System.IO.Pipes.NamedPipeServerStreamAcl]::Create(
             $Name,
             [System.IO.Pipes.PipeDirection]::InOut,
-            1,
+            $MaxInstances,
             [System.IO.Pipes.PipeTransmissionMode]::Byte,
             [System.IO.Pipes.PipeOptions]::Asynchronous,
             4096, 4096,
-            $security,
+            $Policy,
             [System.IO.HandleInheritability]::None,
             [System.IO.Pipes.PipeAccessRights]0
         )
@@ -82,11 +90,52 @@ try {
         $pipe.Dispose()
     }
     # Independent negative descriptor: add FILE_CREATE_PIPE_INSTANCE.
-    # Never install this ACL or create a pipe with it.
+    # Install only on a separate disposable positive-control pipe below.
+    # Never use this ACL on an application endpoint.
     $stage = 'negative-descriptor'
     $broadSecurity = [System.IO.Pipes.PipeSecurity]::new()
     $broadSddl = 'O:{0}D:P(A;;0x{1:x8};;;{2})' -f $owner, ($mask -bor 4), $logon
     $broadSecurity.SetSecurityDescriptorSddlForm($broadSddl)
+    # Use two slots so a one-instance limit cannot mask a missing ACL
+    # restriction. Keep the first handle alive during the second attempt.
+    # No application endpoint, payload, or signing state is involved.
+    function Test-SecondDisposableInstance([System.IO.Pipes.PipeSecurity]$Policy) {
+        $fixtureName = 'gpgsign-policy-test-' + [Guid]::NewGuid().ToString('N')
+        $first = New-DisposablePipe $fixtureName $Policy 2
+        try {
+            $actualSecurity = [System.IO.Pipes.PipesAclExtensions]::GetAccessControl($first)
+            $descriptor = $actualSecurity.GetSecurityDescriptorBinaryForm()
+            $sections = [System.Security.AccessControl.AccessControlSections]::Owner -bor
+                [System.Security.AccessControl.AccessControlSections]::Access
+            $matches = $actualSecurity.GetSecurityDescriptorSddlForm($sections) -ceq
+                $Policy.GetSecurityDescriptorSddlForm($sections)
+            $second = $null
+            try {
+                $second = New-DisposablePipe $fixtureName $Policy 2
+                $result = 'created'
+            } catch {
+                $failure = $_.Exception
+                while ($null -ne $failure.InnerException) {
+                    $failure = $failure.InnerException
+                }
+                $result = 'hresult-{0:x8}' -f $failure.HResult
+            } finally {
+                if ($null -ne $second) { $second.Dispose() }
+            }
+            @{
+                descriptor = [Convert]::ToBase64String($descriptor)
+                policy_matches = $matches
+                result = $result
+            }
+        } finally {
+            $first.Dispose()
+        }
+    }
+
+    $stage = 'server-instance-restricted'
+    $restrictedServer = Test-SecondDisposableInstance $security
+    $stage = 'server-instance-positive-control'
+    $positiveServer = Test-SecondDisposableInstance $broadSecurity
     $stage = 'serialize'
     @{
         owner = $owner
@@ -99,6 +148,8 @@ try {
         generic_descriptor = [Convert]::ToBase64String($genericDescriptor)
         instance_descriptor = [Convert]::ToBase64String($instanceDescriptor)
         broad = [Convert]::ToBase64String($broadSecurity.GetSecurityDescriptorBinaryForm())
+        restricted_server = $restrictedServer
+        positive_server = $positiveServer
         client_access = @{
             generic_write_error = $genericObservation.Error
             generic_write_granted = $genericObservation.GrantedAccess

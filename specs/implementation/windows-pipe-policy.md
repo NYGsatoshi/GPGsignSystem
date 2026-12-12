@@ -54,15 +54,24 @@ resolved dynamically in the test oracle). The exact connection must receive
 the exact individual mask. Both broader open results and their granted
 masks are evaluated together, without printing identities or pipe names.
 A broader client open is not itself proof that a second server instance
-can be created; that operation and its positive control require independent
-native qualification. No access check has been relaxed.
+can be created. An independent test uses two disposable server fixtures
+with capacity for two instances, keeping the first handle alive while
+attempting the second creation. The restricted descriptor must be read
+back and the second creation must return access denied. A separate
+positive-control fixture deliberately grants the additional instance bit
+and must allow the second creation. Its descriptor must fail the
+restricted policy. Both fixtures must match their requested owner and
+DACL. Neither fixture is an application endpoint.
+The two-instance capacity and positive control avoid treating an exhausted
+instance quota as evidence of ACL enforcement. Both outcomes are evaluated
+with the existing strict client access checks; none of those checks are
+relaxed.
 
-The previous candidate accepted a client request containing GENERIC_WRITE
-in both Windows CI runs despite matching descriptor readback. This is an
-unresolved native access qualification failure, not an admitted policy or
-a claim that Windows grants server-instance creation. Keep production
-Windows admission blocked pending resolution. The
-successful exact handle remains alive while the server completes connection,
+The previous candidate (1cbd6928) observed the exact client mask 0x0012019b
+and successful broader client opens with granted mask 0x0012019f in both
+Windows CI runs. The native server-creation outcome is not yet qualified.
+This is an unresolved qualification failure. Keep production Windows
+admission blocked pending resolution. The successful exact handle remains alive while the server completes connection,
 with a five-second cancellation deadline and the existing outer Rust probe
 timeout. Rust checks all three reported outcomes in the existing mandatory
 named native test. Fixed stage names, exception type, HRESULT and native
