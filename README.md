@@ -82,6 +82,10 @@ The [shared control-wire and Windows pipe qualification increment](specs/impleme
 reuses the strict Linux wire validators in actual Windows test pipes. It does
 not enable a Windows service or grant approval authority.
 
+The [Windows pipe policy and descriptor increment](specs/implementation/windows-pipe-policy.md)
+adds explicit logon-scoped DACL comparison, strict SID/token projections and
+native handle readback tests. Production Windows authentication remains disabled.
+
 ## Build the Rust foundation
 
 With the pinned Rust toolchain installed through rustup:
