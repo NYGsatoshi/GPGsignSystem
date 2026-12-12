@@ -129,6 +129,7 @@ jobs:
           names = (
               'control_wire::tests::windows_pipe::windows_native_pipe_fragmented_frames_and_first_instance',
               'control_wire::tests::windows_pipe::windows_native_pipe_bad_length_truncation_and_deadline',
+              'windows_pipe_policy::tests::windows_native_pipe_security_descriptor_readback',
           )
           for name in names:
               completed = subprocess.run([

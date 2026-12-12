@@ -21,6 +21,7 @@ mod model;
 pub mod owner_control;
 mod pin_staging;
 mod staging;
+pub mod windows_pipe_policy;
 
 pub use approval::{
     ApprovalActorKind, ApprovalDecision, ApprovalGate, ApprovalProjection, ApprovalRecord,
