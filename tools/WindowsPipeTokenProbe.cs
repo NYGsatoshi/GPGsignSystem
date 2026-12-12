@@ -33,6 +33,61 @@ public static class GpgsignPipeTokenProbe
     }
 
     private const uint ExactClientAccess = 0x0012019b;
+    private const int ObjectBasicInformation = 0;
+    private const int ObjectBasicInformationBytes = 56;
+
+    // Test-only observation of an already opened disposable handle. This API
+    // can change; never make it a production authentication dependency.
+    // PUBLIC_OBJECT_BASIC_INFORMATION contains fourteen 32-bit words;
+    // GrantedAccess is the second. Resolve the native API at runtime.
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int QueryObjectBasic(SafeFileHandle handle,
+        int informationClass, IntPtr information, uint length, out uint returnedLength);
+
+    private static uint ReadGrantedAccess(SafeFileHandle handle)
+    {
+        if (handle.IsInvalid || handle.IsClosed)
+            throw new InvalidOperationException("Invalid disposable client handle");
+        IntPtr module = NativeLibrary.Load("ntdll.dll");
+        try
+        {
+            var query = Marshal.GetDelegateForFunctionPointer<QueryObjectBasic>(
+                NativeLibrary.GetExport(module, "NtQueryObject"));
+            IntPtr buffer = Marshal.AllocHGlobal(ObjectBasicInformationBytes);
+            try
+            {
+                int status = query(handle, ObjectBasicInformation, buffer,
+                    ObjectBasicInformationBytes, out uint written);
+                if (status != 0)
+                    throw new ExternalException("Native object access query failed", status);
+                if (written != ObjectBasicInformationBytes)
+                    throw new InvalidOperationException("Unexpected object information length");
+                return unchecked((uint)Marshal.ReadInt32(buffer, 4));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        finally
+        {
+            NativeLibrary.Free(module);
+        }
+    }
+
+    public sealed class ClientAccessObservation
+    {
+        public int Error { get; }
+        public uint? GrantedAccess { get; }
+        public bool Connected { get; }
+
+        internal ClientAccessObservation(int error, uint? grantedAccess, bool connected)
+        {
+            Error = error;
+            GrantedAccess = grantedAccess;
+            Connected = connected;
+        }
+    }
 
     private static string DisposablePath(NamedPipeServerStream server, string name)
     {
@@ -47,7 +102,7 @@ public static class GpgsignPipeTokenProbe
     // Each attempt has its own disposable server with the same policy.
     // Report zero for an unexpected successful open; Rust must reject it.
     // The immediate Win32 result is preserved, including unexpected errors.
-    public static int ProbeBroaderOpen(
+    public static ClientAccessObservation ProbeBroaderOpen(
         NamedPipeServerStream server, string name, uint desiredAccess, bool genericWrite)
     {
         string path = DisposablePath(server, name);
@@ -58,11 +113,13 @@ public static class GpgsignPipeTokenProbe
             desiredAccess | (genericWrite ? GenericWrite : CreatePipeInstance)))
         {
             int error = Marshal.GetLastWin32Error();
-            return handle.IsInvalid ? error : 0;
+            return handle.IsInvalid
+                ? new ClientAccessObservation(error, null, false)
+                : new ClientAccessObservation(0, ReadGrantedAccess(handle), false);
         }
     }
 
-    public static bool CheckExactConnection(
+    public static ClientAccessObservation CheckExactConnection(
         NamedPipeServerStream server, string name, uint desiredAccess)
     {
         string path = DisposablePath(server, name);
@@ -78,7 +135,7 @@ public static class GpgsignPipeTokenProbe
             // handle is alive. No application bytes or impersonation.
             using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                 server.WaitForConnectionAsync(deadline.Token).GetAwaiter().GetResult();
-            return server.IsConnected;
+            return new ClientAccessObservation(0, ReadGrantedAccess(client), server.IsConnected);
         }
     }
 

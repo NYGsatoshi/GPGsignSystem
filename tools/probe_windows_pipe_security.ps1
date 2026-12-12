@@ -53,7 +53,7 @@ try {
         $stage = 'generic-write-readback'
         $genericDescriptor = [byte[]](Get-ActualDescriptor $pipe)
         $stage = 'generic-write-open'
-        $genericError = [GpgsignPipeTokenProbe]::ProbeBroaderOpen($pipe, $name, [uint32]$mask, $true)
+        $genericObservation = [GpgsignPipeTokenProbe]::ProbeBroaderOpen($pipe, $name, [uint32]$mask, $true)
     } finally {
         $pipe.Dispose()
     }
@@ -65,7 +65,7 @@ try {
         $stage = 'create-instance-readback'
         $instanceDescriptor = [byte[]](Get-ActualDescriptor $pipe)
         $stage = 'create-instance-open'
-        $instanceError = [GpgsignPipeTokenProbe]::ProbeBroaderOpen($pipe, $name, [uint32]$mask, $false)
+        $instanceObservation = [GpgsignPipeTokenProbe]::ProbeBroaderOpen($pipe, $name, [uint32]$mask, $false)
     } finally {
         $pipe.Dispose()
     }
@@ -77,7 +77,7 @@ try {
         $stage = 'exact-client-readback'
         $actual = [byte[]](Get-ActualDescriptor $pipe)
         $stage = 'exact-client-connect'
-        $connected = [GpgsignPipeTokenProbe]::CheckExactConnection($pipe, $name, [uint32]$mask)
+        $exactObservation = [GpgsignPipeTokenProbe]::CheckExactConnection($pipe, $name, [uint32]$mask)
     } finally {
         $pipe.Dispose()
     }
@@ -100,9 +100,12 @@ try {
         instance_descriptor = [Convert]::ToBase64String($instanceDescriptor)
         broad = [Convert]::ToBase64String($broadSecurity.GetSecurityDescriptorBinaryForm())
         client_access = @{
-            generic_write_error = $genericError
-            create_instance_error = $instanceError
-            connected = $connected
+            generic_write_error = $genericObservation.Error
+            generic_write_granted = $genericObservation.GrantedAccess
+            create_instance_error = $instanceObservation.Error
+            create_instance_granted = $instanceObservation.GrantedAccess
+            exact_granted = $exactObservation.GrantedAccess
+            connected = $exactObservation.Connected
         }
     } | ConvertTo-Json -Compress
 } catch {

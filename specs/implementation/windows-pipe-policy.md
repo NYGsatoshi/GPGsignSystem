@@ -47,7 +47,21 @@ same explicit policy; Rust checks all three actual handle descriptors.
 The exact individual rights must connect, and requests including
 GENERIC_WRITE or FILE_CREATE_PIPE_INSTANCE must return ERROR_ACCESS_DENIED.
 A successful broader open is reported as zero and fails the Rust assertion.
-Busy, missing-pipe or other errors do not count as denial evidence. The
+Busy, missing-pipe or other errors do not count as denial evidence.
+The test additionally reads the actual GrantedAccess mask of each successful
+disposable client handle using ObjectBasicInformation (NtQueryObject,
+resolved dynamically in the test oracle). The exact connection must receive
+the exact individual mask. Both broader open results and their granted
+masks are evaluated together, without printing identities or pipe names.
+A broader client open is not itself proof that a second server instance
+can be created; that operation and its positive control require independent
+native qualification. No access check has been relaxed.
+
+The previous candidate accepted a client request containing GENERIC_WRITE
+in both Windows CI runs despite matching descriptor readback. This is an
+unresolved native access qualification failure, not an admitted policy or
+a claim that Windows grants server-instance creation. Keep production
+Windows admission blocked pending resolution. The
 successful exact handle remains alive while the server completes connection,
 with a five-second cancellation deadline and the existing outer Rust probe
 timeout. Rust checks all three reported outcomes in the existing mandatory
@@ -71,4 +85,5 @@ is introduced. The production Windows listener and client remain absent.
 References: [pipe access rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights),
 [security descriptor control flags](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control),
 [SDDL](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-string-format),
-[NamedPipeServerStreamAcl.Create](https://learn.microsoft.com/en-us/dotnet/api/system.io.pipes.namedpipeserverstreamacl.create).
+[NamedPipeServerStreamAcl.Create](https://learn.microsoft.com/en-us/dotnet/api/system.io.pipes.namedpipeserverstreamacl.create),
+[NtQueryObject test-only observation](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryobject).

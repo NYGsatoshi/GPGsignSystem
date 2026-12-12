@@ -491,25 +491,33 @@ mod tests {
                 .expect("native owner/DACL mismatch");
         }
         let access = &value["client_access"];
-        assert_eq!(
-            access["connected"].as_bool(),
-            Some(true),
-            "exact native client connection did not complete"
-        );
-        assert_eq!(
-            access["generic_write_error"].as_u64(),
-            Some(5),
-            "GENERIC_WRITE must return ERROR_ACCESS_DENIED (0 means granted)"
-        );
-        assert_eq!(
-            access["create_instance_error"].as_u64(),
-            Some(5),
-            "FILE_CREATE_PIPE_INSTANCE must return ERROR_ACCESS_DENIED (0 means granted)"
-        );
         let broad = STANDARD.decode(value["broad"].as_str().unwrap()).unwrap();
         assert!(
             policy.check_descriptor(&broad).is_err(),
             "overbroad native descriptor accepted"
+        );
+
+        // Numeric observations only: never include the identity, token,
+        // endpoint name, descriptor bytes or entire probe response in logs.
+        // Check both broader requests together so the first failure cannot
+        // hide the outcome of the second.
+        let connected = access["connected"].as_bool();
+        let exact_granted = access["exact_granted"].as_u64();
+        let generic_error = access["generic_write_error"].as_u64();
+        let generic_granted = access["generic_write_granted"].as_u64();
+        let instance_error = access["create_instance_error"].as_u64();
+        let instance_granted = access["create_instance_granted"].as_u64();
+        assert!(
+            connected == Some(true)
+                && exact_granted == Some(u64::from(CLIENT_ACCESS_MASK))
+                && generic_error == Some(5)
+                && generic_granted.is_none()
+                && instance_error == Some(5)
+                && instance_granted.is_none(),
+            "native access qualification failed: connected={connected:?}, \
+             exact_granted={exact_granted:x?}, generic_error={generic_error:?}, \
+             generic_granted={generic_granted:x?}, instance_error={instance_error:?}, \
+             instance_granted={instance_granted:x?}"
         );
     }
 }
