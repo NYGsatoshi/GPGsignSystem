@@ -513,12 +513,10 @@ mod tests {
             "positive-control descriptor must not pass the restricted policy"
         );
         // Only fixed expected outcomes may appear in the test log.
-        let server_result = |observation: &serde_json::Value| {
-            match observation["result"].as_str() {
-                Some("created") => "created",
-                Some("hresult-80070005") => "access_denied",
-                _ => "unexpected_or_missing_result",
-            }
+        let server_result = |observation: &serde_json::Value| match observation["result"].as_str() {
+            Some("created") => "created",
+            Some("hresult-80070005") => "access_denied",
+            _ => "unexpected_or_missing_result",
         };
         let restricted_result = server_result(restricted_server);
         let positive_result = server_result(positive_server);
