@@ -7,7 +7,11 @@ server instance UUID. Before sending hello it checks the owner, ancestors,
 0700 runtime directory, 0600 pathname socket, device/inode and kernel peer
 UID. It rechecks endpoint identity and peer UID around exchanges. Linux
 nonblocking connect fails immediately if it cannot establish the connection;
-there is no automatic reconnect or retry.
+there is no automatic reconnect or retry. Client hello uses a shared
+10-second deadline for request/response; control exchanges use a shared
+30-second deadline after endpoint admission. Writes retain the five-second
+cap, and a reply that has missed the exchange deadline is not accepted.
+These deadlines do not cancel synchronous filesystem or state work.
 
 Only hello, status.get, service.pause and operation.get are represented.
 Requests use the existing bounded canonical frame decoder, OS-generated

@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::{
     CONTROL_TIMEOUT, FileIdentity, HELLO_TIMEOUT, MAX_FRAME_BYTES, MAX_REQUESTS, SOCKET_NAME,
-    exact_fields, owner_uid, peer_actor, random_id, read_frame, runtime_identity, socket_identity,
-    text, uuid, write_frame,
+    exact_fields, owner_uid, peer_actor, random_id, read_frame, remaining, runtime_identity,
+    socket_identity, text, uuid, write_frame,
 };
 use crate::{ErrorCode, PauseRequest, StateError};
 
@@ -396,17 +396,20 @@ impl OwnerControlClient {
         let mut stream = connect_now(&root.join(SOCKET_NAME))?;
         endpoint.verify(root, &stream)?;
         let request = random_id()?;
+        let deadline = Instant::now() + HELLO_TIMEOUT;
         write_frame(
             &mut stream,
             &json!({
                 "version":1,"type":"request","request_id":request,"method":"hello",
                 "params":{"client_name":"gpgsign-owner-control","client_version":env!("CARGO_PKG_VERSION")}
             }),
+            deadline,
         )?;
-        let reply = read_frame(&mut stream, Instant::now() + HELLO_TIMEOUT)?
+        let reply = read_frame(&mut stream, deadline)?
             .ok_or(ControlClientError::InvalidResponse)?;
         endpoint.verify(root, &stream)?;
         let session = hello_response(&reply, &request, expected_instance)?;
+        remaining(deadline)?;
         let mut seen = BTreeSet::new();
         seen.insert(request);
         Ok(Self {
@@ -521,14 +524,18 @@ impl OwnerControlClient {
         self.requests += 1;
         let deadline = Instant::now() + CONTROL_TIMEOUT;
         let result = (|| {
-            write_frame(&mut stream, &body)?;
+            write_frame(&mut stream, &body, deadline)?;
             let response =
                 read_frame(&mut stream, deadline)?.ok_or(ControlClientError::InvalidResponse)?;
             self.endpoint.verify(&self.root, &stream)?;
             if response_kind(&response, &request, Some(&self.session))? == "error" {
-                return Err(ControlClientError::Remote(remote_error(&response)?));
+                let error = remote_error(&response)?;
+                remaining(deadline)?;
+                return Err(ControlClientError::Remote(error));
             }
-            expected.check(&response["result"])
+            let checked = expected.check(&response["result"])?;
+            remaining(deadline)?;
+            Ok(checked)
         })();
         match result {
             Ok(checked) => {
