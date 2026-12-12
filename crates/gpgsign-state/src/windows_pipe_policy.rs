@@ -434,11 +434,23 @@ mod tests {
             .await
             .expect("native security probe deadline")
             .expect("native security probe launch");
-        assert!(
-            output.status.success(),
-            "native security probe failed ({:?})",
-            output.status.code()
-        );
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let diagnostic = stderr
+                .lines()
+                .find(|line| {
+                    line.starts_with("PROBE_FAILURE:")
+                        && line.len() <= 160
+                        && line.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || b":.-_".contains(&byte)
+                        })
+                })
+                .unwrap_or("PROBE_FAILURE:unknown");
+            panic!(
+                "native security probe failed ({:?}): {diagnostic}",
+                output.status.code()
+            );
+        }
         assert!(
             output.stdout.len() <= 8192,
             "native security probe output bound"

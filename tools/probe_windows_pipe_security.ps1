@@ -3,23 +3,30 @@
 # logs by the Rust caller. Do not use this script for production admission.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-Add-Type -AssemblyName System.IO.Pipes.AccessControl
-Add-Type -AssemblyName System.Security.Principal.Windows
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$stage = 'load-assemblies'
+$identity = $null
 try {
+    Add-Type -AssemblyName System.IO.Pipes.AccessControl
+    Add-Type -AssemblyName System.Security.Principal.Windows
+    $stage = 'current-identity'
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $stage = 'logon-sid'
     $owner = $identity.User.Value
     $logons = @($identity.Groups | Where-Object { $_.Value -match '^S-1-5-5-[0-9]+-[0-9]+$' })
     if ($logons.Count -ne 1) { throw 'Expected one native logon SID' }
     $logon = $logons[0].Value
+    $stage = 'session'
     $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
     # Independent mask computation: read/write data + EA + attributes,
     # READ_CONTROL + SYNCHRONIZE. No FILE_CREATE_PIPE_INSTANCE grant.
     $mask = 1 -bor 2 -bor 8 -bor 16 -bor 128 -bor 256 -bor 0x20000 -bor 0x100000
     $sddl = 'O:{0}D:P(A;;0x{1:x8};;;{2})' -f $owner, $mask, $logon
+    $stage = 'requested-descriptor'
     $security = [System.IO.Pipes.PipeSecurity]::new()
     $security.SetSecurityDescriptorSddlForm($sddl)
     $requested = $security.GetSecurityDescriptorBinaryForm()
     $name = 'gpgsign-policy-test-' + [Guid]::NewGuid().ToString('N')
+    $stage = 'create-pipe'
     $pipe = [System.IO.Pipes.NamedPipeServerStreamAcl]::Create(
         $name,
         [System.IO.Pipes.PipeDirection]::InOut,
@@ -33,6 +40,7 @@ try {
     )
     try {
         # Actual kernel object, not merely the requested security descriptor.
+        $stage = 'readback'
         $actualSecurity = [System.IO.Pipes.PipesAclExtensions]::GetAccessControl($pipe)
         $actual = $actualSecurity.GetSecurityDescriptorBinaryForm()
     } finally {
@@ -40,9 +48,11 @@ try {
     }
     # Independent negative descriptor: add FILE_CREATE_PIPE_INSTANCE.
     # Never install this ACL or create a pipe with it.
+    $stage = 'negative-descriptor'
     $broadSecurity = [System.IO.Pipes.PipeSecurity]::new()
     $broadSddl = 'O:{0}D:P(A;;0x{1:x8};;;{2})' -f $owner, ($mask -bor 4), $logon
     $broadSecurity.SetSecurityDescriptorSddlForm($broadSddl)
+    $stage = 'serialize'
     @{
         owner = $owner
         logon = $logon
@@ -52,6 +62,14 @@ try {
         actual = [Convert]::ToBase64String($actual)
         broad = [Convert]::ToBase64String($broadSecurity.GetSecurityDescriptorBinaryForm())
     } | ConvertTo-Json -Compress
+} catch {
+    # Never emit native exception messages, which can contain identities or paths.
+    $exception = $_.Exception
+    while ($null -ne $exception.InnerException) {
+        $exception = $exception.InnerException
+    }
+    [Console]::Error.WriteLine(('PROBE_FAILURE:{0}:{1}:{2:x8}' -f $stage, $exception.GetType().FullName, $exception.HResult))
+    exit 1
 } finally {
-    $identity.Dispose()
+    if ($null -ne $identity) { $identity.Dispose() }
 }
