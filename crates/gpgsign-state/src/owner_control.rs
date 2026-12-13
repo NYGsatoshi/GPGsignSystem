@@ -176,9 +176,10 @@ fn read_frame(stream: &mut UnixStream, start_deadline: Instant) -> Result<Option
     Ok(Some(decode_body(&body)?))
 }
 
-fn write_frame(stream: &mut UnixStream, value: &Value) -> Result<()> {
+fn write_frame(stream: &mut UnixStream, value: &Value, deadline: Instant) -> Result<()> {
+    let deadline = deadline.min(Instant::now() + WRITE_TIMEOUT);
+    remaining(deadline)?;
     let frame = encode_frame(value)?;
-    let deadline = Instant::now() + WRITE_TIMEOUT;
     let mut pending = frame.as_slice();
     while !pending.is_empty() {
         stream.set_write_timeout(Some(remaining(deadline)?))?;
@@ -316,13 +317,19 @@ impl OwnerControlServer {
         let (mut stream, _) = self.listener.accept()?;
         self.check_endpoint()?;
         let actor = peer_actor(&stream, self.owner)?;
-        let hello = read_frame(&mut stream, Instant::now() + HELLO_TIMEOUT)?
-            .ok_or(ErrorCode::InvalidInput)?;
+        let hello_deadline = Instant::now() + HELLO_TIMEOUT;
+        let hello = read_frame(&mut stream, hello_deadline)?.ok_or(ErrorCode::InvalidInput)?;
+        self.check_endpoint()?;
+        if peer_actor(&stream, self.owner)? != actor {
+            return Err(ErrorCode::PermissionDenied.into());
+        }
+        remaining(hello_deadline)?;
         let request = request_id(&hello)?;
         if hello["version"].as_u64() != Some(1) {
             write_frame(
                 &mut stream,
                 &failure(&request, None, "UNSUPPORTED_VERSION", false),
+                hello_deadline,
             )?;
             return Err(ErrorCode::InvalidInput.into());
         }
@@ -340,17 +347,24 @@ impl OwnerControlServer {
                     "manual_authorization_boundary":"trusted_user_session"
                 }),
             ),
+            hello_deadline,
         )?;
 
         for _ in 0..MAX_REQUESTS {
             let Some(value) = read_frame(&mut stream, Instant::now() + IDLE_TIMEOUT)? else {
                 return Ok(());
             };
+            let deadline = Instant::now() + CONTROL_TIMEOUT;
+            self.check_endpoint()?;
+            if peer_actor(&stream, self.owner)? != actor {
+                return Err(ErrorCode::PermissionDenied.into());
+            }
             let request = seen.correlate(&value)?;
             if value["version"].as_u64() != Some(1) {
                 write_frame(
                     &mut stream,
                     &failure(&request, Some(&session), "UNSUPPORTED_VERSION", false),
+                    deadline,
                 )?;
                 return Err(ErrorCode::InvalidInput.into());
             }
@@ -359,7 +373,7 @@ impl OwnerControlServer {
             if peer_actor(&stream, self.owner)? != actor {
                 return Err(ErrorCode::PermissionDenied.into());
             }
-            let deadline = Instant::now() + CONTROL_TIMEOUT;
+            remaining(deadline)?;
             let response = match self.handle(&actor, control) {
                 Ok(result) => success(&request, &session, result),
                 Err(error) => {
@@ -371,7 +385,11 @@ impl OwnerControlServer {
             // deadline elapsed, disconnect; operation.get or same-ID replay
             // can recover the durable receipt on a fresh connection.
             remaining(deadline)?;
-            write_frame(&mut stream, &response)?;
+            self.check_endpoint()?;
+            if peer_actor(&stream, self.owner)? != actor {
+                return Err(ErrorCode::PermissionDenied.into());
+            }
+            write_frame(&mut stream, &response, deadline)?;
         }
         Ok(())
     }
@@ -422,6 +440,19 @@ mod tests {
         assert_eq!(
             peer_actor(&right, owner ^ 1).unwrap_err().code(),
             ErrorCode::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn linux_expired_exchange_deadline_writes_no_frame() {
+        let (mut left, mut right) = UnixStream::pair().unwrap();
+        let error = write_frame(&mut left, &json!({}), Instant::now()).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::Io);
+        right.set_nonblocking(true).unwrap();
+        let mut byte = [0];
+        assert_eq!(
+            right.read(&mut byte).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
         );
     }
 
