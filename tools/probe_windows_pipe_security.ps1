@@ -136,6 +136,40 @@ try {
     $restrictedServer = Test-SecondDisposableInstance $security
     $stage = 'server-instance-positive-control'
     $positiveServer = Test-SecondDisposableInstance $broadSecurity
+    # Candidate only: test an explicit deny for the additional bit, followed
+    # by the same narrow allow ACE. Do not admit this alternative into the
+    # production policy or use it on any non-disposable endpoint.
+    $stage = 'explicit-deny-policy'
+    $denySecurity = [System.IO.Pipes.PipeSecurity]::new()
+    $denySddl = 'O:{0}D:P(D;;0x00000004;;;{2})(A;;0x{1:x8};;;{2})' -f $owner, $mask, $logon
+    $denySecurity.SetSecurityDescriptorSddlForm($denySddl)
+    $sections = [System.Security.AccessControl.AccessControlSections]::Owner -bor
+        [System.Security.AccessControl.AccessControlSections]::Access
+    $denyMatches = $true
+    $denyObservations = @{}
+    foreach ($kind in @('exact', 'generic', 'instance')) {
+        $stage = 'explicit-deny-' + $kind
+        $fixtureName = 'gpgsign-policy-test-' + [Guid]::NewGuid().ToString('N')
+        $fixture = New-DisposablePipe $fixtureName $denySecurity
+        try {
+            $readback = [System.IO.Pipes.PipesAclExtensions]::GetAccessControl($fixture)
+            $denyMatches = $denyMatches -and (
+                $readback.GetSecurityDescriptorSddlForm($sections) -ceq
+                    $denySecurity.GetSecurityDescriptorSddlForm($sections))
+            if ($kind -ceq 'exact') {
+                $denyObservations[$kind] = [GpgsignPipeTokenProbe]::CheckExactConnection(
+                    $fixture, $fixtureName, [uint32]$mask)
+            } else {
+                $denyObservations[$kind] = [GpgsignPipeTokenProbe]::ProbeBroaderOpen(
+                    $fixture, $fixtureName, [uint32]$mask, ($kind -ceq 'generic'))
+            }
+        } finally {
+            $fixture.Dispose()
+        }
+    }
+    $stage = 'explicit-deny-server'
+    $denyServer = Test-SecondDisposableInstance $denySecurity
+
     $stage = 'serialize'
     @{
         owner = $owner
@@ -150,6 +184,17 @@ try {
         broad = [Convert]::ToBase64String($broadSecurity.GetSecurityDescriptorBinaryForm())
         restricted_server = $restrictedServer
         positive_server = $positiveServer
+        explicit_deny = @{
+            policy_matches = $denyMatches
+            connected = $denyObservations['exact'].Connected
+            exact_granted = $denyObservations['exact'].GrantedAccess
+            generic_error = $denyObservations['generic'].Error
+            generic_granted = $denyObservations['generic'].GrantedAccess
+            instance_error = $denyObservations['instance'].Error
+            instance_granted = $denyObservations['instance'].GrantedAccess
+            server_matches = $denyServer.policy_matches
+            server_result = $denyServer.result
+        }
         client_access = @{
             generic_write_error = $genericObservation.Error
             generic_write_granted = $genericObservation.GrantedAccess

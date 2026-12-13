@@ -523,6 +523,26 @@ mod tests {
         let restricted_matches = restricted_server["policy_matches"].as_bool();
         let positive_matches = positive_server["policy_matches"].as_bool();
 
+        // The alternate deny-ACE fixture is diagnostic, not an admitted
+        // policy. Do not use it to override the original qualification gate.
+        let candidate = &value["explicit_deny"];
+        let candidate_exact = candidate["exact_granted"].as_u64();
+        let candidate_generic = candidate["generic_error"].as_u64();
+        let candidate_instance = candidate["instance_error"].as_u64();
+        let candidate_generic_grant = candidate["generic_granted"].as_u64();
+        let candidate_instance_grant = candidate["instance_granted"].as_u64();
+        let candidate_server = candidate["server_result"].as_str() == Some("hresult-80070005");
+        let candidate_matches = candidate["policy_matches"].as_bool() == Some(true)
+            && candidate["server_matches"].as_bool() == Some(true);
+        let candidate_pass = candidate_matches
+            && candidate["connected"].as_bool() == Some(true)
+            && candidate_exact == Some(u64::from(CLIENT_ACCESS_MASK))
+            && candidate_generic == Some(5)
+            && candidate_generic_grant.is_none()
+            && candidate_instance == Some(5)
+            && candidate_instance_grant.is_none()
+            && candidate_server;
+
         // Numeric observations only: never include the identity, token,
         // endpoint name, descriptor bytes or entire probe response in logs.
         // Check both broader requests together so the first failure cannot
@@ -549,7 +569,11 @@ mod tests {
              generic_granted={generic_granted:x?}, instance_error={instance_error:?}, \
              instance_granted={instance_granted:x?}, restricted_server={restricted_result}, \
              positive_server={positive_result}, restricted_matches={restricted_matches:?}, \
-             positive_matches={positive_matches:?}"
+             positive_matches={positive_matches:?}; \
+             explicit_deny_candidate_pass={candidate_pass}, matches={candidate_matches}, \
+             exact={candidate_exact:x?}, generic_error={candidate_generic:?}, \
+             generic_granted={candidate_generic_grant:x?}, instance_error={candidate_instance:?}, \
+             instance_granted={candidate_instance_grant:x?}, server_denied={candidate_server}"
         );
     }
 }

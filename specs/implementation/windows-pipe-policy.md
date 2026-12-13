@@ -67,11 +67,22 @@ instance quota as evidence of ACL enforcement. Both outcomes are evaluated
 with the existing strict client access checks; none of those checks are
 relaxed.
 
-The previous candidate (1cbd6928) observed the exact client mask 0x0012019b
-and successful broader client opens with granted mask 0x0012019f in both
-Windows CI runs. The native server-creation outcome is not yet qualified.
-This is an unresolved qualification failure. Keep production Windows
-admission blocked pending resolution. The successful exact handle remains alive while the server completes connection,
+Both Windows jobs at adabcded reproduced the exact client mask and
+successful broader client opens while the restricted second server creation
+was denied and the positive control succeeded. Both server owner/DACL
+readbacks matched their requested policies. These results qualify the
+server-creation distinction in the disposable same-logon fixture only;
+the strict client-denial requirement is still unmet.
+
+An additional candidate fixture compares an explicit deny ACE for the
+excluded bit followed by the same narrow allow ACE. It independently
+checks the actual descriptor, exact client connection, broader request
+outcomes, granted access masks and second server denial. Candidate results
+are diagnostic only: they cannot satisfy or bypass the current
+single-allow-ACE qualification gate. No accepted policy or runtime
+descriptor validator is changed. Keep production Windows admission
+blocked pending resolution. The successful exact handle remains alive
+while the server completes connection,
 with a five-second cancellation deadline and the existing outer Rust probe
 timeout. Rust checks all three reported outcomes in the existing mandatory
 named native test. Fixed stage names, exception type, HRESULT and native
