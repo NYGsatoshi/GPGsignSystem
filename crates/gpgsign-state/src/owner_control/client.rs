@@ -18,8 +18,12 @@ use super::{
     owner_uid, peer_actor, random_id, read_frame, remaining, runtime_identity, socket_identity,
     write_frame,
 };
-pub use crate::control_reply::{ControlClientError, ControlReceipt, ControlRemoteError, ControlStatus};
-use crate::control_reply::{Checked, ClientResult, Reply, hello_response, remote_error, response_kind};
+use crate::control_reply::{
+    Checked, ClientResult, Reply, hello_response, remote_error, response_kind,
+};
+pub use crate::control_reply::{
+    ControlClientError, ControlReceipt, ControlRemoteError, ControlStatus,
+};
 use crate::{ErrorCode, PauseRequest};
 
 #[derive(Clone, Copy)]
