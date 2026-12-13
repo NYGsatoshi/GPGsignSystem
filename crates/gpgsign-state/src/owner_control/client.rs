@@ -405,8 +405,8 @@ impl OwnerControlClient {
             }),
             deadline,
         )?;
-        let reply = read_frame(&mut stream, deadline)?
-            .ok_or(ControlClientError::InvalidResponse)?;
+        let reply =
+            read_frame(&mut stream, deadline)?.ok_or(ControlClientError::InvalidResponse)?;
         endpoint.verify(root, &stream)?;
         let session = hello_response(&reply, &request, expected_instance)?;
         remaining(deadline)?;
