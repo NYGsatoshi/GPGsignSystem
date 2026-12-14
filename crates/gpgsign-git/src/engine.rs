@@ -25,6 +25,7 @@ use crate::{
     preflight::UnsignedPreflight,
     process::{Runner, args},
     recovery_pins::{RECOVERY_PREFIX, create_transaction, expected_pins, missing_pins},
+    remote_heads::{ExactRemoteHead, RemoteHeadAdvertisement},
     signed_commit::check_preflight,
     store::validate_ref_target,
 };
@@ -950,20 +951,55 @@ impl GitEngine {
         store: &ManagedStore,
         reference: &HeadRef,
     ) -> Result<Snapshot> {
+        self.capture_snapshot_internal(store, reference, None).await
+    }
+
+    /// Retain only the exact advertised head already present at its named
+    /// local managed-store ref. Do not silently substitute a different tip.
+    /// The advertisement is caller-supplied data, not proof of endpoint
+    /// origin, freshness, enrollment, approval or a successful remote fetch.
+    pub async fn capture_advertised_snapshot(
+        &self,
+        store: &ManagedStore,
+        observation: &ExactRemoteHead,
+    ) -> Result<Snapshot> {
+        let RemoteHeadAdvertisement::Present(oid) = observation.advertisement() else {
+            // A missing advertisement is not proof of deletion or absence.
+            return Err(GitError::MissingRef);
+        };
+        self.capture_snapshot_internal(store, observation.reference(), Some(oid))
+            .await
+    }
+
+    async fn capture_snapshot_internal(
+        &self,
+        store: &ManagedStore,
+        reference: &HeadRef,
+        expected_head: Option<&GitOid>,
+    ) -> Result<Snapshot> {
         let _operation = store
             .operation
             .try_lock()
             .map_err(|_| GitError::StoreBusy)?;
         timeout(self.limits.operation_timeout, async {
             store.validate(&self.limits)?;
-            if self.refs_internal(store).await?.len() >= self.limits.max_refs {
+            let before = self.refs_internal(store).await?;
+            if before.len() >= self.limits.max_refs {
                 return Err(GitError::BudgetExceeded);
             }
             let head = self.resolve_internal(store, reference).await?;
+            if expected_head.is_some_and(|expected| expected != &head)
+                || before.get(reference.as_str()) != Some(&head)
+            {
+                return Err(GitError::SourceChanged);
+            }
             let mut budget = ObjectBudget::default();
             let commit = self.commit_internal(store, &head, &mut budget).await?;
             self.validate_trees(store, vec![commit.tree], &mut budget)
                 .await?;
+            if self.refs_internal(store).await? != before {
+                return Err(GitError::SourceChanged);
+            }
             let unique = tempfile::Builder::new()
                 .prefix("snapshot-")
                 .tempfile_in(store.path().join("temp"))?;
@@ -973,7 +1009,15 @@ impl GitEngine {
                 .and_then(|name| name.to_str())
                 .ok_or(GitError::InvalidInput)?;
             let private_ref = format!("refs/gpgsignsystem/snapshots/{name}");
-            let input = format!("create {private_ref} {}\n", head.hex());
+            // The source is verified, never updated. Git checks its old OID
+            // in the same transaction that creates the absent private ref.
+            // Any pre-commit failure leaves no newly created snapshot ref.
+            let input = format!(
+                "start\noption no-deref\nverify {} {}\noption no-deref\ncreate {private_ref} {}\nprepare\ncommit\n",
+                reference.as_str(),
+                head.hex(),
+                head.hex(),
+            );
             self.command(
                 store,
                 &args(&["update-ref", "--no-deref", "--stdin"]),
@@ -981,10 +1025,13 @@ impl GitEngine {
                 4096,
             )
             .await?;
-            let refs = self.refs_internal(store).await?;
-            if refs.get(&private_ref) != Some(&head) || refs.get(reference.as_str()) != Some(&head)
-            {
-                // Retain the pin for recovery; never replace an observed object.
+            drop(unique);
+            let mut expected = before;
+            expected.insert(private_ref.clone(), head.clone());
+            store.validate(&self.limits)?;
+            if self.refs_internal(store).await? != expected {
+                // A post-commit failure retains the exact original pin for
+                // recovery; never overwrite it or silently retry.
                 return Err(GitError::SourceChanged);
             }
             Ok(Snapshot {
