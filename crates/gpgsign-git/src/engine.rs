@@ -6,7 +6,7 @@ use std::{
 
 use gpgsign_config::ResolvedPolicy;
 use gpgsign_contracts::ValidatedSigningPlan;
-use gpgsign_domain::{GitOid, HeadRef, UtcSeconds};
+use gpgsign_domain::{GitOid, HeadRef, PlanDigest, UtcSeconds};
 use tokio::time::timeout;
 
 use crate::{
@@ -62,6 +62,41 @@ impl Snapshot {
     }
     pub fn private_ref(&self) -> &str {
         &self.private_ref
+    }
+}
+
+/// Local object-graph evidence for one immutable signing plan. The latest
+/// advertisement is still a caller-supplied observation, not authenticated
+/// remote identity, freshness, approval, or a publication lease.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceGrowth {
+    plan_digest: PlanDigest,
+    selected_head: GitOid,
+    prior_observed_head: GitOid,
+    latest_observed_head: GitOid,
+    appended: Vec<GitOid>,
+}
+
+impl SourceGrowth {
+    pub fn plan_digest(&self) -> &PlanDigest {
+        &self.plan_digest
+    }
+
+    pub fn selected_head(&self) -> &GitOid {
+        &self.selected_head
+    }
+
+    pub fn prior_observed_head(&self) -> &GitOid {
+        &self.prior_observed_head
+    }
+
+    pub fn latest_observed_head(&self) -> &GitOid {
+        &self.latest_observed_head
+    }
+
+    /// New commits in oldest-first order. None is selected by the old plan.
+    pub fn appended(&self) -> &[GitOid] {
+        &self.appended
     }
 }
 
@@ -942,6 +977,75 @@ impl GitEngine {
         })
         .await
         .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Check whether a caller-supplied latest source advertisement preserves
+    /// the plan's entire original observation, including its unselected
+    /// suffix. Read and verify the complete current linear range under the
+    /// existing store lock, object/tree limits and operation deadline.
+    ///
+    /// This diagnostic checks local ancestry and selected source metadata,
+    /// not endpoint origin, observation freshness, policy admission, output
+    /// verification, approval, or current dispatch eligibility. It never
+    /// modifies the plan, selects an appended commit, or updates a ref.
+    pub async fn inspect_plan_source_growth(
+        &self,
+        store: &ManagedStore,
+        signing_plan: &ValidatedSigningPlan,
+        latest: &ExactRemoteHead,
+    ) -> Result<SourceGrowth> {
+        let plan = signing_plan.document();
+        if latest.reference() != &plan.source.head_ref {
+            return Err(GitError::InvalidRef);
+        }
+        let RemoteHeadAdvertisement::Present(latest_oid) = latest.advertisement() else {
+            // Not advertised does not prove deletion.
+            return Err(GitError::MissingRef);
+        };
+        if plan.eligible_source_oids.len() > self.limits.max_commits {
+            return Err(GitError::BudgetExceeded);
+        }
+
+        let range = self
+            .inspect_range(
+                store,
+                &plan.source_anchor_oid,
+                latest_oid,
+                plan.commits.len(),
+            )
+            .await?;
+        let eligible = range.eligible();
+        let prior_count = plan.eligible_source_oids.len();
+        if eligible.len() < prior_count
+            || eligible
+                .iter()
+                .zip(&plan.eligible_source_oids)
+                .any(|(actual, expected)| actual.oid() != expected)
+            || eligible.iter().any(|commit| commit.oid() == &plan.base_oid)
+        {
+            return Err(GitError::SourceChanged);
+        }
+        for (actual, expected) in range.selected().iter().zip(&plan.commits) {
+            if actual.oid() != &expected.source_oid
+                || actual.parents() != std::slice::from_ref(&expected.source_parent_oid)
+                || actual.tree() != &expected.tree_oid
+                || actual.author_bytes() != expected.source_author_b64.as_bytes()
+                || actual.message_bytes() != expected.source_message_b64.as_bytes()
+            {
+                return Err(GitError::CommitMetadataMismatch);
+            }
+        }
+
+        Ok(SourceGrowth {
+            plan_digest: signing_plan.digest().clone(),
+            selected_head: plan.selected_source_head_oid.clone(),
+            prior_observed_head: plan.observed_source_head_oid.clone(),
+            latest_observed_head: latest_oid.clone(),
+            appended: eligible[prior_count..]
+                .iter()
+                .map(|commit| commit.oid().clone())
+                .collect(),
+        })
     }
 
     /// Pin the exact current head inside this managed store. No objects are

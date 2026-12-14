@@ -22,7 +22,7 @@ mod signed_commit;
 mod store;
 mod verification_evidence;
 
-pub use engine::{GitEngine, RefObservation, Snapshot};
+pub use engine::{GitEngine, RefObservation, Snapshot, SourceGrowth};
 pub use error::{GitError, Result};
 pub use limits::GitLimits;
 pub use object::{Commit, LinearRange};

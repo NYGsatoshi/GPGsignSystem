@@ -5,10 +5,14 @@ use std::{
     process::{Command, Stdio},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use gpgsign_contracts::ValidatedSigningPlan;
 use gpgsign_domain::{GitObjectFormat, GitOid, HeadRef};
 use gpgsign_git::{
-    GitEngine, GitError, GitLimits, ManagedStore, TrustedGit, parse_exact_remote_head,
+    ExactRemoteHead, GitEngine, GitError, GitLimits, ManagedStore, TrustedGit,
+    parse_exact_remote_head,
 };
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 fn git_path() -> PathBuf {
@@ -807,5 +811,192 @@ async fn recovery_refs_require_exact_names_targets_and_direct_storage() {
     assert_eq!(
         fixture.engine.list_heads(&fixture.store).await.unwrap_err(),
         GitError::SymbolicRef
+    );
+}
+
+fn growth_plan(
+    base: &GitOid,
+    selected: &GitOid,
+    prior: &GitOid,
+    tree: &GitOid,
+) -> ValidatedSigningPlan {
+    let mut value: Value = serde_json::from_slice(include_bytes!(
+        "../../../contracts/fixtures/plan-prefix-v1.json"
+    ))
+    .unwrap();
+    for field in ["base_oid", "source_anchor_oid", "destination_anchor_oid"] {
+        value[field] = json!(base);
+    }
+    value["destination"]["expected"] = json!({"kind":"absent"});
+    value["source"]["credential_profile_id"] = Value::Null;
+    value["destination"]["credential_profile_id"] = Value::Null;
+    value["observed_source_head_oid"] = json!(prior);
+    value["selected_source_head_oid"] = json!(selected);
+    value["eligible_source_oids"] = json!([selected, prior]);
+    let entry = &mut value["commits"][0];
+    entry["source_oid"] = json!(selected);
+    entry["source_parent_oid"] = json!(base);
+    entry["tree_oid"] = json!(tree);
+    let author = STANDARD.encode(b"Synthetic Author <author@example.invalid> 1700000000 +0000");
+    let message = STANDARD.encode(b"selected\n");
+    entry["source_author_b64"] = json!(author);
+    entry["output_author_b64"] = json!(author);
+    entry["source_message_b64"] = json!(message);
+    entry["output_message_b64"] = json!(message);
+    ValidatedSigningPlan::from_value(value).unwrap()
+}
+
+fn growth_advertisement(plan: &ValidatedSigningPlan, latest: Option<&GitOid>) -> ExactRemoteHead {
+    let reference = &plan.document().source.head_ref;
+    match latest {
+        Some(oid) => parse_exact_remote_head(
+            format!("{}\t{}\n", oid.hex(), reference.as_str()).as_bytes(),
+            Some(0),
+            GitObjectFormat::Sha1,
+            reference,
+        )
+        .unwrap(),
+        None => parse_exact_remote_head(b"", Some(2), GitObjectFormat::Sha1, reference).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn plan_source_growth_preserves_the_full_original_observation() {
+    let fixture = Fixture::new(GitLimits::default()).await;
+    let tree = fixture.empty_tree();
+    let base = fixture.commit(&tree, &[], b"base");
+    let selected = fixture.raw_commit(&tree, Some(&base), b"", b"selected\n");
+    let prior = fixture.commit(&tree, &[&selected], b"original unselected suffix");
+    let first = fixture.commit(&tree, &[&prior], b"appended one");
+    let latest = fixture.commit(&tree, &[&first], b"appended two");
+    let plan = growth_plan(&base, &selected, &prior, &tree);
+    fixture.set_head(&latest);
+    let refs = fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b"");
+
+    let unchanged = fixture
+        .engine
+        .inspect_plan_source_growth(
+            &fixture.store,
+            &plan,
+            &growth_advertisement(&plan, Some(&prior)),
+        )
+        .await
+        .unwrap();
+    assert!(unchanged.appended().is_empty());
+    assert_eq!(unchanged.latest_observed_head(), &prior);
+
+    let grown = fixture
+        .engine
+        .inspect_plan_source_growth(
+            &fixture.store,
+            &plan,
+            &growth_advertisement(&plan, Some(&latest)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(grown.plan_digest(), plan.digest());
+    assert_eq!(grown.selected_head(), &selected);
+    assert_eq!(grown.prior_observed_head(), &prior);
+    assert_eq!(grown.latest_observed_head(), &latest);
+    assert_eq!(grown.appended(), &[first, latest]);
+    assert_eq!(plan.document().eligible_source_oids.len(), 2);
+    assert_eq!(plan.document().commits.len(), 1);
+    assert_eq!(
+        fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b""),
+        refs
+    );
+}
+
+#[tokio::test]
+async fn plan_source_growth_rejects_rollback_rewritten_suffix_and_unverified_objects() {
+    let fixture = Fixture::new(GitLimits::default()).await;
+    let tree = fixture.empty_tree();
+    let base = fixture.commit(&tree, &[], b"base");
+    let selected = fixture.raw_commit(&tree, Some(&base), b"", b"selected\n");
+    let prior = fixture.commit(&tree, &[&selected], b"prior suffix");
+    let latest = fixture.commit(&tree, &[&prior], b"append");
+    let replaced_suffix = fixture.commit(&tree, &[&selected], b"rewritten suffix");
+    let merge = fixture.commit(&tree, &[&latest, &replaced_suffix], b"merge");
+    let missing = GitOid::sha1(&"a".repeat(40)).unwrap();
+    let missing_tree = fixture.raw_commit(&missing, Some(&prior), b"", b"bad tree");
+    let plan = growth_plan(&base, &selected, &prior, &tree);
+
+    for (oid, expected) in [
+        (&selected, GitError::SourceChanged),
+        (&replaced_suffix, GitError::SourceChanged),
+        (&merge, GitError::HistoryNotLinear),
+        (&missing, GitError::MissingObject),
+        (&missing_tree, GitError::MissingObject),
+    ] {
+        assert_eq!(
+            fixture
+                .engine
+                .inspect_plan_source_growth(
+                    &fixture.store,
+                    &plan,
+                    &growth_advertisement(&plan, Some(oid)),
+                )
+                .await
+                .unwrap_err(),
+            expected
+        );
+    }
+    assert_eq!(
+        fixture
+            .engine
+            .inspect_plan_source_growth(&fixture.store, &plan, &growth_advertisement(&plan, None),)
+            .await
+            .unwrap_err(),
+        GitError::MissingRef
+    );
+    let wrong_ref = parse_exact_remote_head(
+        b"",
+        Some(2),
+        GitObjectFormat::Sha1,
+        &HeadRef::new("refs/heads/other").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fixture
+            .engine
+            .inspect_plan_source_growth(&fixture.store, &plan, &wrong_ref)
+            .await
+            .unwrap_err(),
+        GitError::InvalidRef
+    );
+
+    let limits = GitLimits {
+        max_commits: 2,
+        ..GitLimits::default()
+    };
+    let engine = GitEngine::new(TrustedGit::new(&fixture.git).unwrap(), limits).unwrap();
+    assert_eq!(
+        engine
+            .inspect_plan_source_growth(
+                &fixture.store,
+                &plan,
+                &growth_advertisement(&plan, Some(&latest)),
+            )
+            .await
+            .unwrap_err(),
+        GitError::BudgetExceeded
+    );
+
+    let mut changed: Value = serde_json::from_slice(plan.canonical_bytes()).unwrap();
+    let wrong_message = STANDARD.encode(b"not the source message");
+    changed["commits"][0]["source_message_b64"] = json!(wrong_message);
+    changed["commits"][0]["output_message_b64"] = json!(wrong_message);
+    let changed = ValidatedSigningPlan::from_value(changed).unwrap();
+    assert_eq!(
+        fixture
+            .engine
+            .inspect_plan_source_growth(
+                &fixture.store,
+                &changed,
+                &growth_advertisement(&changed, Some(&latest)),
+            )
+            .await
+            .unwrap_err(),
+        GitError::CommitMetadataMismatch
     );
 }
