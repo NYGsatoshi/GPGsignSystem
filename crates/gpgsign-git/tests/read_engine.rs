@@ -9,7 +9,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpgsign_contracts::ValidatedSigningPlan;
 use gpgsign_domain::{GitObjectFormat, GitOid, HeadRef};
 use gpgsign_git::{
-    ExactRemoteHead, GitEngine, GitError, GitLimits, ManagedStore, TrustedGit, parse_exact_remote_head,
+    ExactRemoteHead, GitEngine, GitError, GitLimits, ManagedStore, TrustedGit,
+    parse_exact_remote_head,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -735,9 +736,10 @@ fn growth_plan(
     prior: &GitOid,
     tree: &GitOid,
 ) -> ValidatedSigningPlan {
-    let mut value: Value =
-        serde_json::from_slice(include_bytes!("../../../contracts/fixtures/plan-prefix-v1.json"))
-            .unwrap();
+    let mut value: Value = serde_json::from_slice(include_bytes!(
+        "../../../contracts/fixtures/plan-prefix-v1.json"
+    ))
+    .unwrap();
     for field in ["base_oid", "source_anchor_oid", "destination_anchor_oid"] {
         value[field] = json!(base);
     }
@@ -760,10 +762,7 @@ fn growth_plan(
     ValidatedSigningPlan::from_value(value).unwrap()
 }
 
-fn growth_advertisement(
-    plan: &ValidatedSigningPlan,
-    latest: Option<&GitOid>,
-) -> ExactRemoteHead {
+fn growth_advertisement(plan: &ValidatedSigningPlan, latest: Option<&GitOid>) -> ExactRemoteHead {
     let reference = &plan.document().source.head_ref;
     match latest {
         Some(oid) => parse_exact_remote_head(
@@ -861,11 +860,7 @@ async fn plan_source_growth_rejects_rollback_rewritten_suffix_and_unverified_obj
     assert_eq!(
         fixture
             .engine
-            .inspect_plan_source_growth(
-                &fixture.store,
-                &plan,
-                &growth_advertisement(&plan, None),
-            )
+            .inspect_plan_source_growth(&fixture.store, &plan, &growth_advertisement(&plan, None),)
             .await
             .unwrap_err(),
         GitError::MissingRef
