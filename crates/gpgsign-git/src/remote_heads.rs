@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use gpgsign_config::{EndpointObservation, EndpointRole, ResolvedPolicy, check_endpoint_observation};
+use gpgsign_config::{
+    EndpointObservation, EndpointRole, ResolvedPolicy, check_endpoint_observation,
+};
 use gpgsign_contracts::ValidatedSigningPlan;
 use gpgsign_domain::{GitObjectFormat, GitOid, HeadRef};
 
@@ -197,8 +199,12 @@ pub fn compare_resolved_plan_remote_heads(
     }
     if document.source.credential_profile_id.is_some()
         || document.destination.credential_profile_id.is_some()
-        || context["source_endpoint"]["value"].get("credentialRef").is_some()
-        || context["destination_endpoint"]["value"].get("credentialRef").is_some()
+        || context["source_endpoint"]["value"]
+            .get("credentialRef")
+            .is_some()
+        || context["destination_endpoint"]["value"]
+            .get("credentialRef")
+            .is_some()
     {
         return Err(GitError::UnsupportedAdapter);
     }
@@ -214,8 +220,7 @@ pub fn compare_resolved_plan_remote_heads(
             .object_format
             .require_v1()
             .map_err(|_| GitError::UnsupportedObjectFormat)?;
-        check_endpoint_observation(resolved, role, &observation.endpoint)
-            .map_err(|_| mismatch)?;
+        check_endpoint_observation(resolved, role, &observation.endpoint).map_err(|_| mismatch)?;
     }
     let s = &source.endpoint;
     let d = &destination.endpoint;

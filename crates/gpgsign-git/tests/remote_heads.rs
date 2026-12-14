@@ -9,9 +9,9 @@ use gpgsign_domain::{
     EndpointId, EndpointLocator, EndpointRevisionId, GitObjectFormat, GitOid, HeadRef, RepositoryId,
 };
 use gpgsign_git::{
-    EndpointHeadObservation, ExactRemoteHead, GitError, PlanHeadComparison, RemoteHeadAdvertisement,
-    RemoteHeadComparison, compare_plan_remote_heads, compare_resolved_plan_remote_heads,
-    parse_exact_remote_head, parse_remote_heads,
+    EndpointHeadObservation, ExactRemoteHead, GitError, PlanHeadComparison,
+    RemoteHeadAdvertisement, RemoteHeadComparison, compare_plan_remote_heads,
+    compare_resolved_plan_remote_heads, parse_exact_remote_head, parse_remote_heads,
 };
 use serde_json::{Value, json};
 
@@ -354,7 +354,11 @@ fn resolved_head_comparison_refuses_substituted_plan_and_credential_claims() {
     let s = source.observation(EndpointRole::Source, &source_head);
     let d = destination.observation(EndpointRole::Destination, &destination_head);
     for (section, field, replacement) in [
-        ("policy", "digest", json!(format!("sha256:{}", "a".repeat(64)))),
+        (
+            "policy",
+            "digest",
+            json!(format!("sha256:{}", "a".repeat(64))),
+        ),
         (
             "source",
             "endpoint_identity",
@@ -371,8 +375,7 @@ fn resolved_head_comparison_refuses_substituted_plan_and_credential_claims() {
         );
     }
     let mut credential = value;
-    credential["source"]["credential_profile_id"] =
-        json!("00000000-0000-4000-8000-000000000004");
+    credential["source"]["credential_profile_id"] = json!("00000000-0000-4000-8000-000000000004");
     let credential = ValidatedSigningPlan::from_value(credential).unwrap();
     assert_eq!(
         compare_resolved_plan_remote_heads(&credential, &resolved, &s, &d).unwrap_err(),
