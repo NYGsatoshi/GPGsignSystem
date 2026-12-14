@@ -35,7 +35,10 @@ pub use plan_verification::{
 };
 pub use process::TrustedGit;
 pub use recovery_pins::{RecoveryPin, RecoveryPurpose, RetainedPlanHistory};
-pub use remote_heads::parse_remote_heads;
+pub use remote_heads::{
+    ExactRemoteHead, PlanHeadComparison, RemoteHeadAdvertisement, RemoteHeadComparison,
+    compare_plan_remote_heads, parse_exact_remote_head, parse_remote_heads,
+};
 pub use signed_commit::{CommitVerificationRequest, VerifiedCommit};
 pub use store::ManagedStore;
 pub use verification_evidence::{

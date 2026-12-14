@@ -48,6 +48,28 @@ budget overflow (at most 1,024 heads). Empty output is not authority to
 create or overwrite a remote ref. A future adapter must establish command
 scope, exit status, transport trust and fresh observations before use.
 
+### Exact ref advertisement and plan comparison
+
+The exact-ref parser additionally interprets the bounded output and exit
+status of a scoped heads-only `ls-remote --refs --exit-code` command. A
+successful result must contain exactly one record for the requested full
+ref, with no duplicate, extra or tail-matching branch. Status 2 is accepted
+only with empty stdout and yields NotAdvertised, not confirmed absence.
+All other exit statuses, including missing status, are rejected. Git's
+pattern matching is tail-based, so even a full requested ref name is not
+sufficient without checking the actual returned ref. See
+[git-ls-remote](https://git-scm.com/docs/git-ls-remote).
+
+The plan comparator retains and compares the exact source and destination
+ref names. Source comparison uses the full observed head rather than the
+selected prefix. A changed head requires separate ancestry verification;
+a missing advertisement does not establish deletion. For an expected
+absent destination, NotAdvertised yields AbsenceUnproven rather than a
+lease or approval. Endpoint origin and role, command execution, time
+freshness, history, authorization and publication reconciliation remain
+separate host obligations. The API performs no Git process or network
+operation, and supplies no dispatch capability.
+
 No existing migration, policy gate or accepted digest domain is changed.
 The next host increment must establish authenticated observation origin and
 freshness under the existing control fence. No live signing or network
