@@ -21,7 +21,9 @@ profile and nested session ID. Responses are strict closed objects with
 exact request/session IDs, expected result kind and typed projections.
 Pause receipts must match the operation ID and the original expected
 revision plus one, including exact replays. Receipt lookup is separate
-and cannot establish current state. Remote prose is not retained.
+and cannot establish current state. Remote prose is not retained. The response projection is shared with the
+portable control-wire layer and has independent cross-platform unit tests.
+This extraction does not add a transport or authenticate a Windows peer.
 
 Before a pause, the caller must retain the operation ID and exact request.
 If a response is lost, malformed, mismatched, or indicates internal or
