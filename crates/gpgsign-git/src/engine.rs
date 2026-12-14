@@ -927,6 +927,62 @@ impl GitEngine {
             .operation
             .try_lock()
             .map_err(|_| GitError::StoreBusy)?;
+        self.check_range_input(base, observed_head, selected_count)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            self.inspect_range_internal(store, base, observed_head, selected_count)
+                .await
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    /// Inspect only the exact pinned observation, not the current live head.
+    /// The host must independently select the correct managed store and fixed
+    /// base. A Snapshot is not persistent admission or a signing capability.
+    /// Recheck the complete ref inventory around the bounded object walk;
+    /// missing or retargeted pins are rejected without repair or replacement.
+    pub async fn inspect_snapshot_range(
+        &self,
+        store: &ManagedStore,
+        snapshot: &Snapshot,
+        base: &GitOid,
+        selected_count: usize,
+    ) -> Result<LinearRange> {
+        let _operation = store
+            .operation
+            .try_lock()
+            .map_err(|_| GitError::StoreBusy)?;
+        self.check_range_input(base, snapshot.head(), selected_count)?;
+        timeout(self.limits.operation_timeout, async {
+            store.validate(&self.limits)?;
+            let before = self.refs_internal(store).await?;
+            match before.get(snapshot.private_ref()) {
+                None => return Err(GitError::MissingRef),
+                Some(oid) if oid != snapshot.head() => {
+                    return Err(GitError::VerificationEvidenceMismatch);
+                }
+                Some(_) => {}
+            }
+            let range = self
+                .inspect_range_internal(store, base, snapshot.head(), selected_count)
+                .await?;
+            store.validate(&self.limits)?;
+            if self.refs_internal(store).await? != before {
+                return Err(GitError::SourceChanged);
+            }
+            Ok(range)
+        })
+        .await
+        .map_err(|_| GitError::Timeout)?
+    }
+
+    fn check_range_input(
+        &self,
+        base: &GitOid,
+        observed_head: &GitOid,
+        selected_count: usize,
+    ) -> Result<()> {
         if selected_count == 0 || selected_count > self.limits.max_commits {
             return Err(GitError::InvalidSelection);
         }
@@ -935,48 +991,55 @@ impl GitEngine {
         observed_head
             .require_v1()
             .map_err(|_| GitError::UnsupportedObjectFormat)?;
-        timeout(self.limits.operation_timeout, async {
-            store.validate(&self.limits)?;
-            let mut budget = ObjectBudget::default();
-            let base_commit = self.commit_internal(store, base, &mut budget).await?;
-            if base == observed_head {
-                return Err(GitError::NoChanges);
+        Ok(())
+    }
+
+    // Caller holds the store operation lock, has checked the input and store,
+    // and owns the overall deadline. Both entry points share all object budgets.
+    async fn inspect_range_internal(
+        &self,
+        store: &ManagedStore,
+        base: &GitOid,
+        observed_head: &GitOid,
+        selected_count: usize,
+    ) -> Result<LinearRange> {
+        let mut budget = ObjectBudget::default();
+        let base_commit = self.commit_internal(store, base, &mut budget).await?;
+        if base == observed_head {
+            return Err(GitError::NoChanges);
+        }
+        let mut current = observed_head.clone();
+        let mut seen = BTreeSet::new();
+        let mut commits = Vec::new();
+        while &current != base {
+            if commits.len() >= self.limits.max_commits {
+                return Err(GitError::BudgetExceeded);
             }
-            let mut current = observed_head.clone();
-            let mut seen = BTreeSet::new();
-            let mut commits = Vec::new();
-            while &current != base {
-                if commits.len() >= self.limits.max_commits {
-                    return Err(GitError::BudgetExceeded);
-                }
-                if !seen.insert(current.clone()) {
-                    return Err(GitError::InvalidObject);
-                }
-                let commit = self.commit_internal(store, &current, &mut budget).await?;
-                match commit.parents.as_slice() {
-                    [parent] => current = parent.clone(),
-                    [] => return Err(GitError::BaseNotAncestor),
-                    _ => return Err(GitError::HistoryNotLinear),
-                }
-                commits.push(commit);
+            if !seen.insert(current.clone()) {
+                return Err(GitError::InvalidObject);
             }
-            if selected_count > commits.len() {
-                return Err(GitError::InvalidSelection);
+            let commit = self.commit_internal(store, &current, &mut budget).await?;
+            match commit.parents.as_slice() {
+                [parent] => current = parent.clone(),
+                [] => return Err(GitError::BaseNotAncestor),
+                _ => return Err(GitError::HistoryNotLinear),
             }
-            let trees = std::iter::once(base_commit.tree)
-                .chain(commits.iter().map(|commit| commit.tree.clone()))
-                .collect();
-            self.validate_trees(store, trees, &mut budget).await?;
-            commits.reverse();
-            Ok(LinearRange {
-                base: base.clone(),
-                observed_head: observed_head.clone(),
-                commits,
-                selected_count,
-            })
+            commits.push(commit);
+        }
+        if selected_count > commits.len() {
+            return Err(GitError::InvalidSelection);
+        }
+        let trees = std::iter::once(base_commit.tree)
+            .chain(commits.iter().map(|commit| commit.tree.clone()))
+            .collect();
+        self.validate_trees(store, trees, &mut budget).await?;
+        commits.reverse();
+        Ok(LinearRange {
+            base: base.clone(),
+            observed_head: observed_head.clone(),
+            commits,
+            selected_count,
         })
-        .await
-        .map_err(|_| GitError::Timeout)?
     }
 
     /// Check whether a caller-supplied latest source advertisement preserves
