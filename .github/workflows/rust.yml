@@ -2,7 +2,7 @@ name: Rust foundation
 
 on:
   push:
-    branches: [main, 'AgentFeature/**', 'AgentFix/**', 'AgentSecurity/**', 'AgentTest/**', 'AgentChore/**']
+    branches: [main, 'AgentChore/**', 'AgentDocs/**', 'AgentFeature/**', 'AgentFix/**', 'AgentRefactor/**', 'AgentSecurity/**', 'AgentTest/**']
   pull_request:
   workflow_dispatch:
 

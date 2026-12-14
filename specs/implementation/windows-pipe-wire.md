@@ -17,6 +17,17 @@ is synthetic. Tokio net is enabled only for Windows dev-dependencies; its
 socket2 transitive package is pinned in Cargo.lock. Existing runtime dependency
 features and storage migrations are not changed for release builds.
 
+## Shared response projections
+
+The same private Rust response validators are used by the admitted Linux
+client and cross-platform test builds. They check the closed hello, status,
+operation receipt and error envelopes, correlation IDs, revision and exact
+pause-only result profile. Tests exercise mismatched instance/session IDs,
+forged result fields, unsupported state, wrong receipts and inconsistent
+retry flags. They grant no new authority. Linux retains its existing
+transport, endpoint checks, deadline handling and uncertain-effect rules.
+The Windows client remains unimplemented.
+
 ## Production boundary
 
 The safe Tokio ServerOptions::create API uses a default security descriptor.

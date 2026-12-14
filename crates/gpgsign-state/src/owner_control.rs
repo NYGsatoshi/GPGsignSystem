@@ -24,8 +24,8 @@ use serde_json::{Value, json};
 
 pub use crate::control_wire::MAX_FRAME_BYTES;
 use crate::control_wire::{
-    MAX_REQUESTS, Request, SessionRequests, decode_body, encode_frame, exact_fields, frame_length,
-    parse_control, request_id, text, uuid, validate_hello,
+    MAX_REQUESTS, Request, SessionRequests, decode_body, encode_frame, frame_length, parse_control,
+    request_id, validate_hello,
 };
 use crate::{ActorId, ErrorCode, Result, StateError, StateStore, filesystem};
 
