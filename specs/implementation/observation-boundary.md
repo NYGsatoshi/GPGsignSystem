@@ -70,6 +70,24 @@ freshness, history, authorization and publication reconciliation remain
 separate host obligations. The API performs no Git process or network
 operation, and supplies no dispatch capability.
 
+### Resolved endpoint and advertisement consistency
+
+A second, non-authorizing comparison pairs each exact advertisement with
+its declared source/destination role and endpoint observation. It reuses
+the configuration module's endpoint observation validator and compares
+the plan's policy digest/revision/mode, binding, repository, stable
+endpoint and access revision IDs, canonical locator, transport, and both
+full refs with the resolved context. Unsupported object formats and
+mismatched roles, locators or revisions fail closed. Credential-bound
+plans and selected endpoint profiles are refused by this narrow adapter
+because an opaque credential alias cannot prove a registered revision.
+This API checks endpoint consistency only, not all signing-plan
+claims. Even consistent results remain untrusted caller-supplied data;
+the existing host origin/freshness, ancestry, authorization and lease
+gates are unchanged. Regression tests use the checked resolution and plan
+fixtures, and cover cross-role substitution, invalid revision/locator,
+wrong ref, unsupported format and credential claims.
+
 No existing migration, policy gate or accepted digest domain is changed.
 The next host increment must establish authenticated observation origin and
 freshness under the existing control fence. No live signing or network

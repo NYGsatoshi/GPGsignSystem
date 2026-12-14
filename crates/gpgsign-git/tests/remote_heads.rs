@@ -1,11 +1,19 @@
 //! Offline parsing tests. No remote repository is accessed.
 
-use gpgsign_contracts::ValidatedSigningPlan;
-use gpgsign_domain::{GitObjectFormat, GitOid, HeadRef};
-use gpgsign_git::{
-    ExactRemoteHead, GitError, PlanHeadComparison, RemoteHeadAdvertisement, RemoteHeadComparison,
-    compare_plan_remote_heads, parse_exact_remote_head, parse_remote_heads,
+use gpgsign_config::{
+    EndpointObservation, EndpointRole, ResolvedPolicy, ValidatedConfiguration,
+    ValidatedResolutionContext, resolve_policy,
 };
+use gpgsign_contracts::ValidatedSigningPlan;
+use gpgsign_domain::{
+    EndpointId, EndpointLocator, EndpointRevisionId, GitObjectFormat, GitOid, HeadRef, RepositoryId,
+};
+use gpgsign_git::{
+    EndpointHeadObservation, ExactRemoteHead, GitError, PlanHeadComparison, RemoteHeadAdvertisement,
+    RemoteHeadComparison, compare_plan_remote_heads, compare_resolved_plan_remote_heads,
+    parse_exact_remote_head, parse_remote_heads,
+};
+use serde_json::{Value, json};
 
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -194,5 +202,180 @@ fn plan_remote_head_comparison_never_proves_destination_absence() {
             .unwrap()
             .destination,
         RemoteHeadComparison::UnexpectedOid
+    );
+}
+
+struct EndpointFixture {
+    repository: RepositoryId,
+    endpoint: EndpointId,
+    revision: EndpointRevisionId,
+    locator: EndpointLocator,
+}
+
+impl EndpointFixture {
+    fn new(snapshot: &Value) -> Self {
+        Self {
+            repository: RepositoryId::parse(snapshot["repository_id"].as_str().unwrap()).unwrap(),
+            endpoint: EndpointId::parse(snapshot["endpoint_id"].as_str().unwrap()).unwrap(),
+            revision: EndpointRevisionId::parse(snapshot["revision_id"].as_str().unwrap()).unwrap(),
+            locator: EndpointLocator::new(snapshot["value"]["url"].as_str().unwrap()).unwrap(),
+        }
+    }
+
+    fn observation<'a>(
+        &'a self,
+        role: EndpointRole,
+        head: &'a ExactRemoteHead,
+    ) -> EndpointHeadObservation<'a> {
+        EndpointHeadObservation {
+            role,
+            endpoint: EndpointObservation {
+                repository: &self.repository,
+                endpoint: &self.endpoint,
+                revision: &self.revision,
+                locator: &self.locator,
+                object_format: GitObjectFormat::Sha1,
+            },
+            head,
+        }
+    }
+}
+
+fn resolved_fixture() -> (ResolvedPolicy, Value) {
+    let configuration = ValidatedConfiguration::from_json(include_bytes!(
+        "../../gpgsign-config/tests/fixtures/policy-resolution-config-v1.json"
+    ))
+    .unwrap();
+    let context = ValidatedResolutionContext::from_json(include_bytes!(
+        "../../gpgsign-config/tests/fixtures/policy-resolution-context-v1.json"
+    ))
+    .unwrap();
+    let resolved = resolve_policy(&configuration, &context).unwrap();
+    let context = resolved.context().document();
+    let mut plan: Value = serde_json::from_slice(include_bytes!(
+        "../../../contracts/fixtures/plan-prefix-v1.json"
+    ))
+    .unwrap();
+    for (role, name, reference) in [
+        ("source", "source_endpoint", "source_ref"),
+        ("destination", "destination_endpoint", "destination_ref"),
+    ] {
+        let snapshot = &context[name];
+        plan[role]["repository_id"] = snapshot["repository_id"].clone();
+        plan[role]["endpoint_id"] = snapshot["endpoint_id"].clone();
+        plan[role]["endpoint_revision_id"] = snapshot["revision_id"].clone();
+        plan[role]["endpoint_identity"] = snapshot["value"]["url"].clone();
+        plan[role]["credential_profile_id"] = Value::Null;
+        plan[role]["ref"] = context[reference].clone();
+    }
+    plan["binding_id"] = context["binding_id"].clone();
+    plan["policy"]["revision_id"] = context["policy_revision_id"].clone();
+    plan["policy"]["digest"] = json!(resolved.policy().digest());
+    plan["policy"]["mode"] = resolved.policy().document()["mode"].clone();
+    (resolved, plan)
+}
+
+#[test]
+fn resolved_head_comparison_requires_exact_endpoint_roles_and_revisions() {
+    let (resolved, value) = resolved_fixture();
+    let plan = ValidatedSigningPlan::from_value(value).unwrap();
+    let document = plan.document();
+    let context = resolved.context().document();
+    let source = EndpointFixture::new(&context["source_endpoint"]);
+    let destination = EndpointFixture::new(&context["destination_endpoint"]);
+    let source_head = advertisement(
+        &document.source.head_ref,
+        Some(&document.observed_source_head_oid),
+    );
+    let destination_head = advertisement(
+        &document.destination.head_ref,
+        document.destination.expected.oid(),
+    );
+    let s = source.observation(EndpointRole::Source, &source_head);
+    let d = destination.observation(EndpointRole::Destination, &destination_head);
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&plan, &resolved, &s, &d).unwrap(),
+        PlanHeadComparison {
+            source: RemoteHeadComparison::MatchesExpectedOid,
+            destination: RemoteHeadComparison::MatchesExpectedOid,
+        }
+    );
+    let wrong_role = source.observation(EndpointRole::Destination, &source_head);
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&plan, &resolved, &wrong_role, &d).unwrap_err(),
+        GitError::PlanPolicyMismatch
+    );
+    let wrong_endpoint = destination.observation(EndpointRole::Source, &source_head);
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&plan, &resolved, &wrong_endpoint, &d).unwrap_err(),
+        GitError::PlanPolicyMismatch
+    );
+    let mut wrong_revision = source.observation(EndpointRole::Source, &source_head);
+    wrong_revision.endpoint.revision = &destination.revision;
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&plan, &resolved, &wrong_revision, &d).unwrap_err(),
+        GitError::PlanPolicyMismatch
+    );
+    let mut wrong_locator = source.observation(EndpointRole::Source, &source_head);
+    wrong_locator.endpoint.locator = &destination.locator;
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&plan, &resolved, &wrong_locator, &d).unwrap_err(),
+        GitError::PlanPolicyMismatch
+    );
+    let mut wrong_format = source.observation(EndpointRole::Source, &source_head);
+    wrong_format.endpoint.object_format = GitObjectFormat::Sha256;
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&plan, &resolved, &wrong_format, &d).unwrap_err(),
+        GitError::UnsupportedObjectFormat
+    );
+    let wrong_ref = source.observation(EndpointRole::Source, &destination_head);
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&plan, &resolved, &wrong_ref, &d).unwrap_err(),
+        GitError::InvalidRef
+    );
+}
+
+#[test]
+fn resolved_head_comparison_refuses_substituted_plan_and_credential_claims() {
+    let (resolved, value) = resolved_fixture();
+    let plan = ValidatedSigningPlan::from_value(value.clone()).unwrap();
+    let document = plan.document();
+    let context = resolved.context().document();
+    let source = EndpointFixture::new(&context["source_endpoint"]);
+    let destination = EndpointFixture::new(&context["destination_endpoint"]);
+    let source_head = advertisement(
+        &document.source.head_ref,
+        Some(&document.observed_source_head_oid),
+    );
+    let destination_head = advertisement(
+        &document.destination.head_ref,
+        document.destination.expected.oid(),
+    );
+    let s = source.observation(EndpointRole::Source, &source_head);
+    let d = destination.observation(EndpointRole::Destination, &destination_head);
+    for (section, field, replacement) in [
+        ("policy", "digest", json!(format!("sha256:{}", "a".repeat(64)))),
+        (
+            "source",
+            "endpoint_identity",
+            json!("https://example.invalid/substituted.git"),
+        ),
+        ("source", "ref", json!("refs/heads/AgentFix/another")),
+    ] {
+        let mut changed = value.clone();
+        changed[section][field] = replacement;
+        let changed = ValidatedSigningPlan::from_value(changed).unwrap();
+        assert_eq!(
+            compare_resolved_plan_remote_heads(&changed, &resolved, &s, &d).unwrap_err(),
+            GitError::PlanPolicyMismatch
+        );
+    }
+    let mut credential = value;
+    credential["source"]["credential_profile_id"] =
+        json!("00000000-0000-4000-8000-000000000004");
+    let credential = ValidatedSigningPlan::from_value(credential).unwrap();
+    assert_eq!(
+        compare_resolved_plan_remote_heads(&credential, &resolved, &s, &d).unwrap_err(),
+        GitError::UnsupportedAdapter
     );
 }
