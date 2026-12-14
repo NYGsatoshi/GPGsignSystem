@@ -402,8 +402,7 @@ async fn advertised_snapshot_rejects_stale_or_missing_observations_without_creat
             .unwrap_err(),
         GitError::SourceChanged
     );
-    let missing =
-        parse_exact_remote_head(b"", Some(2), GitObjectFormat::Sha1, &reference).unwrap();
+    let missing = parse_exact_remote_head(b"", Some(2), GitObjectFormat::Sha1, &reference).unwrap();
     assert_eq!(
         fixture
             .engine
