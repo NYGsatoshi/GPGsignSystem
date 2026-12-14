@@ -7,7 +7,11 @@ server instance UUID. Before sending hello it checks the owner, ancestors,
 0700 runtime directory, 0600 pathname socket, device/inode and kernel peer
 UID. It rechecks endpoint identity and peer UID around exchanges. Linux
 nonblocking connect fails immediately if it cannot establish the connection;
-there is no automatic reconnect or retry.
+there is no automatic reconnect or retry. Client hello uses a shared
+10-second deadline for request/response; control exchanges use a shared
+30-second deadline after endpoint admission. Writes retain the five-second
+cap, and a reply that has missed the exchange deadline is not accepted.
+These deadlines do not cancel synchronous filesystem or state work.
 
 Only hello, status.get, service.pause and operation.get are represented.
 Requests use the existing bounded canonical frame decoder, OS-generated
@@ -17,7 +21,9 @@ profile and nested session ID. Responses are strict closed objects with
 exact request/session IDs, expected result kind and typed projections.
 Pause receipts must match the operation ID and the original expected
 revision plus one, including exact replays. Receipt lookup is separate
-and cannot establish current state. Remote prose is not retained.
+and cannot establish current state. Remote prose is not retained. The response projection is shared with the
+portable control-wire layer and has independent cross-platform unit tests.
+This extraction does not add a transport or authenticate a Windows peer.
 
 Before a pause, the caller must retain the operation ID and exact request.
 If a response is lost, malformed, mismatched, or indicates internal or

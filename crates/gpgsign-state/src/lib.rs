@@ -9,6 +9,8 @@ mod approval;
 mod audit;
 mod checkpoint;
 #[cfg(any(target_os = "linux", test))]
+mod control_reply;
+#[cfg(any(target_os = "linux", test))]
 mod control_wire;
 mod database;
 mod error;

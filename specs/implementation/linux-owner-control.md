@@ -11,7 +11,8 @@ The trusted host supplies an existing, private 0700 runtime directory and
 an admitted v1 StateStore. The fixed control.sock name is never adopted or
 silently deleted. Check owner, ancestor permissions, socket type, 0600
 mode, device/inode and peer effective UID; recheck the named endpoint
-before dispatch. A root-owned sticky ancestor is admitted, but writable
+and peer after receiving hello, before dispatch, and before returning a
+control response. A root-owned sticky ancestor is admitted, but writable
 non-sticky ancestors are refused. The peer UID becomes the durable actor
 ID (unix-uid:<number>); client display names and request claims do not
 authenticate an actor. The host and its owner-controlled files must be
@@ -30,9 +31,15 @@ with the current connection. No actor field, verification claim, arbitrary
 path, key, command, approval, activation, resume or signing method is
 accepted. A malformed request closes without echoing untrusted input.
 
-The synchronous state call is not interrupted mid-transaction. If it
-outlasts the response budget the connection is closed rather than
-retrying a potentially committed mutation. Hard bounded SQLite execution,
+The hello write and read share the applicable absolute hello deadline.
+The server's 30-second control response budget starts after receipt of a
+complete control frame. Each write is capped by both the remaining
+exchange budget and the existing five-second write limit. An expired
+deadline does not start a frame write. The synchronous state call is
+not interrupted mid-transaction. If it outlasts the response budget the
+connection is closed rather than retrying a potentially committed
+mutation. These are I/O and response admission deadlines, not a hard
+bound on synchronous filesystem or SQLite calls. Hard bounded SQLite execution,
 client-side endpoint admission, concurrent service scheduling, protected
 installation, real cross-account isolation, Windows named pipes,
 authenticated approval, live activation and the dispatch fence remain
