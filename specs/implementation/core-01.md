@@ -98,9 +98,21 @@ selected. Merges in the eligible range, missing objects, invalid headers and
 excessive ranges fail explicitly. The fixed base may be a pre-existing merge;
 it is not reconstructed. Submodule gitlinks remain inert tree entries.
 
-Snapshot capture pins objects already in the same managed store. It does not
-fetch a user's worktree, clone a remote, transfer credentials or update a source
-branch. Generic HTTP/SSH/file transport is not admitted by this increment.
+Snapshot capture pins objects already in the same managed store. The
+advertisement-bound variant additionally requires an exact previously advertised
+OID at the corresponding local managed ref; a different OID or absent
+advertisement is refused before creating a pin. Both variants check the
+observed ref inventory and use one Git update-ref transaction to verify the
+source's exact old OID and create the new absent private ref without
+dereferencing symbolic refs. They check that the resulting inventory differs
+only by that pin. A post-commit failure may retain the original pin for
+recovery, and an uncertain process outcome is never automatically retried.
+This is not authenticated remote observation, complete history validation,
+or signing approval. The actual Git integration regression covers stale,
+non-advertised and matching observations and preservation of prior pins.
+Snapshot capture does not fetch a user's worktree, clone a remote, transfer
+credentials or update a source branch. Generic HTTP/SSH/file transport is not
+admitted by this increment.
 
 ### Resource and filesystem boundaries
 

@@ -380,6 +380,90 @@ async fn snapshot_pins_observed_object_without_moving_source_ref() {
 }
 
 #[tokio::test]
+async fn advertised_snapshot_rejects_stale_or_missing_observations_without_creating_refs() {
+    let fixture = Fixture::new(GitLimits::default()).await;
+    let tree = fixture.empty_tree();
+    let first = fixture.commit(&tree, &[], b"first");
+    let second = fixture.commit(&tree, &[&first], b"second");
+    let reference = fixture.set_head(&first);
+    let observed = |oid: &GitOid| {
+        parse_exact_remote_head(
+            format!("{}\t{}\n", oid.hex(), reference.as_str()).as_bytes(),
+            Some(0),
+            GitObjectFormat::Sha1,
+            &reference,
+        )
+        .unwrap()
+    };
+    let initial = observed(&first);
+    fixture.set_head(&second);
+    let before = fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b"");
+    assert_eq!(
+        fixture
+            .engine
+            .capture_advertised_snapshot(&fixture.store, &initial)
+            .await
+            .unwrap_err(),
+        GitError::SourceChanged
+    );
+    let missing = parse_exact_remote_head(b"", Some(2), GitObjectFormat::Sha1, &reference).unwrap();
+    assert_eq!(
+        fixture
+            .engine
+            .capture_advertised_snapshot(&fixture.store, &missing)
+            .await
+            .unwrap_err(),
+        GitError::MissingRef
+    );
+    assert_eq!(
+        fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b""),
+        before
+    );
+
+    let latest = observed(&second);
+    let retained = fixture
+        .engine
+        .capture_advertised_snapshot(&fixture.store, &latest)
+        .await
+        .unwrap();
+    assert_eq!(retained.source_ref(), &reference);
+    assert_eq!(retained.head(), &second);
+    assert_eq!(
+        fixture.git(&["rev-parse", retained.private_ref()], b""),
+        format!("{}\n", second.hex()).as_bytes()
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .resolve_head(&fixture.store, &reference)
+            .await
+            .unwrap(),
+        second
+    );
+
+    // A previously successful observation is not authority to retain a
+    // subsequently changed local tip or overwrite an earlier pin.
+    fixture.set_head(&first);
+    let before = fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b"");
+    assert_eq!(
+        fixture
+            .engine
+            .capture_advertised_snapshot(&fixture.store, &latest)
+            .await
+            .unwrap_err(),
+        GitError::SourceChanged
+    );
+    assert_eq!(
+        fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b""),
+        before
+    );
+    assert_eq!(
+        fixture.git(&["rev-parse", retained.private_ref()], b""),
+        format!("{}\n", second.hex()).as_bytes()
+    );
+}
+
+#[tokio::test]
 async fn symbolic_heads_are_rejected_even_when_the_target_is_valid() {
     let fixture = Fixture::new(GitLimits::default()).await;
     let tree = fixture.empty_tree();
