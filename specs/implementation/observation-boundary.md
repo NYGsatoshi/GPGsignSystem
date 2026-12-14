@@ -88,6 +88,29 @@ gates are unchanged. Regression tests use the checked resolution and plan
 fixtures, and cover cross-role substitution, invalid revision/locator,
 wrong ref, unsupported format and credential claims.
 
+### Local plan-source ancestry recheck
+
+The managed Git engine now has a read-only diagnostic for a latest exact
+source advertisement. It rejects mismatched refs and non-advertised heads
+without treating the latter as deletion evidence. Under the existing store
+operation lock and bounded linear-range inspection it reads and verifies
+the complete latest source range from the original source anchor, including
+all tree/blob closure and unselected commits. The original eligible OIDs
+must be an exact prefix of that range; comparison is against the original
+observed head rather than only the selected head. Selected source tree,
+parent, author and message bytes must match the immutable plan.
+
+The result binds the original plan digest, selected and prior observed
+heads, latest advertised OID and appended OIDs in oldest-first order.
+It never expands the selected plan, creates a ref, or authorizes signing or
+publication. Missing objects, shortened or changed history, merges,
+metadata mismatches and resource overflow fail closed. Tests use actual
+Git objects in disposable managed stores, including a rewritten unselected
+suffix, a missing tree and the unchanged/append-only cases. This checks
+local object ancestry only; the host must still establish endpoint origin,
+freshness, current policy/admission and the actual publication lease.
+No new network command or remote operation is introduced.
+
 No existing migration, policy gate or accepted digest domain is changed.
 The next host increment must establish authenticated observation origin and
 freshness under the existing control fence. No live signing or network
