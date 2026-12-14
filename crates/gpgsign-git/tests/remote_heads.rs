@@ -103,8 +103,7 @@ fn exact_remote_head_checks_exit_status_and_full_ref_name() {
         exact.trim_end().as_bytes().to_vec(),
     ] {
         assert!(
-            parse_exact_remote_head(&output, Some(0), GitObjectFormat::Sha1, &reference)
-                .is_err()
+            parse_exact_remote_head(&output, Some(0), GitObjectFormat::Sha1, &reference).is_err()
         );
     }
     assert!(
@@ -186,7 +185,10 @@ fn plan_remote_head_comparison_never_proves_destination_absence() {
             .destination,
         RemoteHeadComparison::AbsenceUnproven
     );
-    let unexpected = advertisement(&plan.destination.head_ref, Some(&plan.destination_anchor_oid));
+    let unexpected = advertisement(
+        &plan.destination.head_ref,
+        Some(&plan.destination_anchor_oid),
+    );
     assert_eq!(
         compare_plan_remote_heads(&checked, &source, &unexpected)
             .unwrap()
