@@ -139,6 +139,19 @@ jobs:
               print(completed.stdout, flush=True)
               if completed.returncode or f'test {name} ... ok' not in completed.stdout or '1 passed; 0 failed; 0 ignored' not in completed.stdout:
                   raise SystemExit('Required native Windows pipe wire test did not run successfully: ' + name)
+      - name: Require named native Windows peer token test
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import subprocess
+          name = 'windows_native_peer_token_projection_and_reversion'
+          completed = subprocess.run([
+              'cargo', 'test', '--locked', '-p', 'gpgsign-state',
+              '--test', 'windows_peer_token', name, '--', '--exact',
+          ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          print(completed.stdout, flush=True)
+          if completed.returncode or f'test {name} ... ok' not in completed.stdout or '1 passed; 0 failed; 0 ignored' not in completed.stdout:
+              raise SystemExit('Required native Windows peer token test did not run successfully')
       - name: Exercise native OpenPGP verification and disposable signing
         run: python tools/check_native_openpgp.py
       - name: Test documentation
