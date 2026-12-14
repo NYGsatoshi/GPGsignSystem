@@ -464,6 +464,110 @@ async fn advertised_snapshot_rejects_stale_or_missing_observations_without_creat
 }
 
 #[tokio::test]
+async fn retained_snapshot_range_checks_pin_without_substituting_live_head() {
+    let fixture = Fixture::new(GitLimits::default()).await;
+    let tree = fixture.empty_tree();
+    let base = fixture.commit(&tree, &[], b"base");
+    let selected = fixture.commit(&tree, &[&base], b"selected");
+    let observed = fixture.commit(&tree, &[&selected], b"observed suffix");
+    let appended = fixture.commit(&tree, &[&observed], b"later work");
+    let reference = fixture.set_head(&observed);
+    let snapshot = fixture
+        .engine
+        .capture_snapshot(&fixture.store, &reference)
+        .await
+        .unwrap();
+
+    fixture.set_head(&appended);
+    let before = fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b"");
+    let range = fixture
+        .engine
+        .inspect_snapshot_range(&fixture.store, &snapshot, &base, 1)
+        .await
+        .unwrap();
+    assert_eq!(range.selected_head(), &selected);
+    assert_eq!(range.observed_head(), &observed);
+    assert_eq!(range.eligible().len(), 2);
+    assert_eq!(range.eligible()[1].oid(), &observed);
+    assert_eq!(
+        fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b""),
+        before
+    );
+
+    // The objects still exist and the branch still has valid history, but
+    // neither is a substitute for the exact retained observation.
+    fixture.git(
+        &[
+            "update-ref",
+            snapshot.private_ref(),
+            appended.hex(),
+            observed.hex(),
+        ],
+        b"",
+    );
+    let before = fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b"");
+    assert_eq!(
+        fixture
+            .engine
+            .inspect_snapshot_range(&fixture.store, &snapshot, &base, 1)
+            .await
+            .unwrap_err(),
+        GitError::VerificationEvidenceMismatch
+    );
+    assert_eq!(
+        fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b""),
+        before
+    );
+    fixture.git(
+        &["update-ref", "-d", snapshot.private_ref(), appended.hex()],
+        b"",
+    );
+    let before = fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b"");
+    assert_eq!(
+        fixture
+            .engine
+            .inspect_snapshot_range(&fixture.store, &snapshot, &base, 1)
+            .await
+            .unwrap_err(),
+        GitError::MissingRef
+    );
+    assert_eq!(
+        fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b""),
+        before
+    );
+}
+
+#[tokio::test]
+async fn retained_snapshot_range_rejects_invalid_unselected_suffix() {
+    let fixture = Fixture::new(GitLimits::default()).await;
+    let tree = fixture.empty_tree();
+    let base = fixture.commit(&tree, &[], b"base");
+    let first = fixture.commit(&tree, &[&base], b"first");
+    let side = fixture.commit(&tree, &[&base], b"side");
+    let merged = fixture.commit(&tree, &[&first, &side], b"merge");
+    let reference = fixture.set_head(&merged);
+    // Capture validates the tip object and tree, but not complete ancestry.
+    let snapshot = fixture
+        .engine
+        .capture_snapshot(&fixture.store, &reference)
+        .await
+        .unwrap();
+    let before = fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b"");
+    assert_eq!(
+        fixture
+            .engine
+            .inspect_snapshot_range(&fixture.store, &snapshot, &base, 1)
+            .await
+            .unwrap_err(),
+        GitError::HistoryNotLinear
+    );
+    assert_eq!(
+        fixture.git(&["for-each-ref", "--format=%(refname) %(objectname)"], b""),
+        before
+    );
+}
+
+#[tokio::test]
 async fn symbolic_heads_are_rejected_even_when_the_target_is_valid() {
     let fixture = Fixture::new(GitLimits::default()).await;
     let tree = fixture.empty_tree();

@@ -114,6 +114,20 @@ Snapshot capture does not fetch a user's worktree, clone a remote, transfer
 credentials or update a source branch. Generic HTTP/SSH/file transport is not
 admitted by this increment.
 
+The read-only `inspect_snapshot_range` operation requires the existing
+snapshot handle, independently selected managed store and fixed base. It
+verifies the exact private ref target before the complete bounded linear
+range and tree walk, then validates the store and unchanged ref inventory.
+A missing pin returns MissingRef; retargeting returns
+VerificationEvidenceMismatch. It does not require the live source branch
+to remain at the old observation and never substitutes its current tip.
+An invalid unselected suffix still fails the same range validation.
+There is no pin repair, automatic replay or ref mutation. Regressions
+check preservation after source growth, missing/retargeted pin rejection,
+and invalid unselected history. The handle is not persisted enrollment,
+remote freshness, store identity proof or dispatch permission; the
+trusted host must independently select the correct store and base.
+
 ### Resource and filesystem boundaries
 
 The initial read engine has narrower admission limits than future general
