@@ -3,6 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use gpgsign_config::{
+    EndpointObservation, EndpointRole, ResolvedPolicy, check_endpoint_observation,
+};
 use gpgsign_contracts::ValidatedSigningPlan;
 use gpgsign_domain::{GitObjectFormat, GitOid, HeadRef};
 
@@ -160,4 +163,81 @@ pub fn compare_plan_remote_heads(
             plan.destination.expected.oid(),
         ),
     })
+}
+
+/// Pair a scoped advertisement with caller-supplied endpoint and role facts.
+/// None of these fields establishes authenticated origin or freshness.
+pub struct EndpointHeadObservation<'a> {
+    pub role: EndpointRole,
+    pub endpoint: EndpointObservation<'a>,
+    pub head: &'a ExactRemoteHead,
+}
+
+/// Check the plan's endpoint/ref claims against a resolved configuration and
+/// the observations for both roles before comparing their advertised OIDs.
+/// This is an endpoint consistency check, not full plan admission. The
+/// credential registry is not implemented: reject credential-bound profiles
+/// rather than treating an opaque alias as a verified credential revision.
+/// No caller-supplied value establishes actual provider identity, observation
+/// freshness, ancestry, authorization or a publication lease.
+pub fn compare_resolved_plan_remote_heads(
+    plan: &ValidatedSigningPlan,
+    resolved: &ResolvedPolicy,
+    source: &EndpointHeadObservation<'_>,
+    destination: &EndpointHeadObservation<'_>,
+) -> Result<PlanHeadComparison> {
+    let document = plan.document();
+    let context = resolved.context().document();
+    let policy = resolved.policy();
+    let mismatch = GitError::PlanPolicyMismatch;
+    if document.policy.digest != *policy.digest()
+        || context["policy_revision_id"].as_str() != Some(document.policy.revision_id.as_str())
+        || context["binding_id"].as_str() != Some(document.binding_id.as_str())
+        || policy.document()["mode"].as_str() != Some(document.policy.mode.as_str())
+    {
+        return Err(mismatch);
+    }
+    if document.source.credential_profile_id.is_some()
+        || document.destination.credential_profile_id.is_some()
+        || context["source_endpoint"]["value"]
+            .get("credentialRef")
+            .is_some()
+        || context["destination_endpoint"]["value"]
+            .get("credentialRef")
+            .is_some()
+    {
+        return Err(GitError::UnsupportedAdapter);
+    }
+    if source.role != EndpointRole::Source || destination.role != EndpointRole::Destination {
+        return Err(mismatch);
+    }
+    for (observation, role) in [
+        (source, EndpointRole::Source),
+        (destination, EndpointRole::Destination),
+    ] {
+        observation
+            .endpoint
+            .object_format
+            .require_v1()
+            .map_err(|_| GitError::UnsupportedObjectFormat)?;
+        check_endpoint_observation(resolved, role, &observation.endpoint).map_err(|_| mismatch)?;
+    }
+    let s = &source.endpoint;
+    let d = &destination.endpoint;
+    if context["source_ref"].as_str() != Some(document.source.head_ref.as_str())
+        || context["destination_ref"].as_str() != Some(document.destination.head_ref.as_str())
+        || s.repository != &document.source.repository_id
+        || s.endpoint != &document.source.endpoint_id
+        || s.revision.as_str() != document.source.endpoint_revision_id.as_str()
+        || s.locator.canonical_identity() != document.source.endpoint_identity
+        || s.locator.transport() != document.source.transport
+        || d.repository != &document.destination.repository_id
+        || d.endpoint != &document.destination.endpoint_id
+        || d.revision.as_str() != document.destination.endpoint_revision_id.as_str()
+        || d.locator.canonical_identity() != document.destination.endpoint_identity
+        || d.locator.transport() != document.destination.transport
+    {
+        return Err(mismatch);
+    }
+    compare_plan_remote_heads(plan, source.head, destination.head)
 }
