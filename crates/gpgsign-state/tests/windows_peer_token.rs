@@ -14,8 +14,8 @@ fn number(value: &Value, field: &str) -> u32 {
 
 #[tokio::test]
 async fn windows_native_peer_token_projection_and_reversion() {
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/probe_windows_peer_token.ps1");
+    let script =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/probe_windows_peer_token.ps1");
     let mut command = tokio::process::Command::new("pwsh");
     command
         .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-File"])
@@ -43,7 +43,10 @@ async fn windows_native_peer_token_projection_and_reversion() {
             output.status.code()
         );
     }
-    assert!(output.stdout.len() <= 8192, "native peer probe output bound");
+    assert!(
+        output.stdout.len() <= 8192,
+        "native peer probe output bound"
+    );
     let value = gpgsign_contracts::parse_strict(&output.stdout).expect("native peer fixture JSON");
     let owner = value["owner"].as_str().expect("baseline owner");
     let logon = value["logon"].as_str().expect("baseline logon");
