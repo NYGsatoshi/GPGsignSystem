@@ -474,7 +474,12 @@ mod tests {
             policy.sddl() == value["sddl"].as_str().unwrap(),
             "independent SDDL mismatch"
         );
-        for field in ["requested", "actual"] {
+        for field in [
+            "requested",
+            "actual",
+            "generic_descriptor",
+            "instance_descriptor",
+        ] {
             let encoded = value[field].as_str().expect("descriptor encoding");
             let bytes = STANDARD.decode(encoded).expect("descriptor base64");
             assert!(
@@ -485,10 +490,90 @@ mod tests {
                 .check_descriptor(&bytes)
                 .expect("native owner/DACL mismatch");
         }
+        let access = &value["client_access"];
         let broad = STANDARD.decode(value["broad"].as_str().unwrap()).unwrap();
         assert!(
             policy.check_descriptor(&broad).is_err(),
             "overbroad native descriptor accepted"
+        );
+
+        let restricted_server = &value["restricted_server"];
+        let positive_server = &value["positive_server"];
+        let restricted_descriptor = STANDARD
+            .decode(restricted_server["descriptor"].as_str().unwrap())
+            .expect("restricted server descriptor encoding");
+        policy
+            .check_descriptor(&restricted_descriptor)
+            .expect("restricted server owner/DACL mismatch");
+        let positive_descriptor = STANDARD
+            .decode(positive_server["descriptor"].as_str().unwrap())
+            .expect("positive server descriptor encoding");
+        assert!(
+            policy.check_descriptor(&positive_descriptor).is_err(),
+            "positive-control descriptor must not pass the restricted policy"
+        );
+        // Only fixed expected outcomes may appear in the test log.
+        let server_result = |observation: &serde_json::Value| match observation["result"].as_str() {
+            Some("created") => "created",
+            Some("hresult-80070005") => "access_denied",
+            _ => "unexpected_or_missing_result",
+        };
+        let restricted_result = server_result(restricted_server);
+        let positive_result = server_result(positive_server);
+        let restricted_matches = restricted_server["policy_matches"].as_bool();
+        let positive_matches = positive_server["policy_matches"].as_bool();
+
+        // The alternate deny-ACE fixture is diagnostic, not an admitted
+        // policy. Do not use it to override the original qualification gate.
+        let candidate = &value["explicit_deny"];
+        let candidate_exact = candidate["exact_granted"].as_u64();
+        let candidate_generic = candidate["generic_error"].as_u64();
+        let candidate_instance = candidate["instance_error"].as_u64();
+        let candidate_generic_grant = candidate["generic_granted"].as_u64();
+        let candidate_instance_grant = candidate["instance_granted"].as_u64();
+        let candidate_server = candidate["server_result"].as_str() == Some("hresult-80070005");
+        let candidate_matches = candidate["policy_matches"].as_bool() == Some(true)
+            && candidate["server_matches"].as_bool() == Some(true);
+        let candidate_pass = candidate_matches
+            && candidate["connected"].as_bool() == Some(true)
+            && candidate_exact == Some(u64::from(CLIENT_ACCESS_MASK))
+            && candidate_generic == Some(5)
+            && candidate_generic_grant.is_none()
+            && candidate_instance == Some(5)
+            && candidate_instance_grant.is_none()
+            && candidate_server;
+
+        // Numeric observations only: never include the identity, token,
+        // endpoint name, descriptor bytes or entire probe response in logs.
+        // Check both broader requests together so the first failure cannot
+        // hide the outcome of the second.
+        let connected = access["connected"].as_bool();
+        let exact_granted = access["exact_granted"].as_u64();
+        let generic_error = access["generic_write_error"].as_u64();
+        let generic_granted = access["generic_write_granted"].as_u64();
+        let instance_error = access["create_instance_error"].as_u64();
+        let instance_granted = access["create_instance_granted"].as_u64();
+        assert!(
+            connected == Some(true)
+                && exact_granted == Some(u64::from(CLIENT_ACCESS_MASK))
+                && generic_error == Some(5)
+                && generic_granted.is_none()
+                && instance_error == Some(5)
+                && instance_granted.is_none()
+                && restricted_matches == Some(true)
+                && positive_matches == Some(true)
+                && restricted_result == "access_denied"
+                && positive_result == "created",
+            "native access qualification failed: connected={connected:?}, \
+             exact_granted={exact_granted:x?}, generic_error={generic_error:?}, \
+             generic_granted={generic_granted:x?}, instance_error={instance_error:?}, \
+             instance_granted={instance_granted:x?}, restricted_server={restricted_result}, \
+             positive_server={positive_result}, restricted_matches={restricted_matches:?}, \
+             positive_matches={positive_matches:?}; \
+             explicit_deny_candidate_pass={candidate_pass}, matches={candidate_matches}, \
+             exact={candidate_exact:x?}, generic_error={candidate_generic:?}, \
+             generic_granted={candidate_generic_grant:x?}, instance_error={candidate_instance:?}, \
+             instance_granted={candidate_instance_grant:x?}, server_denied={candidate_server}"
         );
     }
 }
